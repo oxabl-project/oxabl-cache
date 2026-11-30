@@ -32,6 +32,9 @@ export interface ApiState extends AccessState, OwnerState {
   /** Status to answer on one tenant route instead of its data, keyed by path. */
   readonly failing: Map<string, number>;
   rosterVersion: number;
+  /** What every cache has stored and has in flight, in bytes, against a hard quota of 20 GiB. */
+  liveBytes: number;
+  pendingBytes: number;
   /** A single-tenant server needs no tenant on sign-in; a multi-tenant one refuses without. */
   singleTenant: boolean;
 }
@@ -73,7 +76,7 @@ function cacheEntry(id: string, name: string, state: ApiState): Record<string, u
     scopes: owner ? [...SCOPES_MEMBER, "cache:admin"] : SCOPES_MEMBER,
     epoch: 3,
     roster_version: state.rosterVersion,
-    quota: quota(LIVE_BYTES),
+    quota: quota(state.liveBytes, state.pendingBytes),
   };
 }
 
@@ -157,7 +160,7 @@ function cacheInfo(state: ApiState): Record<string, unknown> {
     dictionary_version: 2,
     store: { kind: "s3", if_none_match: true, checksum_sha256: false },
     limits: { lookup_ids: 10_000, commit_entries: 2_000, pack_bytes: 33_554_432 },
-    quota: quota(LIVE_BYTES),
+    quota: quota(state.liveBytes, state.pendingBytes),
   };
 }
 
@@ -247,6 +250,8 @@ export function createFakeApi(verifyIdToken: IdTokenCheck): FakeApi {
       failing: new Map(),
       rosterVersion: 12,
       singleTenant: false,
+      liveBytes: LIVE_BYTES,
+      pendingBytes: 0,
       decisions: new Map(),
       roster: null,
       vault: null,

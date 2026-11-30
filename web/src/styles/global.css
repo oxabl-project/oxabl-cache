@@ -119,6 +119,7 @@
   /* Signal on paper */
   --ok: oklch(0.62 0.14 150);
   --error: oklch(0.55 0.2 25);
+  --warn: oklch(0.62 0.13 75);
 
   /* Signal on screen */
   --ok-screen: oklch(0.78 0.15 150);
@@ -141,6 +142,7 @@
      moved. */
   --ok: oklch(0.76 0.14 150);
   --error: oklch(0.7 0.18 25);
+  --warn: oklch(0.8 0.12 75);
 }
 
 @theme inline {
@@ -533,12 +535,25 @@ html:not([data-theme-mode]) #menu-control {
     gap: 0 12px;
   }
 
-  /* A bar is a box of 1px lines with no fill; the measured figure is a 2px ink rule on it. */
+  /* A usage bar is a 1px box with square corners, and the used part is filled solid. The fill is
+     `--ink-muted` below 80% of the hard quota, `--warn` from 80%, and `--error` at the quota: severity,
+     which law 2 allows. `data-level` (`src/views/usage.ts`) says which; the three WebKit value
+     pseudo-elements are the browser's own choice between "good" and "bad", and they all take the
+     same colour. Firefox draws the frame on the element, so it gets the frame here. */
   meter {
+    --usage-fill: var(--ink-muted);
     width: 160px;
     height: 16px;
     appearance: none;
     vertical-align: middle;
+  }
+
+  meter[data-level="warn"] {
+    --usage-fill: var(--warn);
+  }
+
+  meter[data-level="full"] {
+    --usage-fill: var(--error);
   }
 
   meter::-webkit-meter-bar {
@@ -552,13 +567,19 @@ html:not([data-theme-mode]) #menu-control {
   meter::-webkit-meter-optimum-value,
   meter::-webkit-meter-suboptimum-value,
   meter::-webkit-meter-even-less-good-value {
-    border-right: 2px solid var(--ink);
-    background: none;
+    background: var(--usage-fill);
   }
 
   meter::-moz-meter-bar {
-    border-right: 2px solid var(--ink);
-    background: none;
+    background: var(--usage-fill);
+  }
+
+  @supports (-moz-appearance: none) {
+    meter {
+      border: 1px solid var(--rule-strong);
+      border-radius: 0;
+      background: none;
+    }
   }
 
   .visually-hidden {

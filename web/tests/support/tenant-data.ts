@@ -8,16 +8,16 @@ import {
 } from "./data.ts";
 
 const DAY_SECONDS = 86_400;
-const HARD_BYTES = 21_474_836_480;
+export const HARD_BYTES = 21_474_836_480;
 export const LIVE_BYTES = 5_368_709_120;
 const CREATED_AT = 1_790_000_000;
 const MAIN_GRANT: Grant = { cache: CACHE_MAIN, scopes: ["read", "write:trusted"] };
 
-export function quota(live: number): Record<string, number> {
+export function quota(live: number, pending = 0): Record<string, number> {
   return {
     hard_bytes: HARD_BYTES,
     live_bytes: live,
-    pending_bytes: 0,
+    pending_bytes: pending,
     stored_bytes: live + 1_048_576,
     reclaimable_bytes: 1_048_576,
   };
