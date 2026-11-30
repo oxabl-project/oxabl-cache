@@ -57,3 +57,10 @@ export async function expireSession(page: Page): Promise<void> {
     window.sessionStorage.setItem(key, JSON.stringify(expired));
   });
 }
+
+/** Opens the sign-in settings page from the caches page, as a tenant admin does. */
+export async function openSignInSettings(page: Page, world: World): Promise<void> {
+  await signIn(page, world);
+  await page.getByRole("link", { name: "Sign-in settings" }).click();
+  await page.waitForURL(`${world.origin}/app/sign-in/`);
+}

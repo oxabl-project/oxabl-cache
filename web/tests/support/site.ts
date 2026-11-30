@@ -50,6 +50,7 @@ function filePath(pathname: string): string | null {
 export async function startWorld(): Promise<World> {
   const idp = await startFakeIdp(`oxabl-cache:${TENANT}`);
   const api = createFakeApi((idToken, audience) => idp.issued.get(idToken) === audience);
+  api.state.issuers.push(idp.issuer);
   api.state.loginConfig = { issuer: idp.issuer, clientId: `oxabl-cache:${TENANT}` };
   const csp = contentSecurityPolicy(idp.issuer);
   const site = await listen(async (request, response) => {

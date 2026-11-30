@@ -1,6 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CACHE_DOCS, CACHE_MAIN, PRINCIPAL, TENANT } from "./data.ts";
+import {
+  type AccessState,
+  handleAccessRoute,
+  handleJoinRoute,
+  isAccessRoute,
+  isJoinRoute,
+} from "./access-routes.ts";
 import { readBody, sendError, sendJson } from "./http.ts";
 import { LIVE_BYTES, quota, tenantData } from "./tenant-data.ts";
 
@@ -12,10 +19,8 @@ export interface RecordedRequest {
 }
 
 /** What a test can change about the fake cache server while the page is open. */
-export interface ApiState {
+export interface ApiState extends AccessState {
   tenantAdmin: boolean;
-  /** `null` answers 404 on the login configuration. */
-  loginConfig: { issuer: string; clientId: string } | null;
   sessionSeconds: number;
   /** Status to answer on one tenant route instead of its data, keyed by path. */
   readonly failing: Map<string, number>;
@@ -53,13 +58,14 @@ function bearerOf(request: IncomingMessage): string {
   return header.startsWith(BEARER) ? header.slice(BEARER.length) : "";
 }
 
-function cacheEntry(id: string, name: string, rosterVersion: number): Record<string, unknown> {
+function cacheEntry(id: string, name: string, state: ApiState): Record<string, unknown> {
+  const owner = state.cacheAdmin && id === CACHE_MAIN;
   return {
     id,
     display_name: name,
-    scopes: SCOPES_MEMBER,
+    scopes: owner ? [...SCOPES_MEMBER, "cache:admin"] : SCOPES_MEMBER,
     epoch: 3,
-    roster_version: rosterVersion,
+    roster_version: state.rosterVersion,
     quota: quota(LIVE_BYTES),
   };
 }
@@ -117,12 +123,15 @@ function loginConfig(context: Context, url: URL, response: ServerResponse): void
   });
 }
 
-function tenantRoute(context: Context, pathname: string, response: ServerResponse): void {
+function tenantRoute(context: Context, call: Call, response: ServerResponse): void {
   const { state } = context;
+  const { pathname } = call;
   const forced = state.failing.get(pathname);
-  const data = tenantData(pathname, state.rosterVersion, nowSeconds());
+  const data = tenantData(pathname, state, nowSeconds());
   if (!state.tenantAdmin) {
     sendError(response, 403, "forbidden", "tenant admin required");
+  } else if (isAccessRoute(pathname)) {
+    handleAccessRoute(state, call, response);
   } else if (forced === undefined && data === undefined) {
     sendError(response, 404, "not_found", "not found");
   } else if (forced === undefined) {
@@ -145,22 +154,36 @@ function cacheInfo(state: ApiState): Record<string, unknown> {
   };
 }
 
-function route(context: Context, url: URL, response: ServerResponse): void {
+interface Call {
+  readonly method: string;
+  readonly pathname: string;
+  readonly body: string;
+}
+
+function route(context: Context, call: Call, response: ServerResponse): void {
   const { state } = context;
+  const url = { pathname: call.pathname };
   if (url.pathname === "/v1/me") {
     sendJson(response, 200, {
       tenant: TENANT,
       principal: PRINCIPAL,
       tenant_admin: state.tenantAdmin,
       caches: [
-        cacheEntry(CACHE_DOCS, "Docs site", state.rosterVersion),
-        cacheEntry(CACHE_MAIN, "Monorepo main", state.rosterVersion),
+        cacheEntry(CACHE_DOCS, "Docs site", state),
+        cacheEntry(CACHE_MAIN, "Monorepo main", state),
       ],
     });
   } else if (url.pathname === `/v1/caches/${CACHE_MAIN}`) {
     sendJson(response, 200, cacheInfo(state));
+  } else if (isJoinRoute(url.pathname)) {
+    const forced = state.failing.get(url.pathname);
+    if (forced === undefined) {
+      handleJoinRoute(state, response);
+    } else {
+      sendError(response, forced, "internal", "the fake server was told to fail");
+    }
   } else if (url.pathname.startsWith("/v1/tenant/")) {
-    tenantRoute(context, url.pathname, response);
+    tenantRoute(context, call, response);
   } else {
     sendError(response, 404, "not_found", "not found");
   }
@@ -190,7 +213,7 @@ async function handle(
     context.sessions.delete(bearerOf(request));
     response.writeHead(204).end();
   } else {
-    route(context, url, response);
+    route(context, { method: request.method ?? "GET", pathname: url.pathname, body }, response);
   }
 }
 
@@ -200,6 +223,11 @@ export function createFakeApi(verifyIdToken: IdTokenCheck): FakeApi {
     state: {
       tenantAdmin: true,
       loginConfig: null,
+      issuers: ["https://token.actions.example.test"],
+      accessPolicies: [],
+      joinRequests: [],
+      policiesConfigured: true,
+      cacheAdmin: false,
       sessionSeconds: 3_600,
       failing: new Map(),
       rosterVersion: 12,

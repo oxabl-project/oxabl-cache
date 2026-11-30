@@ -45,8 +45,43 @@ function tokens(now: number): unknown {
   };
 }
 
+function identityEntries(state: { issuers: readonly string[] }): [string, unknown][] {
+  return [
+    [
+      "/v1/tenant/oidc/issuers",
+      {
+        issuers: state.issuers.map((issuer) => ({
+          issuer,
+          shape: issuer.includes("actions") ? "github" : "custom",
+          created_at: CREATED_AT,
+        })),
+      },
+    ],
+    [
+      "/v1/tenant/oidc/policies",
+      {
+        policies: [
+          {
+            id: "pol_1",
+            name: "main-branch",
+            issuer: "https://token.actions.example.test",
+            claims: ["repository_id", "ref"],
+            grants: [MAIN_GRANT],
+            created_at: CREATED_AT,
+          },
+        ],
+      },
+    ],
+  ];
+}
+
 /** The body of a tenant-administration route, or `undefined` when the fake has no such route. */
-export function tenantData(path: string, rosterVersion: number, now: number): unknown {
+export function tenantData(
+  path: string,
+  state: { rosterVersion: number; issuers: readonly string[] },
+  now: number,
+): unknown {
+  const { rosterVersion } = state;
   const routes = new Map<string, unknown>([
     [
       "/v1/tenant/caches",
@@ -90,29 +125,9 @@ export function tenantData(path: string, rosterVersion: number, now: number): un
       "/v1/tenant/grants",
       { grants: [{ principal: PRINCIPAL, cache: CACHE_MAIN, scopes: ["read", "cache:admin"] }] },
     ],
-    [
-      "/v1/tenant/oidc/issuers",
-      {
-        issuers: [
-          { issuer: "https://token.actions.example.test", shape: "github", created_at: CREATED_AT },
-        ],
-      },
-    ],
-    [
-      "/v1/tenant/oidc/policies",
-      {
-        policies: [
-          {
-            id: "pol_1",
-            name: "main-branch",
-            issuer: "https://token.actions.example.test",
-            claims: ["repository_id", "ref"],
-            grants: [MAIN_GRANT],
-            created_at: CREATED_AT,
-          },
-        ],
-      },
-    ],
   ]);
+  for (const [route, data] of identityEntries(state)) {
+    routes.set(route, data);
+  }
   return routes.get(path);
 }
