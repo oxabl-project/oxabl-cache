@@ -2454,6 +2454,7 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "base64 0.22.1",
+ "blake3",
  "nix",
  "rcgen",
  "reqwest",

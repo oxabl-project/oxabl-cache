@@ -6,6 +6,7 @@ mod cache_info;
 mod commit;
 mod dictionary;
 mod health;
+mod join_requests;
 mod login_config;
 mod lookup;
 mod me;
@@ -69,6 +70,14 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
         .route("/v1/caches/{cache}/urls", post(urls::post::<B>))
         .route("/v1/caches/{cache}/reports", post(reports::post::<B>))
         .route("/v1/caches/{cache}/purge", post(purge::post::<B>))
+        .route(
+            "/v1/caches/{cache}/join-requests",
+            get(join_requests::list::<B>).post(join_requests::post::<B>),
+        )
+        .route(
+            "/v1/caches/{cache}/join-requests/{id}/state",
+            post(join_requests::decide::<B>),
+        )
         .route(
             "/v1/caches/{cache}/telemetry",
             get(telemetry::get::<B>).post(telemetry::post::<B>),

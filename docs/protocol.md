@@ -362,6 +362,16 @@ An empty page keeps `next` equal to `after`.
 Needs `cache:admin`. `{"below_epoch": 4}` or `{"namespace": "personal", "user": "me"}`
 returns 202 `{"entries_marked": 10342}`.
 
+### `…/v1/caches/{cache}/join-requests`
+
+A signed-in person's device asks to be added to the roster, and an owner's client decides.
+
+- `POST /v1/caches/{cache}/join-requests` `{"descriptor": "oxabl-cache-member-1…", "id_token": "<JWT>"}` answers 201 `{"id": "j_…", "state": "pending"}`. The caller is a user session with `read` on the cache (403 otherwise). The server verifies `id_token` as in an exchange (401 when it fails), requires its issuer and subject to be the caller's (403), and requires its `nonce` claim to equal the join nonce of the descriptor (400): the lowercase hex BLAKE3 hash of the bytes `oxabl-cache v1 join`, the cache id's 16 bytes, and the descriptor text. A new request replaces the caller's pending one for the cache; a cache holds at most 256 pending requests (400 beyond).
+- `GET /v1/caches/{cache}/join-requests?state=pending|approved|rejected` (default `pending`, `cache:admin`) answers `{"requests": [{"id", "principal", "label", "descriptor", "id_token", "created_at", "state", "decided_at"}]}`, oldest first, at most 256, from the last 14 days.
+- `POST /v1/caches/{cache}/join-requests/{id}/state` `{"state": "approved" | "rejected"}` (`cache:admin`) answers 204, 404 for an unknown request and 409 when it is already decided.
+
+The server cannot be trusted to say who asked: an owner's client fetches the issuer's keys itself, verifies the ID token's signature, issuer, audience and age, recomputes the nonce from the descriptor, and only then adds the member to the roster.
+
 ### Local-disk object route
 
 `PUT|GET /v1/caches/{cache}/objects/{pack_id}?exp=<unix>&sig=<base64url>`, where

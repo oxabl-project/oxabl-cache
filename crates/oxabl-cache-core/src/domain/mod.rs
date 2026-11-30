@@ -4,6 +4,7 @@ pub mod cache;
 pub mod claim_key;
 pub mod credential;
 pub mod entry;
+pub mod join;
 pub mod namespace;
 pub mod oidc;
 pub mod pack;

@@ -25,3 +25,17 @@ CREATE TABLE tenant_sign_in (
     issuer    TEXT NOT NULL,
     FOREIGN KEY (tenant_id, issuer) REFERENCES oidc_issuers (tenant_id, issuer)
 );
+
+CREATE TABLE join_requests (
+    request_id   BYTEA PRIMARY KEY,
+    tenant_id    BYTEA NOT NULL REFERENCES tenants (tenant_id),
+    cache_id     BYTEA NOT NULL,
+    principal_id BYTEA NOT NULL,
+    label        TEXT NOT NULL,
+    descriptor   TEXT NOT NULL,
+    id_token     TEXT NOT NULL,
+    created_at   BIGINT NOT NULL,
+    state        BIGINT NOT NULL CHECK (state IN (0, 1, 2)),
+    decided_at   BIGINT
+);
+CREATE INDEX join_requests_cache ON join_requests (cache_id, state, created_at);

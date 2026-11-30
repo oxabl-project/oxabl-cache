@@ -20,6 +20,7 @@ mod gc_mark;
 mod gc_orphans;
 mod gc_retention;
 mod gc_sweep;
+mod join;
 mod lookup;
 mod me;
 mod node_heartbeat;
@@ -65,6 +66,7 @@ pub use dictionary_get::LocatedDictionary;
 pub use entry_removal::Removal;
 pub use gc_compaction::CompactionReport;
 pub use gc_mark::MarkReport;
+pub use join::{JOIN_KEEP_SECS, JOIN_NONCE_DOMAIN, JOIN_PAGE, MAX_PENDING_JOINS, join_nonce};
 pub use lookup::{
     DictionaryLocation, LookupHit, LookupRequest, LookupResponse, NamespaceSet, PackLocator,
     SegmentLocation,

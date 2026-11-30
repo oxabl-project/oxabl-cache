@@ -4,6 +4,7 @@ mod accounts;
 mod admin;
 mod entries;
 mod fence;
+mod join_requests;
 mod ledger;
 mod oidc;
 mod operator_tokens;

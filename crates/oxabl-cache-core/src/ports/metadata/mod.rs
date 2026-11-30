@@ -6,6 +6,7 @@ mod credentials;
 mod entries;
 mod fence;
 mod grants;
+mod join_requests;
 mod ledger;
 mod oidc;
 mod operator_tokens;
@@ -27,6 +28,7 @@ pub use credentials::CredentialsTx;
 pub use entries::{EntriesTx, EvictionScope};
 pub use fence::FenceTx;
 pub use grants::GrantsTx;
+pub use join_requests::JoinRequestsTx;
 pub use ledger::LedgerTx;
 pub use oidc::OidcTx;
 pub use operator_tokens::OperatorTokensTx;
@@ -57,6 +59,7 @@ pub trait MetaTx:
     + OperatorTokensTx
     + OidcTx
     + SignInTx
+    + JoinRequestsTx
     + RosterTx
     + PacksTx
     + PackSelectionTx
@@ -81,6 +84,7 @@ impl<T> MetaTx for T where
         + OperatorTokensTx
         + OidcTx
         + SignInTx
+        + JoinRequestsTx
         + RosterTx
         + PacksTx
         + PackSelectionTx
