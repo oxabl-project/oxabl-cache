@@ -572,6 +572,7 @@ establish what it needs fails; it never reports success for nothing.
 | `rotate [--purge]` | New epoch for all current members; optionally purge older epochs. |
 | `owner add <descriptor> --label <l> --cosign-identity-file <f>` | Add an owner (below). |
 | `owner remove <label\|ed25519:key> [--purge]` | Remove an owner and start a new epoch (below). |
+| `approve [--admit <claim>=<value>[:reader\|developer]]… [--watch [--interval <s>]]` | Verify the cache's pending join requests and add the devices a rule admits, in one roster version (below). |
 | `login [--issuer <url>] [--client-id <id>]`, `logout` | Device-flow OIDC session for humans (below). |
 | `invite --name <n> [--issuer <url> --client-id <id>]` | Print a one-line invite to the repository's cache for the desktop app (above). Without `--issuer` and `--client-id`, people join with an access token. |
 | `token create --admin-token-file <f> --scopes <s,…> --name <n> --out <file> [--expires-in-days N]` | Create an API token for this repository's cache (or for the tenant, with only `tenant:admin`) and write its secret to a new mode 0600 file. Never prints the secret. |
@@ -690,6 +691,10 @@ is one of the cache's owner keys (`owner_keys` in `.oxabl/cache.toml` and the se
 Only an owner whose signing key the repository pins changes the roster, and a roster without
 an owner is never signed. A change goes out as `current + 1` over the roster it was made on: if
 another roster was published first, the command fails and the change is repeated.
+
+### Approving join requests
+
+`approve` runs as an owner. It reads the pending join requests (`GET …/join-requests`), and checks each one by itself, trusting nothing the server says: it reads the discovery document and the key set of the `[login]` issuer that `.oxabl/cache.toml` pins (the document must name that issuer, and the key URL must be https), verifies the ID token's RS256, ES256 or EdDSA signature, requires `iss` to be the pinned issuer, `aud` to be `oxabl-cache:<tenant>` and `iat` to be at most 14 days old (an expired token passes: the question is what the person signed then), and recomputes the join nonce from the descriptor. A request that fails any check is rejected. A verified request is approved when its token holds the value of an `--admit` rule, as a scalar claim or as a member of an array claim such as `groups`; the rule's role is `reader` unless it says `developer`. Every approved device joins in one roster version of the same epoch, under the person's label (with `-2`, `-3`… when the label is taken), and the server records the decisions. A verified request no rule admits waits. At most 64 requests are decided per pass. With `--watch` it runs a pass every `--interval` seconds (default 15, 5 to 3,600) and prints only passes that decided something; a failed pass is reported on stderr and tried again. Without the `[login]` table it exits 2.
 
 ### Login
 

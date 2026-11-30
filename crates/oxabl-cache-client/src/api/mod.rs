@@ -4,6 +4,7 @@ mod body;
 mod cache_info;
 mod dictionary;
 mod error;
+mod join_requests;
 mod lookup;
 mod object;
 mod purge;
@@ -25,6 +26,7 @@ use crate::progress::Progress;
 use crate::stats::Counters;
 
 pub(crate) use error::{ApiError, StatusError};
+pub(crate) use join_requests::JoinRequestRow;
 pub(crate) use object::RangeBody;
 pub(crate) use uploads::{UploadRequest, UploadSlot, sha256};
 

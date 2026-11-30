@@ -3,6 +3,7 @@
 
 mod support;
 
+mod approve;
 mod dictionary;
 mod entries;
 mod environment;

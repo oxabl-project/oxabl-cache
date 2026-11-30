@@ -116,6 +116,20 @@ impl VerifiedRoster {
         self.successor(self.epoch(), members, root_key.clone())
     }
 
+    /// Adds several members in one version of the same epoch, as [`Self::draft_add_member`].
+    pub fn draft_add_members(
+        &self,
+        root_key: &RootKey,
+        added: Vec<MemberEntry>,
+    ) -> Result<RosterDraft> {
+        if added.is_empty() {
+            return Err(Error::Roster("no member to add"));
+        }
+        let mut members = self.members().to_vec();
+        members.extend(added);
+        self.successor(self.epoch(), members, root_key.clone())
+    }
+
     /// Removes a member and starts the next epoch with a fresh root key they never receive.
     pub fn draft_remove_member(&self, label: &str) -> Result<RosterDraft> {
         let mut members = self.members().to_vec();

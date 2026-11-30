@@ -1,0 +1,324 @@
+//! `approve`: an owner's client verifies join requests against the pinned issuer by itself and
+//! adds the devices a rule admits, in one roster version.
+
+use std::fs;
+use std::sync::Arc;
+
+use oxabl_cache_e2e::cache_server::Reply;
+use oxabl_cache_e2e::idp::ca::TestCa;
+use oxabl_cache_e2e::idp::keys::{Alg, SigningKey};
+use oxabl_cache_e2e::idp::server::Idp;
+use oxabl_cache_e2e::idp::tokens;
+use oxabl_cache_e2e::netns;
+use oxabl_cache_e2e::workdir::TestDir;
+use serde_json::{Value, json};
+
+use crate::support::person::Person;
+use crate::support::world::World;
+
+const ADDRESS: &str = "10.99.0.10";
+const PREFIX: &str = "/people";
+
+/// The documented join nonce: hex BLAKE3 of the domain, the cache id's 16 bytes and the
+/// descriptor. Ids spell their bytes as one big-endian number in lowercase Crockford base32.
+fn join_nonce(cache: &str, descriptor: &str) -> String {
+    const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
+    let bits: Vec<u8> = cache
+        .strip_prefix("c_")
+        .expect("a cache id")
+        .bytes()
+        .flat_map(|c| {
+            let value = ALPHABET.iter().position(|a| *a == c).expect("base32");
+            (0..5).rev().map(move |shift| ((value >> shift) & 1) as u8)
+        })
+        .collect();
+    let bytes: Vec<u8> = bits[bits.len() % 8..]
+        .chunks(8)
+        .map(|byte| byte.iter().fold(0u8, |acc, bit| (acc << 1) | bit))
+        .collect();
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"oxabl-cache v1 join");
+    hasher.update(&bytes);
+    hasher.update(descriptor.as_bytes());
+    hasher.finalize().to_hex().to_string()
+}
+
+struct Joining {
+    world: World,
+    key: Arc<SigningKey>,
+    ca_file: String,
+    issuer: String,
+    cache: String,
+    owner: Person,
+    _ca_dir: TestDir,
+    _idp: Idp,
+}
+
+impl Joining {
+    async fn start() -> Self {
+        let ca = TestCa::new();
+        let ca_dir = TestDir::new("ca").expect("ca directory");
+        let ca_path = ca_dir.path().join("ca.pem");
+        fs::write(&ca_path, ca.pem()).expect("ca file");
+        let idp = Idp::start(
+            format!("{ADDRESS}:443").parse().expect("address"),
+            &ca,
+            &[ADDRESS],
+        )
+        .await;
+        let key = Arc::new(SigningKey::generate(Alg::Es256, "k1"));
+        idp.publish(PREFIX, vec![key.clone()]);
+        let world = World::start_with(&format!(
+            "allowed_private_ranges = [\"{ADDRESS}/32\"]\nextra_ca_file = \"{}\"\n",
+            ca_path.display()
+        ))
+        .await;
+        let issuer = format!("https://{ADDRESS}{PREFIX}");
+        let mut owner = Person::new("owner");
+        owner.use_repo(world.repo.path());
+        let made = owner
+            .cli(&["identity", "new", "--file", &owner.identity_arg()])
+            .ok()
+            .json();
+        let cache = world
+            .create_cache("codebase", made["signing_key_hex"].as_str().expect("key"))
+            .await;
+        owner.use_token(&world.token("owner", &["read", "cache:admin"], &cache).await);
+        let init = owner
+            .cli(&[
+                "init",
+                "--server",
+                &world.url(),
+                "--tenant",
+                &world.tenant,
+                "--cache",
+                &cache,
+                "--label",
+                "owner",
+            ])
+            .ok()
+            .json();
+        world.write_repo_file(&format!(
+            "{}\n[login]\nissuer = \"{issuer}\"\n",
+            init["cache_toml"].as_str().expect("cache.toml")
+        ));
+        let admin = |method: &'static str, path: &'static str, body: Value| {
+            let (server, token) = (&world.server, world.tenant_admin.clone());
+            async move { server.api(&token, method, path, Some(&body)).await }
+        };
+        let registered = admin(
+            "POST",
+            "/v1/tenant/oidc/issuers",
+            json!({"issuer": issuer, "shape": "custom", "id_claims": ["sub"]}),
+        )
+        .await;
+        assert_eq!(registered.status, 201, "{}", registered.body);
+        for (name, group) in [("readers", "/oxabl-readers"), ("staff", "/staff")] {
+            let made = admin(
+                "POST",
+                "/v1/tenant/access-policies",
+                json!({
+                    "name": name, "issuer": issuer, "claim": "groups", "value": group,
+                    "grants": [{"cache": cache, "scopes": ["read"]}],
+                }),
+            )
+            .await;
+            assert_eq!(made.status, 201, "{}", made.body);
+        }
+        Self {
+            world,
+            key,
+            ca_file: ca_path.display().to_string(),
+            issuer,
+            cache,
+            owner,
+            _ca_dir: ca_dir,
+            _idp: idp,
+        }
+    }
+
+    fn id_token(&self, subject: &str, group: &str, nonce: Option<&str>) -> String {
+        let mut claims = tokens::generic(
+            &self.issuer,
+            &format!("oxabl-cache:{}", self.world.tenant),
+            subject,
+        );
+        let object = claims.as_object_mut().expect("object");
+        object.insert("groups".into(), json!([group]));
+        object.insert("preferred_username".into(), json!(subject));
+        if let Some(nonce) = nonce {
+            object.insert("nonce".into(), json!(nonce));
+        }
+        tokens::sign(&self.key, &claims)
+    }
+
+    /// A person with an identity file who signs in and files a join request for it.
+    async fn join(&self, name: &str, group: &str) -> (Person, Reply) {
+        let mut person = Person::new(name);
+        person.use_repo(self.world.repo.path());
+        let made = person
+            .cli(&["identity", "new", "--file", &person.identity_arg()])
+            .ok()
+            .json();
+        let descriptor = made["descriptor"].as_str().expect("descriptor").to_owned();
+        let session = self
+            .world
+            .server
+            .api(
+                "",
+                "POST",
+                "/v1/auth/oidc",
+                Some(&json!({"tenant": self.world.tenant, "id_token": self.id_token(name, group, None)})),
+            )
+            .await;
+        assert_eq!(session.status, 200, "{}", session.body);
+        let session = session.json()["token"].as_str().expect("token").to_owned();
+        person.use_token(&session);
+        let nonce = join_nonce(&self.cache, &descriptor);
+        let filed = self
+            .world
+            .server
+            .api(
+                &session,
+                "POST",
+                &format!("/v1/caches/{}/join-requests", self.cache),
+                Some(&json!({
+                    "descriptor": descriptor,
+                    "id_token": self.id_token(name, group, Some(&nonce)),
+                })),
+            )
+            .await;
+        (person, filed)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_admits_the_group_in_one_roster_and_leaves_the_rest_waiting() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let (alice, filed) = env.join("alice", "/oxabl-readers").await;
+    assert_eq!(filed.status, 201, "{}", filed.body);
+    let (bob, filed) = env.join("bob", "/oxabl-readers").await;
+    assert_eq!(filed.status, 201, "{}", filed.body);
+    let (_carol, filed) = env.join("carol", "/staff").await;
+    assert_eq!(filed.status, 201, "{}", filed.body);
+    env.alice_cannot_read_yet(&alice);
+
+    let pass = env
+        .owner
+        .cli(&[
+            "approve",
+            "--admit",
+            "groups=/oxabl-readers",
+            "--ca-file",
+            &env.ca_file,
+        ])
+        .ok()
+        .json();
+    let mut decisions: Vec<(String, String)> = pass["requests"]
+        .as_array()
+        .expect("requests")
+        .iter()
+        .map(|r| {
+            (
+                r["label"].as_str().expect("label").to_owned(),
+                r["decision"].as_str().expect("decision").to_owned(),
+            )
+        })
+        .collect();
+    decisions.sort();
+    assert_eq!(
+        decisions,
+        [
+            ("alice".to_owned(), "approved".to_owned()),
+            ("bob".to_owned(), "approved".to_owned()),
+            ("carol".to_owned(), "waiting".to_owned()),
+        ]
+    );
+    assert_eq!(
+        pass["roster_version"], 2,
+        "both devices joined in one version"
+    );
+
+    for person in [&alice, &bob] {
+        let status = person.cli(&["status"]).ok().json();
+        assert_eq!(status["principal"]["role"], "reader", "{status}");
+    }
+    let again = env
+        .owner
+        .cli(&[
+            "approve",
+            "--admit",
+            "groups=/oxabl-readers",
+            "--ca-file",
+            &env.ca_file,
+        ])
+        .ok()
+        .json();
+    assert_eq!(
+        again["requests"].as_array().expect("requests").len(),
+        1,
+        "only carol waits"
+    );
+    assert_eq!(again["roster_version"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn approval_needs_the_pinned_issuer_and_its_keys() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let (_alice, filed) = env.join("alice", "/oxabl-readers").await;
+    assert_eq!(filed.status, 201, "{}", filed.body);
+
+    let file = env.world.repo.path().join(".oxabl/cache.toml");
+    let pinned = fs::read_to_string(&file).expect("cache.toml");
+    let elsewhere = pinned.replace(&env.issuer, "https://10.99.0.10/elsewhere");
+    env.world.write_repo_file(&elsewhere);
+    let pass = env
+        .owner
+        .cli(&[
+            "approve",
+            "--admit",
+            "groups=/oxabl-readers",
+            "--ca-file",
+            &env.ca_file,
+        ])
+        .exits(2);
+    assert!(pass.stderr.contains("issuer"), "{}", pass.stderr);
+
+    env.world.write_repo_file(&pinned);
+    env._idp.publish(
+        PREFIX,
+        vec![Arc::new(SigningKey::generate(Alg::Es256, "k1"))],
+    );
+    let pass = env
+        .owner
+        .cli(&[
+            "approve",
+            "--admit",
+            "groups=/oxabl-readers",
+            "--ca-file",
+            &env.ca_file,
+        ])
+        .ok()
+        .json();
+    assert_eq!(pass["requests"][0]["decision"], "rejected", "{pass}");
+    assert_eq!(pass["roster_version"], Value::Null, "no device joined");
+}
+
+impl Joining {
+    fn alice_cannot_read_yet(&self, alice: &Person) {
+        let status = alice.cli(&["status"]).exits(1);
+        assert!(
+            status.stdout.contains("not in the roster")
+                || status.stderr.contains("not in the roster"),
+            "{}{}",
+            status.stdout,
+            status.stderr
+        );
+    }
+}

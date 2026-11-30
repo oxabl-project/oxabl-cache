@@ -91,6 +91,8 @@ pub enum Command {
     Onboard(OnboardCommand),
     /// Print a one-line invite that lets a person join this cache from the desktop app.
     Invite(InviteArgs),
+    /// Verify pending join requests and add the devices a rule admits; needs an owner identity.
+    Approve(ApproveArgs),
     /// Log in with a device code and store a session.
     Login(LoginArgs),
     /// Revoke the stored session and delete it.
@@ -250,6 +252,20 @@ pub enum OwnerCommand {
         #[arg(long)]
         purge: bool,
     },
+}
+
+#[derive(Args)]
+pub struct ApproveArgs {
+    /// Admit people whose ID token carries a claim value, as `<claim>=<value>[:reader|developer]`
+    /// (default role `reader`), such as `groups=/oxabl-readers`. Repeatable; the first match wins.
+    #[arg(long = "admit", value_name = "RULE")]
+    pub admit: Vec<String>,
+    /// Keep running, one pass every `--interval` seconds.
+    #[arg(long)]
+    pub watch: bool,
+    /// Seconds between passes with `--watch`.
+    #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u64).range(5..=3600))]
+    pub interval: u64,
 }
 
 #[derive(Args)]

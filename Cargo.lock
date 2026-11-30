@@ -2438,10 +2438,12 @@ version = "0.3.0"
 dependencies = [
  "age",
  "aws-lc-rs",
+ "base64 0.22.1",
  "blake3",
  "ed25519-dalek",
  "nix",
  "oxabl-cache-format",
+ "serde_json",
  "subtle",
  "zeroize",
  "zstd",

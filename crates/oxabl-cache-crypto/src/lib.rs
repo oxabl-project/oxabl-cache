@@ -18,6 +18,7 @@ mod signing;
 pub mod dictionary;
 pub mod dictionary_pointer;
 pub mod error;
+pub mod id_token;
 pub mod identity;
 pub mod identity_env;
 pub mod identity_file;

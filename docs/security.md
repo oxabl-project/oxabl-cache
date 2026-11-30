@@ -339,6 +339,7 @@ cache design can detect that.
   removes the access at their next sign-in. Server access is not the same as key
   access: a person admitted this way still needs an owner to add their device to the
   roster before they can read anything.
+- **Join requests** carry a fresh ID token whose `nonce` is a hash of the cache and the device's descriptor, so the sign-in vouches for that device only. The owner's client (`approve`) verifies the token against the issuer pinned in `.oxabl/cache.toml`, with keys it fetches itself, before it adds anyone: a server that forges, replays or re-binds a request cannot get a key added without the issuer's signature over a nonce bound to its own descriptor.
 - **Sessions** are random, stored hashed, revocable at once, and listed per user.
 - **Presigned URLs** are bearer capabilities for one pack for 15 minutes; a leaked
   URL yields ciphertext only.

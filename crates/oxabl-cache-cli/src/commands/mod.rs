@@ -1,3 +1,4 @@
+pub mod approve;
 pub mod dict;
 pub mod fetch;
 pub mod identity;

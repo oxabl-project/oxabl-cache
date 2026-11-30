@@ -1,5 +1,6 @@
 //! Changing a cache's roster as one of its owners, and creating the first roster.
 
+mod approve;
 mod error;
 mod init;
 mod members;
@@ -12,6 +13,7 @@ use crate::cache::Cache;
 use crate::config::{Config, owner_key_text};
 use crate::roster_summary::RosterSummary;
 
+pub use approve::{ApprovalPass, ApprovalRule, JoinDecision, JoinOutcome, join_nonce};
 pub use error::OwnerError;
 pub use init::{InitReport, InitRequest, init};
 pub use publish::{Published, Purge};
@@ -19,12 +21,16 @@ pub use publish::{Published, Purge};
 /// A cache handle whose identity is an owner, which signs the rosters it publishes.
 pub struct Owner {
     cache: Cache,
+    http: reqwest::Client,
 }
 
 impl Owner {
     /// Opens the cache like [`Cache::open`] and checks that the identity is an `owner` member
     /// whose signing key the repository pins.
     pub async fn open(config: Config) -> Result<Owner, OwnerError> {
+        let roots = crate::config::roots::load(config.ca_file.as_deref())
+            .map_err(|_| OwnerError::Invalid("the CA file does not parse"))?;
+        let http = crate::api::http_client(1, &roots).map_err(|_| OwnerError::Unreachable)?;
         let cache = Cache::open(config).await?;
         let inner = &cache.inner;
         let owns = inner.view().role(&inner.identity) == Some(Role::Owner);
@@ -36,7 +42,7 @@ impl Owner {
         {
             return Err(OwnerError::NotAnOwner);
         }
-        Ok(Owner { cache })
+        Ok(Owner { cache, http })
     }
 
     /// The verified roster in force.
