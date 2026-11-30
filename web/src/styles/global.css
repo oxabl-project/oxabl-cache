@@ -257,6 +257,7 @@ meter {
 }
 
 input[type="text"],
+input[type="password"],
 select {
   font: inherit;
   padding: 0.35rem 0.5rem;

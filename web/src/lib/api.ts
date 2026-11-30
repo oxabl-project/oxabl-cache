@@ -25,6 +25,14 @@ export interface Api {
   put: <T>(path: string, body: unknown, decoder: Decoder<T>) => Promise<Result<T, ApiFailure>>;
   /** Sends DELETE; `body` may be `undefined` for a route that takes none. */
   remove: <T>(path: string, body: unknown, decoder: Decoder<T>) => Promise<Result<T, ApiFailure>>;
+  /** Reads a binary answer of at most `bytesMax` bytes. */
+  getBytes: (path: string, bytesMax: number) => Promise<Result<Uint8Array, ApiFailure>>;
+  /** Sends a binary body with `If-Match: "v<currentVersion>"`. */
+  putBytes: (
+    path: string,
+    body: Uint8Array,
+    currentVersion: number,
+  ) => Promise<Result<null, ApiFailure>>;
   deleteSession: () => Promise<Result<null, ApiFailure>>;
 }
 
@@ -153,6 +161,50 @@ async function send<T>(
   return err(failureOf(response.status, await errorMessage(response)));
 }
 
+const BINARY_TYPE = "application/vnd.oxabl-cache.v1";
+
+function requestInit(options: ApiOptions, method: string, headers: Headers): RequestInit {
+  if (options.token !== null) {
+    headers.set("authorization", `Bearer ${options.token}`);
+  }
+  return {
+    method,
+    headers,
+    cache: "no-store",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  };
+}
+
+async function sendBinary(
+  options: ApiOptions,
+  init: { method: string; path: string; headers: Headers; body?: Uint8Array; bytesMax: number },
+): Promise<Result<Uint8Array, ApiFailure>> {
+  assert(init.path.startsWith("/v1/"), "an API path starts with /v1/");
+  const request = requestInit(options, init.method, init.headers);
+  if (init.body !== undefined) {
+    request.body = new Uint8Array(init.body);
+  }
+  let response: Response;
+  try {
+    response = await fetch(new URL(init.path, options.origin), request);
+  } catch {
+    return err({ kind: "network" });
+  }
+  if (!response.ok) {
+    if (response.status === 401) {
+      options.onUnauthenticated?.();
+    }
+    return err(failureOf(response.status, await errorMessage(response)));
+  }
+  const body = new Uint8Array(await response.arrayBuffer());
+  if (body.length > init.bytesMax) {
+    return err({ kind: "malformed", detail: "the response is too large" });
+  }
+  return ok(body);
+}
+
 /** Decodes an answer with no body. */
 export const nothing: Decoder<null> = () => ok(null);
 
@@ -162,6 +214,21 @@ export function createApi(options: ApiOptions): Api {
     post: async (path, body, decoder) => send(options, "POST", path, body, decoder),
     put: async (path, body, decoder) => send(options, "PUT", path, body, decoder),
     remove: async (path, body, decoder) => send(options, "DELETE", path, body, decoder),
+    getBytes: async (path, bytesMax) =>
+      sendBinary(options, {
+        method: "GET",
+        path,
+        headers: new Headers({ accept: BINARY_TYPE }),
+        bytesMax,
+      }),
+    putBytes: async (path, body, currentVersion) => {
+      const headers = new Headers({
+        "content-type": BINARY_TYPE,
+        "if-match": `"v${String(currentVersion)}"`,
+      });
+      const done = await sendBinary(options, { method: "PUT", path, headers, body, bytesMax: 0 });
+      return done.ok ? ok(null) : done;
+    },
     deleteSession: async () => send(options, "DELETE", "/v1/auth/session", undefined, nothing),
   };
 }

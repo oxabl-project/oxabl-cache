@@ -5,6 +5,8 @@ import path from "node:path";
 const ROOTS = ["src", "tests", "scripts"];
 const EXTENSIONS = new Set([".ts", ".astro", ".css"]);
 const SELF = "check-suppressions.ts";
+// wasm-bindgen writes this directory; it is git-ignored and carries its own lint comments.
+const GENERATED = path.join("src", "wasm");
 const FILES_MAX = 10_000;
 
 const SUPPRESSIONS: readonly (readonly [RegExp, string])[] = [
@@ -23,7 +25,9 @@ function listFiles(root: string): string[] {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
       if (entry.isDirectory()) {
-        pending.push(file);
+        if (file !== GENERATED) {
+          pending.push(file);
+        }
       } else if (EXTENSIONS.has(path.extname(file)) && entry.name !== SELF) {
         files.push(file);
       }

@@ -12,7 +12,7 @@
   },
   "options": { "typeAware": true, "typeCheck": false },
   "env": { "browser": true, "es2024": true },
-  "ignorePatterns": ["dist", ".astro", "node_modules", "test-results"],
+  "ignorePatterns": ["dist", ".astro", "node_modules", "test-results", "src/wasm"],
   "rules": {
     "import/no-relative-parent-imports": "off",
     "typescript/prefer-readonly-parameter-types": "off",

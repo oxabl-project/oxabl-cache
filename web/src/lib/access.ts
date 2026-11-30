@@ -1,6 +1,6 @@
-import { asObject, type Decoder, field, listIn, string, wholeNumber } from "./decode.ts";
+import { arrayOf, asObject, type Decoder, field, listIn, string, wholeNumber } from "./decode.ts";
 import { cacheId } from "./ids.ts";
-import { GRANTS_MAX } from "./limits.ts";
+import { GRANTS_MAX, OWNER_MESSAGE_BYTES_MAX } from "./limits.ts";
 import { decodeGrants, type Grant } from "./protocol.ts";
 import { err, ok, type Result } from "./result.ts";
 
@@ -194,3 +194,27 @@ export function validatePolicy(input: PolicyInput): Result<NewPolicy, readonly s
     })),
   });
 }
+
+/** The pending requests to show, and the server's list as JSON text for the owner worker. */
+export interface JoinBatch {
+  readonly requests: readonly JoinRequest[];
+  /** Forwarded unread to the worker, which verifies each ID token. The page never parses it. */
+  readonly forwarded: string;
+}
+
+export const decodeJoinBatch: Decoder<JoinBatch> = (value, path) => {
+  const source = asObject(value, path);
+  if (!source.ok) {
+    return source;
+  }
+  const requests = field(source.value, "requests", arrayOf(joinRequestOf), path);
+  if (!requests.ok) {
+    return requests;
+  }
+  const raw: unknown = Reflect.get(source.value, "requests");
+  const forwarded = JSON.stringify(raw);
+  if (forwarded.length > OWNER_MESSAGE_BYTES_MAX) {
+    return err({ path: `${path}.requests`, expected: "a list the owner module can read" });
+  }
+  return ok({ requests: requests.value, forwarded });
+};

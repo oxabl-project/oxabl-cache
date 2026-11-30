@@ -7,6 +7,8 @@ export interface Panel {
   readonly failure: (failure: ApiFailure, forbiddenMessage: string) => void;
   /** Says how the last action went, beside the panel's form. Needs `messages` on the panel. */
   readonly message: (kind: "ok" | "error", text: string) => void;
+  /** Removes the last message. Needs `messages` on the panel. */
+  readonly clearMessage: () => void;
 }
 
 export const NEEDS_TENANT_ADMIN = "This needs a tenant admin. Your account is not one.";
@@ -45,6 +47,9 @@ export function panel(id: string): Panel {
       slot.replaceChildren(
         el("p", { className: kind === "error" ? "notice error" : "notice", attributes }, text),
       );
+    },
+    clearMessage: () => {
+      requireElement(`${id}-message`).replaceChildren();
     },
   };
 }
