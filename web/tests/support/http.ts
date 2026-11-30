@@ -1,4 +1,19 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+
+/** One request to the fake cache server, as the routes see it. */
+export interface Call {
+  readonly method: string;
+  readonly pathname: string;
+  readonly body: string;
+  readonly rawBody: Buffer;
+  readonly headers: IncomingHttpHeaders;
+}
 
 export type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<void> | void;
 
@@ -37,7 +52,8 @@ export async function listen(handler: Handler): Promise<Listening> {
   };
 }
 
-export async function readBody(request: IncomingMessage): Promise<string> {
+/** The exact bytes of a body, for a route that carries binary data. */
+export async function readBodyBytes(request: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -50,10 +66,14 @@ export async function readBody(request: IncomingMessage): Promise<string> {
       chunks.push(chunk);
     });
     request.on("end", () => {
-      resolve(Buffer.concat(chunks).toString("utf8"));
+      resolve(Buffer.concat(chunks));
     });
     request.on("error", reject);
   });
+}
+
+export async function readBody(request: IncomingMessage): Promise<string> {
+  return (await readBodyBytes(request)).toString("utf8");
 }
 
 export function sendJson(response: ServerResponse, status: number, body: unknown): void {

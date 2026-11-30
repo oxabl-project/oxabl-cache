@@ -33,7 +33,7 @@ export const test = base.extend<Fixtures>({
     await use(world);
     await world.close();
   },
-  page: async ({ page }, use) => {
+  page: async ({ page, world }, use) => {
     const problems: string[] = [];
     page.on("console", (message) => {
       if (isPolicyProblem(message.text())) {
@@ -44,6 +44,7 @@ export const test = base.extend<Fixtures>({
       problems.push(`page error: ${error.message}`);
     });
     await page.addInitScript(REPORT_VIOLATIONS);
+    await world.joinIdp.install(page);
     await use(page);
     expect(problems, "the browser reported CSP, Trusted Types or script errors").toEqual([]);
   },

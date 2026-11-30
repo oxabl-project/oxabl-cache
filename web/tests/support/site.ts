@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createFakeApi, type FakeApi } from "./fake-api.ts";
 import { type FakeIdp, startFakeIdp } from "./fake-idp.ts";
+import { createJoinIdp, JOIN_ISSUER, type JoinIdp } from "./join-idp.ts";
 import { listen } from "./http.ts";
 import { TENANT } from "./data.ts";
 
@@ -14,16 +15,17 @@ const TYPES: Readonly<Record<string, string>> = {
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".json": "application/json",
+  ".wasm": "application/wasm",
 };
 
-/** The policy the server sets on `/app/`, with the sign-in issuer allowed to connect. */
-export function contentSecurityPolicy(issuerOrigin: string): string {
+/** The policy the server sets on `/app/`, with the issuers' origins allowed to connect. */
+export function contentSecurityPolicy(issuerOrigins: readonly string[]): string {
   return [
     "default-src 'none'",
     "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self'",
     "img-src 'self' data:",
-    `connect-src 'self' ${issuerOrigin}`,
+    `connect-src 'self' ${issuerOrigins.join(" ")}`,
     "worker-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
@@ -35,6 +37,8 @@ export function contentSecurityPolicy(issuerOrigin: string): string {
 export interface World {
   readonly origin: string;
   readonly idp: FakeIdp;
+  /** The issuer a test owner's vault pins; the page reaches it through a routed address. */
+  readonly joinIdp: JoinIdp;
   readonly api: FakeApi;
   readonly close: () => Promise<void>;
 }
@@ -52,7 +56,8 @@ export async function startWorld(): Promise<World> {
   const api = createFakeApi((idToken, audience) => idp.issued.get(idToken) === audience);
   api.state.issuers.push(idp.issuer);
   api.state.loginConfig = { issuer: idp.issuer, clientId: `oxabl-cache:${TENANT}` };
-  const csp = contentSecurityPolicy(idp.issuer);
+  const joinIdp = createJoinIdp();
+  const csp = contentSecurityPolicy([idp.issuer, JOIN_ISSUER]);
   const site = await listen(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://site.invalid");
     if (url.pathname.startsWith("/v1/")) {
@@ -78,6 +83,7 @@ export async function startWorld(): Promise<World> {
   return {
     origin: site.origin,
     idp,
+    joinIdp,
     api,
     close: async () => {
       await site.close();

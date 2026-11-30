@@ -64,3 +64,15 @@ export async function openSignInSettings(page: Page, world: World): Promise<void
   await page.getByRole("link", { name: "Sign-in settings" }).click();
   await page.waitForURL(`${world.origin}/app/sign-in/`);
 }
+
+/** Everything in the tab's session storage, as one text. */
+export async function sessionStorageText(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const entries: string[] = [];
+    for (let index = 0; index < window.sessionStorage.length; index += 1) {
+      const key = window.sessionStorage.key(index) ?? "";
+      entries.push(`${key}=${window.sessionStorage.getItem(key) ?? ""}`);
+    }
+    return entries.join("\n");
+  });
+}
