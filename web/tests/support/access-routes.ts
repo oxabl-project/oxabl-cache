@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 import { CACHE_DOCS, CACHE_MAIN, TENANT } from "./data.ts";
-import { readBodyJson, sendError, sendJson } from "./http.ts";
+import { type Call, readBodyJson, sendError, sendJson } from "./http.ts";
 
 const POLICIES_MAX = 64;
 
@@ -32,6 +32,8 @@ export interface AccessState {
   policiesConfigured: boolean;
   /** Join requests answer 403 unless the caller holds `cache:admin`. */
   cacheAdmin: boolean;
+  /** What an owner decided for a join request, by id; a decided request is no longer pending. */
+  readonly decisions: Map<string, string>;
 }
 
 const KNOWN_CACHES = new Set([CACHE_MAIN, CACHE_DOCS]);
@@ -39,6 +41,10 @@ const HUMAN_SCOPES = new Set(["read", "write:personal"]);
 
 export function isAccessRoute(pathname: string): boolean {
   return pathname === "/v1/tenant/sign-in" || pathname === "/v1/tenant/access-policies";
+}
+
+export function isJoinStateRoute(pathname: string): boolean {
+  return /^\/v1\/caches\/[^/]+\/join-requests\/[^/]+\/state$/u.test(pathname);
 }
 
 export function isJoinRoute(pathname: string): boolean {
@@ -224,15 +230,39 @@ export function handleJoinRoute(state: AccessState, response: ServerResponse): v
     return;
   }
   sendJson(response, 200, {
-    requests: state.joinRequests.map((request) => ({
-      id: request.id,
-      principal: "p_user_2",
-      label: request.label,
-      descriptor: request.descriptor,
-      id_token: request.idToken,
-      created_at: request.createdAt,
-      state: "pending",
-      decided_at: null,
-    })),
+    requests: state.joinRequests
+      .filter((request) => !state.decisions.has(request.id))
+      .map((request) => ({
+        id: request.id,
+        principal: "p_user_2",
+        label: request.label,
+        descriptor: request.descriptor,
+        id_token: request.idToken,
+        created_at: request.createdAt,
+        state: "pending",
+        decided_at: null,
+      })),
   });
+}
+
+/** `POST …/join-requests/{id}/state`: 204, 404 for an unknown request, 409 when decided. */
+export function handleJoinStateRoute(
+  state: AccessState,
+  call: Call,
+  response: ServerResponse,
+): void {
+  const id = decodeURIComponent(call.pathname.split("/")[5] ?? "");
+  const decided = readString(readBodyJson(call.body), "state");
+  if (!state.cacheAdmin) {
+    sendError(response, 403, "forbidden", "cache admin required");
+  } else if (call.method !== "POST" || (decided !== "approved" && decided !== "rejected")) {
+    sendError(response, 400, "bad_request", "the state is approved or rejected");
+  } else if (!state.joinRequests.some((request) => request.id === id)) {
+    sendError(response, 404, "not_found", "no such join request");
+  } else if (state.decisions.has(id)) {
+    sendError(response, 409, "conflict", "the request is already decided");
+  } else {
+    state.decisions.set(id, decided);
+    response.writeHead(204).end();
+  }
 }

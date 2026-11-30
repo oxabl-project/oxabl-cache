@@ -10,11 +10,13 @@ Each rule names what holds it: a compiler flag, a lint rule, a test, or review. 
 
 ### Secrets
 
-The page holds a session token now and an owner key later. A leak ends the trust model, so these rules come first.
+The page holds a session token. An owner who unlocks the owner key puts it in a worker, never in the page. A leak ends the trust model, so these rules come first.
 
 - The session token lives in `sessionStorage` and nowhere else: not in `localStorage`, not in a cookie, not in a URL, not in a log. _Held by:_ oxlint `no-restricted-globals`, `no-restricted-properties` (`localStorage`, `cookie`) and `no-console`, and the sign-in test, which asserts that no request URL and no page address carries the token.
 - The PKCE verifier, `state` and `nonce` live in `sessionStorage` until the callback takes them, and the callback removes them first. A callback address works once. _Held by:_ the "works once" test.
-- Decode only the fields a page uses. The join-request route sends each person's raw ID token; `JoinRequest` has no field for it and no decoder reads it. A policy's value goes out in one request and is never shown, stored or logged. _Held by:_ the join and policy tests, which look for the token and the value in the page, in storage and in every answer.
+- Decode only the fields a page uses. The join-request route sends each person's raw ID token; `JoinRequest` has no field for it and no decoder reads it. A policy's value goes out in one request and is never shown, stored or logged. The one exception is the join-request list, which the page hands to the owner worker as one opaque text and never parses. _Held by:_ the join and policy tests, which look for the token and the value in the page, in storage and in every answer.
+- The owner key and the vault passphrase never reach the page. Only the owner worker (`src/worker/`) imports the WebAssembly build, and it holds at most one opened vault. The page sends the passphrase once, in `open`, clears the field first, and keeps no copy. A worker call has a timeout that ends the worker, and a message has a size bound. The issuer whose keys check a join request is the one the vault pins, never one the server names. _Held by:_ the owner tests, which record every request the page makes and look for the passphrase and the identity in them, and the test that gives the server another issuer. The size bound is held by the test with an oversized request list; the timeout by review.
+- A worker starts only through a Trusted Types policy that accepts the built worker's address and nothing else. _Held by:_ the browser tests, which serve the site with the production policy and fail on any violation.
 - Never put a secret in an error message or an assertion message. A failure names the step, not the value. _Held by:_ review.
 - No inline script, no inline style, no `on*=` attribute, no HTML string, no `eval`. The server sends a strict Content Security Policy with Trusted Types, so such code fails to run. _Held by:_ `scripts/check-csp.ts` on the built site; oxlint `no-restricted-properties` (`innerHTML`, `outerHTML`, `insertAdjacentHTML`), `no-eval`, `no-implied-eval`, `no-new-func` and `no-script-url`; and the browser tests, which serve the site with the production policy and fail on any violation the browser reports.
 - Build DOM with `el()` from `src/lib/dom.ts` and `textContent`. Text from the server or the identity provider is never markup. _Held by:_ the rules above, review.
@@ -87,7 +89,7 @@ An assertion finds a programmer error. An operating error, such as a server that
 
 ### Tests
 
-- Tests are black box. A Playwright test drives the built site in Chromium against fakes of the environment: a cache server and an identity provider, written as small Node HTTP servers in `tests/support/`. A test never imports from `src/`.
+- Tests are black box. A Playwright test drives the built site in Chromium against fakes of the environment: a cache server and identity providers, written as small Node servers in `tests/support/`. A test never imports from `src/`. The one exception is `src/wasm/`, the WebAssembly build that `pnpm wasm` makes: the test support loads it in Node to make real owners and devices, and to check the roster and the vault the page published.
 - The fakes enforce the contract. The identity provider checks the PKCE challenge, the redirect address and the client id. The cache server answers real status codes and the error envelope. A fake that accepts anything makes a test that cannot fail.
 - The browser reports every CSP, Trusted Types and script error, and the fixture fails the test on any.
 - After you write a test or a guard, break what it protects and check that it goes red and names the failing assertion. Record the break in the pull request.
@@ -97,6 +99,7 @@ An assertion finds a programmer error. An operating error, such as a server that
 
 | Script           | What it does                                                                                        |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
+| `pnpm wasm`      | Builds `crates/oxabl-cache-web-crypto` to WebAssembly into `src/wasm/`. Everything below needs it.  |
 | `pnpm fmt:check` | oxfmt in check mode. `pnpm fmt` writes.                                                             |
 | `pnpm lint`      | oxlint with every category on, type-aware, `--deny-warnings`; then `scripts/check-suppressions.ts`. |
 | `pnpm typecheck` | `astro check`: TypeScript with every strictness flag, and the `.astro` files.                       |
@@ -115,6 +118,8 @@ The lint configuration is `.oxlintrc.json`. It turns on `correctness`, `suspicio
 | `eslint/default-case`                                                                                                | `switch-exhaustiveness-check` is stricter.                                               |
 | `eslint/require-await`                                                                                               | `typescript/require-await` replaces it, and it allows a function that returns a promise. |
 | `unicorn/prefer-query-selector`                                                                                      | Elements are found by id, in one place (`requireElement`).                               |
+
+`src/wasm/` is in the lint `ignorePatterns` and is skipped by `check-suppressions.ts`: wasm-bindgen writes it, it is git-ignored, and it carries its own lint comments.
 
 The config also turns off `import/no-unassigned-import` and `import/unambiguous` for `.astro` files (a page script is a bare import), `import/no-default-export` for the two config files, `node/no-process-env` for the Playwright config, and `no-restricted-properties` under `tests/`, where a test reads `localStorage` and `document.cookie` to prove they are empty.
 

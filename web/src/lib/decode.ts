@@ -109,3 +109,19 @@ export function listIn<T>(key: string, item: Decoder<T>): Decoder<readonly T[]> 
     return field(source.value, key, arrayOf(item), path);
   };
 }
+
+/** An object member that may be absent or `null`; either reads as `null`. */
+export function optional<T>(inner: Decoder<T>): Decoder<T | null> {
+  return (value, path) => (value === undefined || value === null ? ok(null) : inner(value, path));
+}
+
+export const bytes: Decoder<Uint8Array> = (value, path) =>
+  value instanceof Uint8Array ? ok(value) : mismatch(path, "bytes");
+
+/** A string that is one of `allowed`; the decoder returns the matching member. */
+export function oneOf<const T extends string>(allowed: readonly T[]): Decoder<T> {
+  return (value, path) => {
+    const found = allowed.find((candidate) => candidate === value);
+    return found === undefined ? mismatch(path, `one of ${allowed.join(", ")}`) : ok(found);
+  };
+}

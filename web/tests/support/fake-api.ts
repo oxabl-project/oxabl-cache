@@ -1,14 +1,17 @@
 import { randomBytes } from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { CACHE_DOCS, CACHE_MAIN, PRINCIPAL, TENANT } from "./data.ts";
 import {
   type AccessState,
   handleAccessRoute,
   handleJoinRoute,
+  handleJoinStateRoute,
   isAccessRoute,
   isJoinRoute,
+  isJoinStateRoute,
 } from "./access-routes.ts";
-import { readBody, sendError, sendJson } from "./http.ts";
+import { type Call, readBodyBytes, sendError, sendJson } from "./http.ts";
+import { handleOwnerRoute, isOwnerRoute, type OwnerState } from "./owner-routes.ts";
 import { LIVE_BYTES, quota, tenantData } from "./tenant-data.ts";
 
 export interface RecordedRequest {
@@ -16,10 +19,14 @@ export interface RecordedRequest {
   readonly url: string;
   readonly authorization: string | null;
   readonly body: string;
+  /** Every header the page sent, lower-cased. */
+  readonly headers: IncomingHttpHeaders;
+  /** The body's exact bytes; the roster is binary. */
+  readonly rawBody: Buffer;
 }
 
 /** What a test can change about the fake cache server while the page is open. */
-export interface ApiState extends AccessState {
+export interface ApiState extends AccessState, OwnerState {
   tenantAdmin: boolean;
   sessionSeconds: number;
   /** Status to answer on one tenant route instead of its data, keyed by path. */
@@ -154,12 +161,6 @@ function cacheInfo(state: ApiState): Record<string, unknown> {
   };
 }
 
-interface Call {
-  readonly method: string;
-  readonly pathname: string;
-  readonly body: string;
-}
-
 function route(context: Context, call: Call, response: ServerResponse): void {
   const { state } = context;
   const url = { pathname: call.pathname };
@@ -175,6 +176,10 @@ function route(context: Context, call: Call, response: ServerResponse): void {
     });
   } else if (url.pathname === `/v1/caches/${CACHE_MAIN}`) {
     sendJson(response, 200, cacheInfo(state));
+  } else if (isOwnerRoute(url.pathname)) {
+    handleOwnerRoute(state, call, response);
+  } else if (isJoinStateRoute(url.pathname)) {
+    handleJoinStateRoute(state, call, response);
   } else if (isJoinRoute(url.pathname)) {
     const forced = state.failing.get(url.pathname);
     if (forced === undefined) {
@@ -195,12 +200,15 @@ async function handle(
   response: ServerResponse,
 ): Promise<void> {
   const url = new URL(request.url ?? "/", "http://fake.invalid");
-  const body = await readBody(request);
+  const rawBody = await readBodyBytes(request);
+  const body = rawBody.toString("utf8");
   context.requests.push({
     method: request.method ?? "GET",
     url: `${url.pathname}${url.search}`,
     authorization: request.headers.authorization ?? null,
     body,
+    headers: request.headers,
+    rawBody,
   });
   const expiresAt = context.sessions.get(bearerOf(request));
   if (url.pathname === "/v1/auth/login-config") {
@@ -213,7 +221,14 @@ async function handle(
     context.sessions.delete(bearerOf(request));
     response.writeHead(204).end();
   } else {
-    route(context, { method: request.method ?? "GET", pathname: url.pathname, body }, response);
+    const call = {
+      method: request.method ?? "GET",
+      pathname: url.pathname,
+      body,
+      rawBody,
+      headers: request.headers,
+    };
+    route(context, call, response);
   }
 }
 
@@ -232,6 +247,11 @@ export function createFakeApi(verifyIdToken: IdTokenCheck): FakeApi {
       failing: new Map(),
       rosterVersion: 12,
       singleTenant: false,
+      decisions: new Map(),
+      roster: null,
+      vault: null,
+      rosterConflicts: 0,
+      staleStatus: 412,
     },
     requests: [],
     sessions: new Map(),
