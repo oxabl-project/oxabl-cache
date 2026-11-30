@@ -2,6 +2,7 @@ import { el, table } from "../lib/dom.ts";
 import { formatBytes, formatInstant } from "../lib/format.ts";
 import { paths } from "../lib/app.ts";
 import { pendingBadge } from "./badge.ts";
+import { usageMeter } from "./usage.ts";
 import type { CacheSummary } from "../lib/protocol.ts";
 import type { AdminCache } from "../lib/tenant.ts";
 
@@ -11,18 +12,7 @@ function usage(cache: CacheSummary): HTMLElement {
   if (hardBytes === 0) {
     return el("span", {}, label);
   }
-  const meter = el(
-    "meter",
-    {
-      attributes: {
-        min: "0",
-        max: String(hardBytes),
-        value: String(Math.min(liveBytes, hardBytes)),
-        "aria-label": `Live bytes of ${cache.displayName}`,
-      },
-    },
-    label,
-  );
+  const meter = usageMeter(cache.quota, `Live bytes of ${cache.displayName}`, label);
   return el("span", { className: "usage" }, meter, " ", label);
 }
 

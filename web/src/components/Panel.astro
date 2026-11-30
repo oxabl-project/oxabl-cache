@@ -14,6 +14,6 @@ const { id, title, badge = false, messages = false } = Astro.props;
     {title}
     {badge && <span id={`${id}-badge`} class="badge" hidden />}
   </h2>
-  <div id={`${id}-body`} aria-live="polite"><p class="notice">Loading…</p></div>
+  <div id={`${id}-body`} aria-live="polite"></div>
   {messages && <div id={`${id}-message`} class="message" />}
 </section>

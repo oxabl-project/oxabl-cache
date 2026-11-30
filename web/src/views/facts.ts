@@ -1,6 +1,7 @@
 import { facts, el } from "../lib/dom.ts";
 import { formatBytes } from "../lib/format.ts";
 import type { CacheInfo, Me } from "../lib/protocol.ts";
+import { usageMeter } from "./usage.ts";
 
 export function connectionFacts(server: string, me: Me, info: CacheInfo): HTMLElement {
   return facts([
@@ -18,22 +19,20 @@ export function connectionFacts(server: string, me: Me, info: CacheInfo): HTMLEl
 
 export function quotaFacts(info: CacheInfo): HTMLElement {
   const { quota } = info;
-  const meter = el(
-    "meter",
-    {
-      attributes: {
-        min: "0",
-        max: String(Math.max(quota.hardBytes, 1)),
-        value: String(Math.min(quota.liveBytes, Math.max(quota.hardBytes, 1))),
-        "aria-label": "Live bytes against the hard quota",
-      },
-    },
-    `${formatBytes(quota.liveBytes)} live`,
-  );
+  const meter =
+    quota.hardBytes === 0
+      ? []
+      : [
+          usageMeter(
+            quota,
+            "Live bytes against the hard quota",
+            `${formatBytes(quota.liveBytes)} live`,
+          ),
+        ];
   return el(
     "div",
     {},
-    meter,
+    ...meter,
     facts([
       ["Hard quota", formatBytes(quota.hardBytes)],
       ["Live", formatBytes(quota.liveBytes)],

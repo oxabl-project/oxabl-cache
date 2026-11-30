@@ -9,7 +9,8 @@ import Page from "../layouts/Page.astro";
   <section id="cache-problem" hidden>
     <p id="cache-problem-text" class="notice error" role="alert"></p>
   </section>
-  <div id="cache-panels">
+  <p id="cache-panels-loading" class="notice" role="status">Loading…</p>
+  <div id="cache-panels" hidden>
     <Panel id="facts" title="Connection" />
     <Panel id="owner-vault" title="Owner key" messages />
     <Panel id="join-requests" title="Join requests" badge messages />

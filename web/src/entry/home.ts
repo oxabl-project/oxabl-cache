@@ -17,7 +17,10 @@ const REASONS: Readonly<Record<string, string>> = {
 const TENANT_NEEDED =
   "This server hosts several tenants. Open the dashboard from the link your tenant admin gave you: it carries the tenant in the address.";
 
-function show(state: State, detail?: string): void {
+/** Shows one state and the reason for the visit in the same frame, so the line that says why
+ * does not push the state down. */
+function show(state: State, detail: string | undefined, reason: string): void {
+  requireElement("reason").textContent = reason;
   for (const name of STATES) {
     requireElement(`state-${name}`).hidden = name !== state;
   }
@@ -51,7 +54,7 @@ async function start(target: SignInTarget, button: HTMLButtonElement): Promise<v
     window.location.assign(started.value);
   } else {
     button.disabled = false;
-    show("failed", started.error.message);
+    show("failed", started.error.message, requireElement("reason").textContent);
   }
 }
 
@@ -70,20 +73,20 @@ async function main(): Promise<void> {
     return;
   }
   const query = new URLSearchParams(window.location.search);
-  requireElement("reason").textContent = REASONS[query.get("reason") ?? ""] ?? "";
+  const reason = REASONS[query.get("reason") ?? ""] ?? "";
   const tenantRequested = query.get("tenant");
   if (tenantRequested !== null && !isTenantId(tenantRequested)) {
-    show("failed", "The tenant in the address is not a tenant id.");
+    show("failed", "The tenant in the address is not a tenant id.", reason);
     return;
   }
   const config = await fetchLoginConfig(window.location.origin, tenantRequested);
   if (config.ok) {
     wireSignIn({ config: config.value, tenantRequested, storage });
-    show("ready");
+    show("ready", undefined, reason);
   } else if (config.error.kind === "not_found") {
-    show("not-set-up");
+    show("not-set-up", undefined, reason);
   } else {
-    show("failed", describeConfigFailure(config.error, tenantRequested));
+    show("failed", describeConfigFailure(config.error, tenantRequested), reason);
   }
 }
 
