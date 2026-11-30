@@ -28,7 +28,7 @@ The code style is [web/STYLE.md](../web/STYLE.md): TigerStyle for TypeScript, wi
 
 ## How it is served
 
-The server serves the files of `web/dist/` under `/app/` and nothing else. It sets these headers on every `/app/` response:
+The server serves the files of `web/dist/` under `/app/` and nothing else. The container image builds them and ships them in `/usr/share/oxabl-cache/dashboard`. The Helm chart serves them by default (`dashboard.enabled`), and adds the origins of `oidc.issuerAllowlist` and `dashboard.extraConnectSrc` to `connect_src`. It sets these headers on every `/app/` response:
 
 ```
 Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' <issuers>; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'

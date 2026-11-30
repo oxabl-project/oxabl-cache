@@ -1,11 +1,35 @@
-# Static musl build of the server and admin binaries on a distroless base.
-# Build from the repository root:
+# Static musl build of the server and admin binaries on a distroless base, with the web
+# dashboard's built files in /usr/share/oxabl-cache/dashboard. Build from the repository root:
 #   docker build -f deploy/container/Containerfile -t oxabl-cache-server .
 
 ARG RUST_IMAGE=docker.io/library/rust:1.99-alpine@sha256:7e9e2d068a107a2adafd19930011178d14a78326053cd4c3a9f7ad3fd049557d
+ARG NODE_IMAGE=docker.io/library/node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:25ac8f0c3b2334a9eb05452266bd4697864a8c8ef0ef71e5e6480d7f92868329
 # A platform whose volumes cannot take the image's ownership (Fly) runs as 0:0.
 ARG RUNTIME_USER=65532:65532
+
+# The dashboard is the same on every platform, so its stages run on the build machine's own.
+FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS wasm
+RUN apk add --no-cache build-base
+WORKDIR /src
+COPY . .
+# wasm-bindgen-cli must be the exact version of the wasm-bindgen crate in Cargo.lock.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)" \
+    && test -n "$version" \
+    && cargo install --locked --root /opt/wasm-bindgen wasm-bindgen-cli --version "$version" \
+    && cd web && PATH="/opt/wasm-bindgen/bin:$PATH" sh scripts/build-wasm.sh
+
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web
+WORKDIR /src/web
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN npm install --global --no-fund --no-audit "$(node -p 'require("./package.json").packageManager')" \
+    && pnpm install --frozen-lockfile
+COPY web/ ./
+COPY --from=wasm /src/web/src/wasm ./src/wasm
+# check-csp refuses a file the server would refuse to serve, before the image ships it.
+RUN pnpm build && pnpm check:csp
 
 FROM ${RUST_IMAGE} AS build
 RUN apk add --no-cache build-base cmake perl
@@ -29,6 +53,7 @@ ARG RUNTIME_USER
 COPY --from=build /out/usr/local/bin/ /usr/local/bin/
 COPY --from=build --chown=65532:65532 /out/var/lib/oxabl-cache /var/lib/oxabl-cache
 COPY --from=build /out/etc/oxabl-cache /etc/oxabl-cache
+COPY --from=web /src/web/dist /usr/share/oxabl-cache/dashboard
 VOLUME /var/lib/oxabl-cache
 USER ${RUNTIME_USER}
 EXPOSE 8443 9090 9091

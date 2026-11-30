@@ -55,4 +55,12 @@ if helm template check "$chart" -f "$chart/examples/single-node-postgres.yaml" \
     --set metadata.postgres.passwordSecret.name= >/dev/null 2>&1; then
   fail "single-node with a Postgres URL and no password Secret rendered"
 fi
+r2="$(helm template check "$chart" -f "$chart/examples/hosted-r2.yaml" --set 'dashboard.extraConnectSrc[0]=https://keys.example.com')"
+printf '%s\n' "$r2" | grep -qF 'dir = "/usr/share/oxabl-cache/dashboard"' || fail "hosted-r2: the dashboard is not served"
+printf '%s\n' "$r2" | grep -qF 'connect_src = ["https://token.actions.githubusercontent.com", "https://gitlab.com", "https://keys.example.com"]' \
+  || fail "hosted-r2: connect_src is not the issuer origins and the extra origins"
+if helm template check "$chart" -f "$chart/examples/hosted-r2.yaml" --set dashboard.enabled=false \
+    | grep -q '\[dashboard\]'; then
+  fail "a chart with dashboard.enabled=false serves the dashboard"
+fi
 echo "helm checks: ok"
