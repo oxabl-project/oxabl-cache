@@ -26,7 +26,6 @@ use crate::progress::Progress;
 use crate::stats::Counters;
 
 pub(crate) use error::{ApiError, StatusError};
-pub(crate) use join_requests::JoinRequestRow;
 pub(crate) use object::RangeBody;
 pub(crate) use uploads::{UploadRequest, UploadSlot, sha256};
 

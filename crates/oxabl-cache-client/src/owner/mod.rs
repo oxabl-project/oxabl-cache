@@ -13,9 +13,10 @@ use crate::cache::Cache;
 use crate::config::{Config, owner_key_text};
 use crate::roster_summary::RosterSummary;
 
-pub use approve::{ApprovalPass, ApprovalRule, JoinDecision, JoinOutcome, join_nonce};
+pub use approve::{ApprovalPass, ApprovalRule, JoinOutcome, join_nonce};
 pub use error::OwnerError;
 pub use init::{InitReport, InitRequest, init};
+pub use oxabl_cache_crypto::join::JoinDecision;
 pub use publish::{Published, Purge};
 
 /// A cache handle whose identity is an owner, which signs the rosters it publishes.

@@ -15,6 +15,7 @@ integrity. ADRs: [0004](adr/0004-crypto-scheme.md), [0005](adr/0005-trust-tiers.
 | CI producer (protected-branch jobs) | Writing the trusted namespace: holds a `ci` signing key. |
 | Developer | Reading trusted entries; writing their own personal namespace. |
 | Reader (PR jobs, read-only tools) | Reading only. |
+| Dashboard page in an owner's browser | What the owner trusts it with once they unlock their vault there (below, "The owner key in the browser"). |
 | Server, operator, storage provider | **Availability only.** Neither confidentiality nor integrity. |
 | Network attacker, other tenants, departed members | Nothing. |
 
@@ -340,6 +341,7 @@ cache design can detect that.
   access: a person admitted this way still needs an owner to add their device to the
   roster before they can read anything.
 - **Join requests** carry a fresh ID token whose `nonce` is a hash of the cache and the device's descriptor, so the sign-in vouches for that device only. The owner's client (`approve`) verifies the token against the issuer pinned in `.oxabl/cache.toml`, with keys it fetches itself, before it adds anyone: a server that forges, replays or re-binds a request cannot get a key added without the issuer's signature over a nonce bound to its own descriptor.
+- **The owner key in the browser.** An owner can keep their identity in an owner vault so the dashboard can approve joins. The vault is an age file (scrypt, work factor 2^18) that the browser seals under a generated six-word passphrase from the EFF long list (about 77 bits); it holds the identity, the pinned owner keys, the `[login]` issuer and the roster high-water mark. The server keeps the sealed bytes and cannot open them: a stolen vault gives an attacker an offline guess at the passphrase under scrypt. Because the pins and the issuer are inside the vault, a server that swaps the roster, the vault or the issuer it names cannot change what the dashboard trusts, and the dashboard verifies every join request against the pinned issuer as `approve` does. The cost is the one every web password manager carries: the page's code comes from the server, so whoever controls the server can serve a page that steals the key the next time an owner unlocks it there. The page is locked down (operations.md, `[dashboard]`) and the owner identity never leaves the WebAssembly memory of a worker, but an owner who does not accept that risk keeps their key out of the browser and approves with `oxabl-cache approve` instead.
 - **Sessions** are random, stored hashed, revocable at once, and listed per user.
 - **Presigned URLs** are bearer capabilities for one pack for 15 minutes; a leaked
   URL yields ciphertext only.

@@ -1,52 +1,20 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use oxabl_cache_crypto::id_token::{self, KeySet, SignedIn};
-use oxabl_cache_format::Role;
+use oxabl_cache_crypto::id_token::KeySet;
+pub use oxabl_cache_crypto::join::{ApprovalRule, JoinOutcome, join_nonce};
+use oxabl_cache_crypto::join::{
+    JoinDecision, JoinRequest, JoinScope, MAX_PER_PASS, plan_admissions,
+};
 use reqwest::Client;
 use serde::Deserialize;
 use url::Url;
 
 use super::Owner;
 use super::error::OwnerError;
-use crate::api::JoinRequestRow;
 
-/// Oldest sign-in a join request may rest on, in seconds.
-const MAX_SIGN_IN_AGE_SECS: i64 = 14 * 24 * 60 * 60;
-/// Requests decided in one pass at most.
-const MAX_PER_PASS: usize = 64;
-/// Suffixes tried to make a joining person's label unique.
-const MAX_LABEL_SUFFIX: u32 = 99;
 /// Largest discovery or key document read.
 const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
-const NONCE_DOMAIN: &[u8] = b"oxabl-cache v1 join";
-
-/// Joining people whose verified token carries `value` in `claim` get `role`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApprovalRule {
-    pub claim: String,
-    pub value: String,
-    pub role: Role,
-}
-
-/// What a pass did with one request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum JoinDecision {
-    /// Added to the roster under `label`.
-    Approved { label: String, role: Role },
-    /// Verified, but no rule matched: it waits for a decision by hand.
-    Waiting,
-    /// Its proof did not verify; the server is told to reject it.
-    Rejected(&'static str),
-}
-
-/// One request and what became of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JoinOutcome {
-    pub id: String,
-    pub label: String,
-    pub decision: JoinDecision,
-}
 
 /// The result of one approval pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,16 +22,6 @@ pub struct ApprovalPass {
     pub outcomes: Vec<JoinOutcome>,
     /// The roster version that added the approved devices, when one was published.
     pub roster_version: Option<u64>,
-}
-
-/// The join nonce of `descriptor` for the cache: hex BLAKE3 of the domain, the cache id's bytes
-/// and the descriptor text.
-pub fn join_nonce(cache: &oxabl_cache_format::CacheId, descriptor: &str) -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(NONCE_DOMAIN);
-    hasher.update(&cache.0);
-    hasher.update(descriptor.as_bytes());
-    hasher.finalize().to_hex().to_string()
 }
 
 #[derive(Deserialize)]
@@ -122,45 +80,6 @@ fn now() -> i64 {
 }
 
 impl Owner {
-    fn check(
-        &self,
-        keys: &KeySet,
-        issuer: &str,
-        row: &JoinRequestRow,
-    ) -> Result<SignedIn, &'static str> {
-        let pins = &self.cache.inner.pins;
-        if oxabl_cache_crypto::identity_string::parse_descriptor(&row.descriptor).is_err() {
-            return Err("not a member descriptor");
-        }
-        let audience = format!("oxabl-cache:{}", pins.tenant.to_text());
-        let person = id_token::verify(
-            &row.id_token,
-            keys,
-            issuer,
-            &audience,
-            now(),
-            MAX_SIGN_IN_AGE_SECS,
-        )?;
-        if person.claim("nonce") == Some(join_nonce(&pins.cache, &row.descriptor).as_str()) {
-            Ok(person)
-        } else {
-            Err("the sign-in does not bind this device")
-        }
-    }
-
-    fn free_label(&self, wanted: &str, taken: &[String]) -> Option<String> {
-        let roster = self.roster();
-        let held = |label: &str| {
-            taken.iter().any(|t| t == label) || roster.members.iter().any(|m| m.label == label)
-        };
-        if !held(wanted) {
-            return Some(wanted.to_owned());
-        }
-        (2..=MAX_LABEL_SUFFIX)
-            .map(|n| format!("{wanted}-{n}"))
-            .find(|label| !held(label))
-    }
-
     /// Verifies every pending join request by itself (the issuer's keys, the signature, the
     /// issuer, the audience, the sign-in's age and the nonce that binds the device) and adds
     /// the verified devices a rule admits, in one roster version. The issuer is the `[login]`
@@ -189,40 +108,32 @@ impl Owner {
             });
         }
         let keys = issuer_keys(&self.http, &issuer).await?;
-        let mut outcomes = Vec::with_capacity(rows.len());
-        let mut added: Vec<(String, String, Role)> = Vec::new();
-        for row in &rows {
-            let decision = match self.check(&keys, &issuer, row) {
-                Err(why) => JoinDecision::Rejected(why),
-                Ok(person) => {
-                    let rule = rules
-                        .iter()
-                        .find(|rule| person.holds(&rule.claim, &rule.value));
-                    let taken: Vec<String> =
-                        added.iter().map(|(_, label, _)| label.clone()).collect();
-                    match (rule, self.free_label(&row.label, &taken)) {
-                        (Some(rule), Some(label)) => {
-                            added.push((row.descriptor.clone(), label.clone(), rule.role));
-                            JoinDecision::Approved {
-                                label,
-                                role: rule.role,
-                            }
-                        }
-                        _ => JoinDecision::Waiting,
-                    }
-                }
-            };
-            outcomes.push(JoinOutcome {
-                id: row.id.clone(),
-                label: row.label.clone(),
-                decision,
-            });
-        }
-        let roster_version = if added.is_empty() {
+        let requests: Vec<JoinRequest> = rows
+            .into_iter()
+            .map(|row| JoinRequest {
+                id: row.id,
+                label: row.label,
+                descriptor: row.descriptor,
+                id_token: row.id_token,
+            })
+            .collect();
+        let tenant = inner.pins.tenant.to_text();
+        let scope = JoinScope {
+            keys: &keys,
+            issuer: &issuer,
+            tenant: &tenant,
+            cache: &inner.pins.cache,
+            now: now(),
+        };
+        let view = inner.view();
+        let plan = plan_admissions(view.roster.members(), &requests, scope, rules, &[]);
+        drop(view);
+        let roster_version = if plan.added.is_empty() {
             None
         } else {
-            Some(self.add_members(&added).await?.roster_version)
+            Some(self.add_entries(plan.added).await?.roster_version)
         };
+        let outcomes = plan.outcomes;
         for outcome in &outcomes {
             let approved = match outcome.decision {
                 JoinDecision::Approved { .. } => true,

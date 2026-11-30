@@ -3,6 +3,7 @@ mod dictionaries;
 mod flow;
 mod hierarchy;
 mod identities;
+mod joins;
 mod padding;
 mod record_tamper;
 mod records;

@@ -30,6 +30,8 @@ jobs:
         run: nix develop --command cargo fmt --all --check
       - name: Clippy
         run: nix develop --command cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy for the dashboard's WebAssembly
+        run: nix develop --command cargo clippy -p oxabl-cache-web-crypto --target wasm32-unknown-unknown --locked -- -D warnings
       - name: Allow unprivileged user namespaces for the OIDC tests
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
@@ -156,8 +158,20 @@ jobs:
           path: ~/.local/share/pnpm/store
           key: web-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml', 'flake.lock') }}
           restore-keys: web-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.rustup/toolchains
+            target
+          key: web-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'flake.lock') }}
+          restore-keys: web-cargo-${{ runner.os }}-
+      - name: Install the pinned toolchain
+        run: nix develop --command rustup toolchain install
       - name: Install
         run: nix develop --command pnpm install --frozen-lockfile
+      - name: Owner cryptography to WebAssembly
+        run: nix develop --command pnpm wasm
       - name: Format
         run: nix develop --command pnpm fmt:check
       - name: Lint

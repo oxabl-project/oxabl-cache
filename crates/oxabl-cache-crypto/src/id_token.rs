@@ -1,7 +1,9 @@
 //! Verifying an OIDC ID token on the client: an owner's client checks, by itself, the
 //! sign-in a join request rests on, without trusting the cache server.
 
+#[cfg(feature = "seal")]
 use aws_lc_rs::rsa::PublicKeyComponents;
+#[cfg(feature = "seal")]
 use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_FIXED, ED25519, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey,
 };
@@ -146,6 +148,7 @@ impl Jwk {
         family && named
     }
 
+    #[cfg(feature = "seal")]
     fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
         match &self.material {
             Material::Rsa { n, e } => PublicKeyComponents {
@@ -160,6 +163,53 @@ impl Jwk {
             Material::Ed { key } => UnparsedPublicKey::new(&ED25519, key)
                 .verify(message, signature)
                 .is_ok(),
+        }
+    }
+
+    /// The pure Rust twin of the aws-lc-rs check above, with the same key size rules.
+    #[cfg(not(feature = "seal"))]
+    fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
+        match &self.material {
+            Material::Rsa { n, e } => {
+                use rsa::pkcs1v15::{Signature, VerifyingKey};
+                use rsa::signature::Verifier;
+                let Ok(key) = rsa::RsaPublicKey::new_with_max_size(
+                    rsa::BigUint::from_bytes_be(n),
+                    rsa::BigUint::from_bytes_be(e),
+                    8192,
+                ) else {
+                    return false;
+                };
+                let Ok(signature) = Signature::try_from(signature) else {
+                    return false;
+                };
+                VerifyingKey::<rsa::sha2::Sha256>::new(key)
+                    .verify(message, &signature)
+                    .is_ok()
+            }
+            Material::Ec { point } => {
+                use p256::ecdsa::signature::Verifier;
+                use p256::ecdsa::{Signature, VerifyingKey};
+                let Ok(key) = VerifyingKey::from_sec1_bytes(point) else {
+                    return false;
+                };
+                let Ok(signature) = Signature::from_slice(signature) else {
+                    return false;
+                };
+                key.verify(message, &signature).is_ok()
+            }
+            Material::Ed { key } => {
+                let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) else {
+                    return false;
+                };
+                let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(&key) else {
+                    return false;
+                };
+                let Ok(signature) = ed25519_dalek::Signature::from_slice(signature) else {
+                    return false;
+                };
+                key.verify_strict(message, &signature).is_ok()
+            }
         }
     }
 }

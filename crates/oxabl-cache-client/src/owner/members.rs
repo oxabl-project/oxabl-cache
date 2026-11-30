@@ -73,10 +73,19 @@ impl Owner {
             }
             members.push(entry(label, *role, descriptor)?);
         }
+        self.add_entries(members).await
+    }
+
+    /// Publishes roster `v + 1` with `members` added in the same epoch.
+    pub(super) async fn add_entries(
+        &self,
+        members: Vec<MemberEntry>,
+    ) -> Result<Published, OwnerError> {
         let inner = &self.cache.inner;
         let view = inner.view();
         let root = view.roster.unwrap_root_key(&inner.identity)?;
         let draft = view.roster.draft_add_members(&root, members)?;
+        drop(view);
         self.publish(draft, &[], inner.pins.owner_keys.clone(), false)
             .await
     }
