@@ -16,15 +16,24 @@ const TYPES: Readonly<Record<string, string>> = {
   ".svg": "image/svg+xml",
   ".json": "application/json",
   ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".webmanifest": "application/json",
+  ".txt": "text/plain; charset=utf-8",
 };
 
-/** The policy the server sets on `/app/`, with the issuers' origins allowed to connect. */
+/**
+ * The policy the server sets on `/app/`, in the server's order (`tests/policy.spec.ts` compares the
+ * two), with the issuers' origins allowed to connect.
+ */
 export function contentSecurityPolicy(issuerOrigins: readonly string[]): string {
   return [
     "default-src 'none'",
     "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self'",
     "img-src 'self' data:",
+    "font-src 'self'",
     `connect-src 'self' ${issuerOrigins.join(" ")}`,
     "worker-src 'self'",
     "frame-ancestors 'none'",

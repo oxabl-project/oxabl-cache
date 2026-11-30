@@ -30,6 +30,22 @@ const FORBIDDEN_CODE: readonly (readonly [RegExp, string])[] = [
   [/\bdocument\.cookie\b/u, "uses cookies"],
 ];
 
+// The file types the server serves. It refuses to start on any other, so the build must not make one.
+const SERVED_EXTENSIONS = new Set([
+  ".html",
+  ".js",
+  ".mjs",
+  ".css",
+  ".json",
+  ".webmanifest",
+  ".wasm",
+  ".svg",
+  ".png",
+  ".ico",
+  ".woff2",
+  ".txt",
+]);
+
 function attributesOf(source: string): Map<string, string> {
   const found = new Map<string, string>();
   for (const match of source.matchAll(ATTRIBUTE)) {
@@ -116,6 +132,10 @@ function listFiles(root: string): string[] {
 }
 
 function checkFile(file: string): string[] {
+  const extension = path.extname(file);
+  if (!SERVED_EXTENSIONS.has(extension)) {
+    return [`file type "${extension}" is not one the server serves`];
+  }
   const text = readFileSync(file, "utf8");
   if (file.endsWith(".html")) {
     return checkHtml(text);
