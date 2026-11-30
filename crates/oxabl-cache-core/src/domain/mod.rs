@@ -15,3 +15,4 @@ pub mod segment;
 pub mod telemetry;
 pub mod tenant;
 pub mod usage;
+pub mod vault;

@@ -40,6 +40,7 @@ exists.
 | Tenant, cache display name, user emails, token names | yes | operator-visible account data; customers choose cache names |
 | OIDC claims (repository, ref) | transiently, in memory, during exchange | never persisted or logged; trust policies store keyed hashes of the expected values |
 | Times, counts, access pattern | yes | when entries are written and read, how many, by whom |
+| Owner vault | its size, version and time of change, and which principal owns it | an age file sealed with a passphrase (scrypt) in the owner's browser |
 | Telemetry report (how a fetch or store went) | when it arrives, its epoch and size | sealed, a fixed 96 bytes per report |
 
 **A full leak of buckets plus database** gives: ciphertext, entry counts per cache
@@ -64,6 +65,8 @@ a member finished an operation at that moment, which its own request log already
 nothing about how it went. A member can forge a report, as a member can fetch and store at
 will; reports are numbers to look at, never an input to a decision. Reports sealed under an
 old epoch are not readable in the new one, so a removed member's history ends with them.
+
+**Owner vault.** The dashboard holds an owner's key in the browser. To open it from another browser, the owner seals it as an age file under a passphrase (scrypt, work factor 2^18), which the browser makes and the server never sees, and `PUT /v1/caches/{cache}/vault` stores the bytes. Only the principal that stored a vault can read it back, and the server checks only that the bytes start with the age header. A stolen vault (a database leak, or an operator) gives an attacker the file and nothing else: the only attack is to guess the passphrase offline, one scrypt of 2^18 (256 MiB of memory) for each guess. A six-word passphrase from a 7,776-word list holds about 77 bits, which is out of reach. A shorter or chosen passphrase gives less, and the strength of the vault is the strength of the passphrase. A guess that succeeds gives the owner's key.
 
 **Size padding.** Each segment's plaintext is padded to its Padmé length, which
 leaks O(log log L) bits of the size. On 100,000 synthetic sizes, log-uniform between

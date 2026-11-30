@@ -14,6 +14,7 @@ mod segments;
 mod sign_in;
 mod teardown;
 mod telemetry;
+mod vaults;
 
 use crate::error::DbResult;
 use crate::pool::Conn;

@@ -93,8 +93,15 @@ impl From<Error> for ApiError {
                     Conflict::PackChanged => "pack_changed",
                     Conflict::PackIncomplete => "pack_incomplete",
                     Conflict::LastOperatorToken => "last_operator_token",
+                    Conflict::VaultVersion { .. } => "vault_version",
                 };
-                let mut conflict = Self::new(StatusCode::CONFLICT, "conflict", reason);
+                let message = match kind {
+                    Conflict::VaultVersion { current } => {
+                        format!("the vault is at version {current}")
+                    }
+                    _ => reason.to_owned(),
+                };
+                let mut conflict = Self::new(StatusCode::CONFLICT, "conflict", message);
                 conflict.reason = Some(reason);
                 conflict
             }

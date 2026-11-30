@@ -36,7 +36,7 @@ Every non-2xx response, binary endpoints included, is JSON:
 ```
 
 A 409 also carries `error.reason`, which names the conflict: `pack_closed`,
-`pack_changed`, `pack_incomplete`, `exists` or `last_operator_token`. Clients act on `reason`, never on
+`pack_changed`, `pack_incomplete`, `exists`, `last_operator_token` or `vault_version`. Clients act on `reason`, never on
 `message`.
 
 | Status | `code` | Retry |
@@ -45,7 +45,7 @@ A 409 also carries `error.reason`, which names the conflict: `pack_closed`,
 | 401 | `unauthenticated` (missing, expired or revoked credential, or a token or session of a deleted tenant) | after re-authenticating |
 | 403 | `forbidden` (scope; also a bad or expired object-URL signature, with one generic message), `tenant_suspended` | no |
 | 404 | `not_found` (also for another tenant's cache, and for a deleted cache or tenant) | no |
-| 409 | `conflict` (natural-key clash, or a pack conflict named in `reason`) | no |
+| 409 | `conflict` (natural-key clash, or a pack or vault conflict named in `reason`) | no |
 | 412 | `precondition_failed` (`If-Match` on roster or dictionary) | after re-reading |
 | 413 | `too_large` | no |
 | 416 | `bad_request` (a `Range` outside the object, an end past the last byte, or several ranges) | no |
@@ -371,6 +371,16 @@ A signed-in person's device asks to be added to the roster, and an owner's clien
 - `POST /v1/caches/{cache}/join-requests/{id}/state` `{"state": "approved" | "rejected"}` (`cache:admin`) answers 204, 404 for an unknown request and 409 when it is already decided.
 
 The server cannot be trusted to say who asked: an owner's client fetches the issuer's keys itself, verifies the ID token's signature, issuer, audience and age, recomputes the nonce from the descriptor, and only then adds the member to the roster.
+
+### `…/v1/caches/{cache}/vault`
+
+An owner's key, sealed by the owner's browser, kept so that the owner can open it from any browser. The vault is an age file (scrypt) that the client seals with a passphrase the server never sees. The server stores the bytes and cannot open them. Each principal has at most one vault for each cache, and every call reaches only the caller's own: there is no route to another principal's vault, not even for a tenant administrator. All three calls need `cache:admin` on the cache (403 otherwise), from a session or a token. Every answer carries `Cache-Control: no-store`.
+
+- `GET` answers 200 `{"version": 2, "vault": "<base64>", "updated_at": 1790000000}` (standard base64 with padding, `updated_at` in unix seconds) or 404 when the caller has none.
+- `PUT` `{"version": 2, "vault": "<base64>"}` answers 200 `{"version": 2, "updated_at": 1790000000}`. The server stores the vault only when `version` is exactly the stored version plus one, and 1 when there is none. Otherwise it answers 409 with `reason: vault_version`, and the message names the stored version. It answers 400 when the base64 is bad, the vault is empty or longer than 65,536 bytes, or the bytes do not start with the age header `age-encryption.org/v1` and a newline (a cheap test that this is a sealed vault, not a proof).
+- `DELETE` answers 204, or 404 when the caller has none. The next `PUT` starts at version 1 again.
+
+Deleting the cache or the tenant removes the vaults with it.
 
 ### Local-disk object route
 

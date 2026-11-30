@@ -23,6 +23,7 @@ mod telemetry;
 mod tenant;
 mod uploads;
 mod urls;
+mod vault;
 mod versioned;
 
 use crate::app::{App, Backend};
@@ -77,6 +78,12 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
         .route(
             "/v1/caches/{cache}/join-requests/{id}/state",
             post(join_requests::decide::<B>),
+        )
+        .route(
+            "/v1/caches/{cache}/vault",
+            get(vault::get::<B>)
+                .put(vault::put::<B>)
+                .delete(vault::delete::<B>),
         )
         .route(
             "/v1/caches/{cache}/telemetry",

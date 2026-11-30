@@ -23,6 +23,7 @@ const CACHE_ROWS: &[&str] = &[
     "workload_policy_grants",
     "access_policy_grants",
     "join_requests",
+    "owner_vaults",
 ];
 
 /// Tables of one tenant with the condition that selects its rows, in foreign-key order.
@@ -36,6 +37,7 @@ const TENANT_ROWS: &[(&str, &str)] = &[
         "policy_id IN (SELECT policy_id FROM workload_policies WHERE tenant_id = $1)",
     ),
     ("join_requests", "tenant_id = $1"),
+    ("owner_vaults", "tenant_id = $1"),
     ("access_policy_grants", "tenant_id = $1"),
     ("access_policies", "tenant_id = $1"),
     ("tenant_sign_in", "tenant_id = $1"),

@@ -55,6 +55,7 @@ pub const MIGRATED_TABLES: &[&str] = &[
     "access_policy_grants",
     "tenant_sign_in",
     "join_requests",
+    "owner_vaults",
     "telemetry",
 ];
 

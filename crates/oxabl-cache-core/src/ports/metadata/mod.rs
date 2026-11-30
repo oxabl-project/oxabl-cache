@@ -21,6 +21,7 @@ mod teardown;
 mod telemetry;
 mod tenants;
 mod users;
+mod vaults;
 
 pub use admin::AdminTx;
 pub use caches::CachesTx;
@@ -43,6 +44,7 @@ pub use teardown::TeardownTx;
 pub use telemetry::TelemetryTx;
 pub use tenants::TenantsTx;
 pub use users::{User, UsersTx};
+pub use vaults::VaultsTx;
 
 use crate::error::Result;
 use crate::ids::{CacheId, TenantId};
@@ -71,6 +73,7 @@ pub trait MetaTx:
     + FenceTx
     + TeardownTx
     + TelemetryTx
+    + VaultsTx
 {
 }
 
@@ -96,6 +99,7 @@ impl<T> MetaTx for T where
         + FenceTx
         + TeardownTx
         + TelemetryTx
+        + VaultsTx
 {
 }
 
