@@ -27,7 +27,7 @@ The code style is [web/STYLE.md](../web/STYLE.md): TigerStyle for TypeScript, wi
 The server serves the files of `web/dist/` under `/app/` and nothing else. It sets these headers on every `/app/` response:
 
 ```
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' <issuers>; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' <issuers>; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'
 Cross-Origin-Opener-Policy: same-origin
 Referrer-Policy: no-referrer
 ```

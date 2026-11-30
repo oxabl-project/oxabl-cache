@@ -74,7 +74,7 @@ pub fn policy(connect: &[String]) -> Result<String, String> {
     }
     Ok(format!(
         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; \
-         img-src 'self' data:; connect-src {sources}; worker-src 'self'; \
+         img-src 'self' data:; font-src 'self'; connect-src {sources}; worker-src 'self'; \
          frame-ancestors 'none'; base-uri 'none'; form-action 'none'; \
          require-trusted-types-for 'script'"
     ))

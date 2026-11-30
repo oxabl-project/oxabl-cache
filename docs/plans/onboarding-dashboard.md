@@ -209,7 +209,7 @@ contains no crypto crate, it only serves files.
 
 **Page lock-down**, set by the server on `/app/`:
 `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval';
-style-src 'self'; img-src 'self' data:; connect-src 'self' <issuers>; worker-src 'self';
+style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' <issuers>; worker-src 'self';
 frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for
 'script'`, plus `Cross-Origin-Opener-Policy: same-origin`, `Referrer-Policy: no-referrer`,
 HSTS, and no third-party content. The bundle is reproducible; each release publishes its hashes
