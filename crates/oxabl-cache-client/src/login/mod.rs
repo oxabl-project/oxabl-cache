@@ -1,6 +1,7 @@
 //! The OAuth device authorization grant for humans: an ID token for the tenant's audience is
 //! exchanged for a cache session that is stored for later commands.
 
+mod browser;
 mod device;
 mod discovery;
 mod endpoint;
@@ -14,7 +15,7 @@ use url::Url;
 
 use crate::api::http_client;
 use crate::auth::Exchange;
-use crate::auth::id_token::{audience, check_audience};
+use crate::auth::id_token::{audience, check_audience, string_claim};
 use crate::config::{Config, check_server, roots};
 use crate::state::StateDirs;
 
@@ -71,20 +72,7 @@ impl DeviceLogin {
         issuer: Option<&str>,
         client_id: Option<&str>,
     ) -> Result<Self, LoginError> {
-        let pinned = config.pins.login.as_ref();
-        let issuer = match (issuer, pinned) {
-            (Some(issuer), _) => issuer.to_owned(),
-            (None, Some(login)) => login.issuer.as_str().trim_end_matches('/').to_owned(),
-            (None, None) => {
-                return Err(LoginError::Config(crate::config::ConfigError::Invalid(
-                    "no issuer: pass --issuer or add [login] issuer to .oxabl/cache.toml",
-                )));
-            }
-        };
-        let client_id = client_id
-            .map(str::to_owned)
-            .or_else(|| pinned.and_then(|login| login.client_id.clone()))
-            .unwrap_or_else(|| audience(&config.pins.tenant));
+        let (issuer, client_id) = sign_in_target(config, issuer, client_id)?;
         Self::new(config, &issuer, &client_id)
     }
 
@@ -93,7 +81,7 @@ impl DeviceLogin {
         let endpoints = discovery::discover(&self.http, &self.issuer).await?;
         device::authorize(
             &self.http,
-            &endpoints.device,
+            &endpoints.device?,
             &endpoints.token,
             &self.client_id,
             &audience(&self.tenant),
@@ -117,6 +105,116 @@ impl DeviceLogin {
             expires_at: opened.expires_at,
         })
     }
+}
+
+/// The issuer and client id a sign-in uses: the arguments, else the `[login]` table of
+/// `.oxabl/cache.toml`, and the client id then `oxabl-cache:<tenant>`.
+fn sign_in_target(
+    config: &Config,
+    issuer: Option<&str>,
+    client_id: Option<&str>,
+) -> Result<(String, String), LoginError> {
+    let pinned = config.pins.login.as_ref();
+    let issuer = match (issuer, pinned) {
+        (Some(issuer), _) => issuer.to_owned(),
+        (None, Some(login)) => login.issuer.as_str().trim_end_matches('/').to_owned(),
+        (None, None) => {
+            return Err(LoginError::Config(crate::config::ConfigError::Invalid(
+                "no issuer: pass --issuer or add [login] issuer to .oxabl/cache.toml",
+            )));
+        }
+    };
+    let client_id = client_id
+        .map(str::to_owned)
+        .or_else(|| pinned.and_then(|login| login.client_id.clone()))
+        .unwrap_or_else(|| audience(&config.pins.tenant));
+    Ok((issuer, client_id))
+}
+
+/// A join request the server filed, and the session the same sign-in opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinFiled {
+    /// The request id, `j_…`.
+    pub request: String,
+    /// When the stored session expires, unix seconds.
+    pub expires_at: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct Filed {
+    id: String,
+}
+
+/// Signs the person in through their browser with a `nonce` that binds `descriptor` (the
+/// device's public member descriptor) to this cache, stores the session the sign-in opens,
+/// and files a join request for the device. `open` shows the person the sign-in page.
+pub async fn join(
+    config: &Config,
+    descriptor: &str,
+    issuer: Option<&str>,
+    client_id: Option<&str>,
+    open: &dyn Fn(&str),
+) -> Result<JoinFiled, LoginError> {
+    let (issuer, client_id) = sign_in_target(config, issuer, client_id)?;
+    let login = DeviceLogin::new(config, &issuer, &client_id)?;
+    let endpoints = discovery::discover(&login.http, &login.issuer).await?;
+    let nonce = crate::owner::join_nonce(&config.pins.cache, descriptor);
+    let id_token = browser::sign_in(
+        &login.http,
+        browser::Request {
+            authorization: &endpoints.authorization?,
+            token: &endpoints.token,
+            client_id: &client_id,
+            nonce: &nonce,
+        },
+        open,
+    )
+    .await?;
+    let secret = oxabl_cache_crypto::SecretString::from(id_token.clone());
+    check_audience(&secret, &audience(&login.tenant)).map_err(LoginError::IdToken)?;
+    if string_claim(&secret, "nonce")
+        .map_err(LoginError::IdToken)?
+        .as_deref()
+        != Some(&nonce)
+    {
+        return Err(LoginError::Protocol(
+            "the ID token does not carry this sign-in's nonce",
+        ));
+    }
+    let opened = Exchange::new(login.http.clone(), &login.server, login.tenant)
+        .open_session(&secret)
+        .await
+        .map_err(LoginError::Exchange)?;
+    login
+        .state
+        .session(&login.tenant.to_text())
+        .save(&opened.token, opened.expires_at)
+        .map_err(|e| LoginError::State(e.kind()))?;
+    let response = login
+        .http
+        .post(format!(
+            "{}/v1/caches/{}/join-requests",
+            login.server,
+            config.pins.cache.to_text()
+        ))
+        .bearer_auth(oxabl_cache_crypto::ExposeSecret::expose_secret(
+            &opened.token,
+        ))
+        .json(&serde_json::json!({"descriptor": descriptor, "id_token": id_token}))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|_| LoginError::Unreachable)?;
+    let status = response.status().as_u16();
+    if status != 201 {
+        return Err(LoginError::JoinRefused { status });
+    }
+    let filed: Filed = serde_json::from_slice(&discovery::read_capped(response).await?)
+        .map_err(|_| LoginError::Protocol("the join answer is not valid"))?;
+    Ok(JoinFiled {
+        request: filed.id,
+        expires_at: opened.expires_at,
+    })
 }
 
 /// What `logout` did.

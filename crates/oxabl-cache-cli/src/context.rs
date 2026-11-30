@@ -67,6 +67,14 @@ impl Context {
     }
 
     /// The identity file this invocation unlocks.
+    /// Where this invocation's identity file is or goes, whether it exists or not.
+    pub fn identity_target(&self) -> Result<PathBuf, Failure> {
+        self.identity_file
+            .clone()
+            .or_else(default_identity_path)
+            .ok_or_else(|| Failure::usage("no identity file: pass --identity-file"))
+    }
+
     pub fn identity_path(&self) -> Result<PathBuf, Failure> {
         let path = self
             .identity_file

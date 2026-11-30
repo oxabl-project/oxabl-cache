@@ -57,7 +57,9 @@ pub use keyring::{
     KeyringError, forget_passphrase, forget_token, save_passphrase, save_token, stored_passphrase,
     stored_token,
 };
-pub use login::{Challenge, DeviceLogin, LoginError, LoginSession, Logout, logout};
+pub use login::{
+    Challenge, DeviceLogin, JoinFiled, LoginError, LoginSession, Logout, join, logout,
+};
 pub use me::{Me, VisibleCache, me, round_trip, signed_in};
 pub use mode::Mode;
 pub use owner::{

@@ -10,9 +10,11 @@ use super::endpoint::check_endpoint;
 const BODY_CAP: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The two endpoints of the device grant, from the issuer's discovery document.
+/// The endpoints of the device grant and the authorization code grant, from the issuer's
+/// discovery document.
 pub(super) struct Endpoints {
-    pub device: Url,
+    pub device: Result<Url, LoginError>,
+    pub authorization: Result<Url, LoginError>,
     pub token: Url,
 }
 
@@ -20,6 +22,7 @@ pub(super) struct Endpoints {
 struct Document {
     issuer: String,
     device_authorization_endpoint: Option<String>,
+    authorization_endpoint: Option<String>,
     token_endpoint: Option<String>,
 }
 
@@ -41,7 +44,7 @@ pub(super) async fn read_capped(response: reqwest::Response) -> Result<Vec<u8>, 
 }
 
 /// Reads `<issuer>/.well-known/openid-configuration`. The document must name the issuer that
-/// was asked for, and both endpoints must be `https` (or loopback `http`).
+/// was asked for, and every endpoint must be `https` (or loopback `http`).
 pub(super) async fn discover(http: &Client, issuer: &Url) -> Result<Endpoints, LoginError> {
     let url = format!(
         "{}/.well-known/openid-configuration",
@@ -71,7 +74,11 @@ pub(super) async fn discover(http: &Client, issuer: &Url) -> Result<Endpoints, L
         device: endpoint(
             document.device_authorization_endpoint,
             "the issuer has no device authorization endpoint",
-        )?,
+        ),
+        authorization: endpoint(
+            document.authorization_endpoint,
+            "the issuer has no authorization endpoint",
+        ),
         token: endpoint(document.token_endpoint, "the issuer has no token endpoint")?,
     })
 }

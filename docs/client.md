@@ -572,6 +572,7 @@ establish what it needs fails; it never reports success for nothing.
 | `rotate [--purge]` | New epoch for all current members; optionally purge older epochs. |
 | `owner add <descriptor> --label <l> --cosign-identity-file <f>` | Add an owner (below). |
 | `owner remove <label\|ed25519:key> [--purge]` | Remove an owner and start a new epoch (below). |
+| `join [--issuer <url>] [--client-id <id>]` | Make this computer's identity if needed, sign in through the browser and file a join request (below). |
 | `approve [--admit <claim>=<value>[:reader\|developer]]… [--watch [--interval <s>]]` | Verify the cache's pending join requests and add the devices a rule admits, in one roster version (below). |
 | `login [--issuer <url>] [--client-id <id>]`, `logout` | Device-flow OIDC session for humans (below). |
 | `invite --name <n> [--issuer <url> --client-id <id>]` | Print a one-line invite to the repository's cache for the desktop app (above). Without `--issuer` and `--client-id`, people join with an access token. |
@@ -691,6 +692,16 @@ is one of the cache's owner keys (`owner_keys` in `.oxabl/cache.toml` and the se
 Only an owner whose signing key the repository pins changes the roster, and a roster without
 an owner is never signed. A change goes out as `current + 1` over the roster it was made on: if
 another roster was published first, the command fails and the change is repeated.
+
+### Joining
+
+`join [--issuer <url>] [--client-id <id>]` asks to join the repository's cache from this computer, in one step:
+
+1. It opens the identity file (`--identity-file`, else the default path). When there is none, it creates one, with the passphrase of `--passphrase-file` or `OXABL_CACHE_IDENTITY_PASSPHRASE` when given, else a random one it stores in the operating system's keyring and never shows (no keyring: exit 1, pass `--passphrase-file`).
+2. It signs the person in with the authorization code grant, PKCE (S256) and a loopback redirect (RFC 8252): it listens on `127.0.0.1` on a free port, prints the authorization address on stderr, and opens it with `$BROWSER`, else `xdg-open`. The request carries `scope=openid profile email`, a random `state`, and `nonce` set to the join nonce of this identity's descriptor (protocol.md, "join-requests"). The issuer and client id come from the arguments, else the `[login]` table, and the client id then defaults to `oxabl-cache:<tenant>`. The identity provider must allow the redirect `http://127.0.0.1:<any port>/callback` for that client. The person has 5 minutes.
+3. It checks that the ID token's audience is `oxabl-cache:<tenant>` and that it carries the nonce it sent, exchanges it for a session (stored as `login` stores one), and files the join request with it.
+
+It prints the request id; `--json` also gives the identity file, whether it was created, the descriptor and the session's expiry. The device can read once an owner approves it.
 
 ### Approving join requests
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use oxabl_cache_e2e::cache_server::Reply;
 use oxabl_cache_e2e::idp::ca::TestCa;
+use oxabl_cache_e2e::idp::code::CodeLogin;
 use oxabl_cache_e2e::idp::keys::{Alg, SigningKey};
 use oxabl_cache_e2e::idp::server::Idp;
 use oxabl_cache_e2e::idp::tokens;
@@ -321,4 +322,126 @@ impl Joining {
             status.stderr
         );
     }
+}
+
+impl Joining {
+    /// A browser for the CLI: follows the sign-in page's redirects to the loopback callback.
+    fn browser(&self, dir: &std::path::Path) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("browser.sh");
+        fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nexec curl -s -L --max-redirs 3 --cacert '{}' -o /dev/null \"$1\"\n",
+                self.ca_file
+            ),
+        )
+        .expect("browser script");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
+        path.display().to_string()
+    }
+
+    fn code_login(&self, subject: &str, nonce_override: Option<&str>) -> CodeLogin {
+        CodeLogin {
+            client_id: format!("oxabl-cache:{}", self.world.tenant),
+            key: self.key.clone(),
+            subject: subject.to_owned(),
+            claims: json!({"groups": ["/oxabl-readers"], "preferred_username": subject}),
+            nonce_override: nonce_override.map(str::to_owned),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reader_joins_from_the_command_line_and_reads_once_approved() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    env._idp.code(PREFIX, env.code_login("dave", None));
+    let mut dave = Person::new("dave");
+    dave.use_repo(env.world.repo.path());
+    let browser = env.browser(dave.file("").as_path());
+
+    let joined = dave
+        .cli_with(
+            &["join", "--ca-file", &env.ca_file],
+            &[("BROWSER", &browser)],
+        )
+        .ok();
+    assert!(
+        joined
+            .stderr
+            .contains("Sign in at: https://10.99.0.10/people/authorize?"),
+        "{}",
+        joined.stderr
+    );
+    let joined = joined.json();
+    assert!(
+        joined["request"]
+            .as_str()
+            .expect("request")
+            .starts_with("j_")
+    );
+    assert_eq!(joined["identity_created"], true);
+    let asked = env._idp.authorizations(PREFIX);
+    assert_eq!(asked.len(), 1);
+    assert!(
+        asked[0].contains("code_challenge_method=S256") && asked[0].contains("nonce="),
+        "{}",
+        asked[0]
+    );
+
+    let pass = env
+        .owner
+        .cli(&[
+            "approve",
+            "--admit",
+            "groups=/oxabl-readers",
+            "--ca-file",
+            &env.ca_file,
+        ])
+        .ok()
+        .json();
+    assert_eq!(pass["requests"][0]["decision"], "approved", "{pass}");
+    let status = dave.cli(&["status"]).ok().json();
+    assert_eq!(status["principal"]["role"], "reader", "{status}");
+    assert_eq!(status["principal"]["label"], "dave");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_that_does_not_carry_the_device_nonce_files_nothing() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    env._idp
+        .code(PREFIX, env.code_login("erin", Some("not-this-device")));
+    let mut erin = Person::new("erin");
+    erin.use_repo(env.world.repo.path());
+    let browser = env.browser(erin.file("").as_path());
+    let refused = erin
+        .cli_with(
+            &["join", "--ca-file", &env.ca_file],
+            &[("BROWSER", &browser)],
+        )
+        .exits(1);
+    assert!(
+        refused
+            .stderr
+            .contains("does not carry this sign-in's nonce"),
+        "{}",
+        refused.stderr
+    );
+    let pending = env
+        .world
+        .server
+        .api(
+            &env.owner.token,
+            "GET",
+            &format!("/v1/caches/{}/join-requests", env.cache),
+            None,
+        )
+        .await;
+    assert_eq!(pending.json()["requests"], json!([]), "nothing was filed");
 }

@@ -6,6 +6,18 @@ nobody else reads. This path ends with a computer that is a member of the cache 
 You need: a clone of the repository (it holds `.oxabl/cache.toml`) and a cache owner who adds you.
 You can join in the desktop app or on the command line. Both make the same member.
 
+## Join with one command
+
+When the repository's `.oxabl/cache.toml` has a `[login]` table and your organisation lets people sign in by group (owner.md and client.md, "Approving join requests"), joining is one command in the clone:
+
+```sh
+oxabl-cache join
+Sign in at: https://sso.example.com/realms/dev/protocol/openid-connect/auth?…
+asked to join as j_…; an owner's approval adds this device. `oxabl-cache status` shows when it is in.
+```
+
+It makes this computer's identity when it has none (its passphrase goes to the operating system's keyring and is never shown), opens the sign-in page in your browser, and files a request that your sign-in vouches for. An owner who runs `oxabl-cache approve` adds you; nothing has to be copied or sent. `oxabl-cache status` then shows your role.
+
 ## Join in the desktop app
 
 The desktop app joins a cache in three steps (desktop/README.md, "Joining"):

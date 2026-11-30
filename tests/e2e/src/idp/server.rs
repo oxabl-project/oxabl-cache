@@ -2,6 +2,7 @@
 //! key rotation and redirects, plus a decoy that only counts connections.
 
 use super::ca::TestCa;
+use super::code::{CodeGrant, CodeLogin};
 use super::device::{Device, DeviceGrant};
 use super::keys::SigningKey;
 use rustls::ServerConfig;
@@ -32,6 +33,7 @@ struct IssuerState {
     jwks_padding: usize,
     stall_jwks: bool,
     device: Option<DeviceGrant>,
+    code: Option<CodeGrant>,
     claimed_issuer: Option<String>,
 }
 
@@ -84,7 +86,30 @@ fn route(state: &State, host: &str, method: &str, path: &str, body: &str) -> Ans
                     json!(format!("https://{host}{prefix}/device"));
                 document["token_endpoint"] = json!(format!("https://{host}{prefix}/token"));
             }
+            if issuer.code.is_some() {
+                document["authorization_endpoint"] =
+                    json!(format!("https://{host}{prefix}/authorize"));
+                document["token_endpoint"] = json!(format!("https://{host}{prefix}/token"));
+            }
             return Answer::Bytes(respond("200 OK", "", &document.to_string()));
+        }
+        if let (Some(grant), "GET", Some(query)) = (
+            issuer.code.as_mut(),
+            method,
+            path.strip_prefix(&format!("{prefix}/authorize?")),
+        ) {
+            return Answer::Bytes(match grant.authorize(query) {
+                Some(location) => respond("302 Found", &format!("Location: {location}\r\n"), ""),
+                None => respond("400 Bad Request", "", "{}"),
+            });
+        }
+        let code_grant = body.contains("grant_type=authorization_code");
+        let token_path = path == format!("{prefix}/token");
+        if let (Some(grant), "POST", true, true) =
+            (issuer.code.as_mut(), method, code_grant, token_path)
+        {
+            let (status, document) = grant.token(&format!("https://{host}{prefix}"), body);
+            return Answer::Bytes(respond(status, "", &document.to_string()));
         }
         if let (Some(grant), "POST") = (issuer.device.as_mut(), method) {
             let base = format!("https://{host}{prefix}");
@@ -241,6 +266,22 @@ impl Idp {
     }
 
     /// The bodies of the device authorization requests the issuer at `prefix` received.
+    /// Serves the authorization code grant for the issuer at `prefix`, signing in `login`.
+    pub fn code(&self, prefix: &str, login: CodeLogin) {
+        let mut issuers = self.state.issuers.lock().expect("issuers");
+        issuers.entry(prefix.to_owned()).or_default().code = Some(CodeGrant::new(login));
+    }
+
+    /// The query strings of the authorization requests the issuer at `prefix` received.
+    pub fn authorizations(&self, prefix: &str) -> Vec<String> {
+        let issuers = self.state.issuers.lock().expect("issuers");
+        issuers
+            .get(prefix)
+            .and_then(|issuer| issuer.code.as_ref())
+            .map(|grant| grant.authorizations.clone())
+            .unwrap_or_default()
+    }
+
     pub fn device_requests(&self, prefix: &str) -> Vec<String> {
         let issuers = self.state.issuers.lock().expect("issuers");
         issuers

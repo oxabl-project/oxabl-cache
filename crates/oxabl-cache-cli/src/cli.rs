@@ -91,6 +91,8 @@ pub enum Command {
     Onboard(OnboardCommand),
     /// Print a one-line invite that lets a person join this cache from the desktop app.
     Invite(InviteArgs),
+    /// Ask to join this cache: sign in through the browser and file a request for this device.
+    Join(JoinArgs),
     /// Verify pending join requests and add the devices a rule admits; needs an owner identity.
     Approve(ApproveArgs),
     /// Log in with a device code and store a session.
@@ -252,6 +254,16 @@ pub enum OwnerCommand {
         #[arg(long)]
         purge: bool,
     },
+}
+
+#[derive(Args)]
+pub struct JoinArgs {
+    /// The identity provider's issuer URL; default: `[login] issuer` of `.oxabl/cache.toml`.
+    #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER")]
+    pub issuer: Option<String>,
+    /// The client id at the issuer; default: `[login] client_id`, else `oxabl-cache:<tenant>`.
+    #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
+    pub client_id: Option<String>,
 }
 
 #[derive(Args)]

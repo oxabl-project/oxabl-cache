@@ -4,6 +4,7 @@ pub mod fetch;
 pub mod identity;
 pub mod init;
 pub mod invite;
+pub mod join;
 pub mod keys;
 pub mod login;
 pub mod member;
