@@ -35,10 +35,22 @@ async function countPending(
   return pending;
 }
 
-function showSignInLink(): void {
-  requireElement("caches-links").replaceChildren(
-    el("a", { attributes: { href: paths.signIn } }, "Sign-in settings"),
-  );
+/** The tenant's own view of its caches, for a tenant admin; `null` when it is not wanted or failed. */
+async function adminCaches(
+  app: App,
+  tenantAdmin: boolean,
+): Promise<Map<string, AdminCache> | null> {
+  if (!tenantAdmin) {
+    return null;
+  }
+  const list = await app.api.get("/v1/tenant/caches", decodeAdminCaches);
+  return list.ok ? new Map(list.value.map((cache) => [cache.id, cache])) : null;
+}
+
+/** The link to the sign-in settings, which only a tenant admin can use. It goes inside the list's
+ * container: a line above the container would push it down. */
+function signInLink(): HTMLElement {
+  return el("p", {}, el("a", { attributes: { href: paths.signIn } }, "Sign-in settings"));
 }
 
 async function main(): Promise<void> {
@@ -61,24 +73,18 @@ async function main(): Promise<void> {
     );
     return;
   }
-  if (me.value.tenantAdmin) {
-    showSignInLink();
-  }
-  if (me.value.caches.length === 0) {
-    body.replaceChildren(el("p", { className: "notice" }, "This account sees no cache yet."));
-    return;
-  }
-  let admin: Map<string, AdminCache> | null = null;
-  if (me.value.tenantAdmin) {
-    const list = await app.api.get("/v1/tenant/caches", decodeAdminCaches);
-    admin = list.ok ? new Map(list.value.map((cache) => [cache.id, cache])) : null;
-  }
-  const { caches } = me.value;
-  body.replaceChildren(cachesTable({ caches, admin, pending: new Map() }));
-  const pending = await countPending(app, caches);
-  if (pending.size > 0) {
-    body.replaceChildren(cachesTable({ caches, admin, pending }));
-  }
+  const { caches, tenantAdmin } = me.value;
+  // The list, its admin columns and its pending badges arrive together. A badge that came later
+  // would widen the name column and move every column beside it.
+  const [admin, pending] = await Promise.all([
+    adminCaches(app, tenantAdmin),
+    countPending(app, caches),
+  ]);
+  const list =
+    caches.length === 0
+      ? el("p", { className: "notice" }, "This account sees no cache yet.")
+      : cachesTable({ caches, admin, pending });
+  body.replaceChildren(...(tenantAdmin ? [signInLink(), list] : [list]));
 }
 
 await main();

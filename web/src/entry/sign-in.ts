@@ -1,5 +1,6 @@
 import { signOut, startApp } from "../lib/app.ts";
 import { requireButton } from "../lib/dom.ts";
+import { revealPanels } from "../views/panel.ts";
 import { loadIssuerPanel, loadPolicyPanel } from "./sign-in-panels.ts";
 
 async function main(): Promise<void> {
@@ -11,7 +12,11 @@ async function main(): Promise<void> {
     void signOut(app);
   });
   const reload = async (): Promise<void> => {
-    await Promise.all([loadIssuerPanel(app, reload), loadPolicyPanel(app, reload)]);
+    try {
+      await Promise.all([loadIssuerPanel(app, reload), loadPolicyPanel(app, reload)]);
+    } finally {
+      revealPanels("sign-in-panels");
+    }
   };
   await reload();
 }

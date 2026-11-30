@@ -4,7 +4,7 @@ import { requireButton, requireElement } from "../lib/dom.ts";
 import { isCacheId } from "../lib/ids.ts";
 import { decodeCacheInfo, decodeMe } from "../lib/protocol.ts";
 import { connectionFacts, quotaFacts } from "../views/facts.ts";
-import { panel } from "../views/panel.ts";
+import { panel, revealPanels } from "../views/panel.ts";
 import { loadAdminPanels, loadKeyPanels } from "./cache-panels.ts";
 import { loadOwnerPanels } from "./owner-panels.ts";
 
@@ -12,7 +12,7 @@ function showProblem(message: string): void {
   requireElement("cache-title").textContent = "Cache";
   requireElement("cache-problem").hidden = false;
   requireElement("cache-problem-text").textContent = message;
-  requireElement("cache-panels").hidden = true;
+  requireElement("cache-panels-loading").hidden = true;
 }
 
 async function main(): Promise<void> {
@@ -41,11 +41,15 @@ async function main(): Promise<void> {
   panel("facts").content(connectionFacts(app.origin, me.value, info.value));
   panel("quota").content(quotaFacts(info.value));
   requireElement("back-link").setAttribute("href", paths.caches);
-  await Promise.all([
-    loadKeyPanels(app, me.value, info.value),
-    loadAdminPanels(app, cacheId),
-    loadOwnerPanels(app, cacheId),
-  ]);
+  try {
+    await Promise.all([
+      loadKeyPanels(app, me.value, info.value),
+      loadAdminPanels(app, cacheId),
+      loadOwnerPanels(app, cacheId),
+    ]);
+  } finally {
+    revealPanels("cache-panels");
+  }
 }
 
 await main();
