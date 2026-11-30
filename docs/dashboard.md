@@ -2,7 +2,7 @@
 
 The dashboard is a static web app in `web/`. It signs a person in through the tenant's identity provider and shows what the API already knows about a cache: the ids, the owner keys, the tokens and users, and a ready `.oxabl/cache.toml`. This page says how it is built, how it is served and how it is tested. The plan is in [plans/onboarding-dashboard.md](plans/onboarding-dashboard.md) (milestone M5, the web shell).
 
-The dashboard holds no owner key. It changes two things on the server, both for a tenant admin: the sign-in issuer and the access policies. It changes no cache and no roster, and it approves no join request.
+The dashboard holds no owner key until an owner unlocks one. It changes the sign-in issuer and the access policies for a tenant admin. For a cache owner who unlocks the owner key in the tab, it also approves join requests: it publishes a roster and saves the owner vault ([Owner key](#owner-key)). Without an unlocked key it changes no cache and no roster.
 
 ## How it is built
 
@@ -13,6 +13,7 @@ The dashboard holds no owner key. It changes two things on the server, both for 
 | `web/src/pages/` | The four pages: `index` (sign-in), `callback`, `caches` and `cache`. |
 | `web/src/entry/` | One TypeScript module for each page. It reads the address, calls the API and fills the page. |
 | `web/src/views/` | Functions that build DOM from typed values. They know nothing of the network. |
+| `web/src/worker/` | The owner worker, the only code that calls the WebAssembly build (`web/src/wasm/`, made by `pnpm wasm`, not committed). |
 | `web/src/lib/` | The protocol: decoders, the API client, the OIDC code, the session store, the `cache.toml` renderer. |
 | `web/tests/` | Browser tests and the fakes they run against. |
 | `web/scripts/` | `check-csp.ts` and `check-suppressions.ts`. |
@@ -68,7 +69,7 @@ The discovery document's `authorization_endpoint` and `token_endpoint` must be `
 | --- | --- | --- |
 | Caches | `GET /v1/me`; `GET /v1/tenant/caches` for an admin (retention and creation time); `GET /v1/caches/{cache}/join-requests` for each cache where the person holds `cache:admin` (at most 32 caches), for the pending badge. | The list from `/v1/me` only. A tenant admin also gets a "Sign-in settings" link. |
 | Sign-in settings (`/app/sign-in/`) | `GET /v1/tenant/sign-in`, `PUT` and `DELETE` the same; `GET /v1/tenant/oidc/issuers`; `GET`, `POST` and `DELETE /v1/tenant/access-policies`; `GET /v1/me` for the cache names. | Both panels show "This needs a tenant admin", and no form. |
-| One cache | `GET /v1/me`, `GET /v1/caches/{cache}`, `GET /v1/tenant/caches/{cache}/owner-keys`, `GET /v1/tenant/tokens`, `GET /v1/tenant/users`, `GET /v1/tenant/grants`, `GET /v1/tenant/oidc/issuers`, `GET /v1/tenant/oidc/policies`. | Each panel that gets a 403 shows "This needs a tenant admin". The connection facts and the quota still show. |
+| One cache | `GET /v1/me`, `GET /v1/caches/{cache}`, `GET /v1/tenant/caches/{cache}/owner-keys`, `GET /v1/tenant/tokens`, `GET /v1/tenant/users`, `GET /v1/tenant/grants`, `GET /v1/tenant/oidc/issuers`, `GET /v1/tenant/oidc/policies`; `GET /v1/caches/{cache}/vault` and the join requests for an owner; with the owner key unlocked also the roster and the calls under [Owner key](#owner-key). | Each panel that gets a 403 shows "This needs a tenant admin". The connection facts and the quota still show. The owner key and join request panels show "This needs a cache owner". |
 
 The cache page also has a "Join requests" panel, which needs `cache:admin` on the cache. Without it the panel says that it needs a cache owner. The page shows the server URL, tenant id, cache id, display name, epoch, roster version, dictionary version, quota and usage, the owner public keys, the tokens that reach the cache with their expiry, the users with their access, the grants, the OIDC issuers and the workload policies. Each panel loads on its own, so one failure does not hide the others.
 
@@ -88,18 +89,52 @@ The page has no `<form>` element: the Content-Security-Policy sets `form-action 
 
 A device that asks to join a cache files a join request (protocol.md, `…/join-requests`). The "Join requests" panel of the cache page lists the pending ones with the person's label, when they asked, and the device descriptor with its middle cut out (the full text is in the tooltip). The badge in the panel title shows the count. The caches list shows the same badge for each cache where the person holds `cache:admin`. A failed count call leaves out the badge and never fails the list.
 
-The dashboard cannot approve a request. Approval needs the owner key, and the dashboard holds none. The panel shows the command that an owner runs, `oxabl-cache approve --admit groups=<group>`, with a copy button. The owner's client reads the issuer's keys, verifies each ID token, recomputes the request's nonce, and trusts nothing this server says (client.md, "Approving join requests"). The server also sends each person's raw ID token with the request. The dashboard does not read it, keep it or show it.
+Without an unlocked owner key the dashboard cannot approve a request, because approval needs the owner key. The panel shows the command that an owner runs, `oxabl-cache approve --admit groups=<group>`, with a copy button. The owner's client reads the issuer's keys, verifies each ID token, recomputes the request's nonce, and trusts nothing this server says (client.md, "Approving join requests"). With the key unlocked the panel changes: see [Owner key](#owner-key).
+
+The server also sends each person's raw ID token with the request. The page never reads it, keeps it or shows it. With the owner key unlocked, the page hands the server's list, as one opaque text, to the owner worker, which verifies each token. No decoder in the page reads a token field.
+
+## Owner key
+
+An owner can keep their identity in an owner vault, an age file sealed under a passphrase that the CLI prints once (`oxabl-cache owner vault`; security.md, "The owner key in the browser"). The server stores the sealed bytes and cannot open them. The "Owner key" panel of the cache page needs `cache:admin`; without it the panel says that it needs a cache owner.
+
+| State | What the panel shows | Call |
+| --- | --- | --- |
+| No vault | The command `oxabl-cache owner vault` with a copy button, and a line to keep the passphrase in a password manager. No passphrase field. | `GET /v1/caches/{cache}/vault` answers 404. |
+| Locked | A passphrase field (`autocomplete="current-password"`) and "Unlock". A wrong passphrase says that the vault did not open and keeps nothing. The field is cleared as soon as the passphrase is sent. | `GET` answers 200. |
+| Unlocked | The owner's signing key, the line that the vault belongs to this cache, the trust note, and "Lock". A vault of another cache is refused and locked at once. | None. |
+
+**The worker.** Every call to the WebAssembly build runs in one dedicated module worker (`src/worker/owner-worker.ts`). The page sends the vault bytes and the passphrase once, in `open`. The worker holds at most one opened vault and answers with public facts only: the vault's cache, signing key and issuer, a roster's version and members, the outcome of each request, a roster to publish, and the vault sealed again. The page holds no key, no passphrase and no secret the build returns. "Lock" frees the vault in the worker and ends the worker. A call that takes longer than 60 seconds ends the worker, and the vault is locked. Messages are typed and checked by decoders on both sides, carry a request id, and are at most 1 MiB.
+
+The page's policy requires Trusted Types for scripts, so a worker cannot start from a string. The page makes a Trusted Types policy whose only job is to accept the address of the built worker, and passes the worker address through it. The WebAssembly module loads under the existing policy (`script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`).
+
+**Approving.** With the key unlocked the "Join requests" panel changes:
+
+1. It reads the discovery document of the issuer **the vault pins**, never the issuer in the server's login configuration. The document's `issuer` must equal the pinned one and its `jwks_uri` must be an https address. It then reads the key set. Both documents are at most 256 KiB, and a redirect is an error. The Content-Security-Policy must allow both origins in `connect_src` (operations.md, `[dashboard]`): an issuer whose key set lives on another origin needs that origin in the list too.
+2. It reads the roster and the pending requests, and the owner worker verifies the roster against the vault's pinned owner keys and high-water mark. A roster that does not verify is refused, with a message, and nothing is sent.
+3. It runs a dry run in the worker. Each request shows "verified", or "rejected: <reason>" when its sign-in, its audience, its age or the device it binds to does not check out. A verified request has a role choice: reader (the default), developer, or leave waiting. "Add to the roster" is disabled when no request is verified.
+4. "Add to the roster" reads everything again and runs one pass: the worker signs the next roster; the page sends `PUT …/roster` with `If-Match: "v<current>"`, then `POST …/join-requests/{id}/state` with `approved` for each admitted request and `rejected` for each rejected one, then the worker raises the vault's high-water mark and the page sends `PUT …/vault` with the next vault version.
+5. A stale `If-Match` means that another owner published first. The protocol answers 412 (protocol.md); the page treats 409 the same. The page reads everything again and runs the pass once more. A second stale answer stops with a message, and nothing is added.
+
+The "run `oxabl-cache approve`" block is gone while the key is unlocked. The pending badge keeps counting.
+
+**What never leaves.** The passphrase and the identity are in no request, no URL and no header: the page does not hold them after `open`, and the worker has no network. The page sends the vault only sealed, and only to `PUT …/vault`. The only requests to the issuer are the two documents above, with no credentials and no referrer.
+
+**The trust note.** The key stays in the tab until the owner locks it or closes the tab. The page's code comes from the server, so whoever controls the server could serve a page that steals the key the next time an owner unlocks it there. An owner who does not accept that risk keeps the key out of the browser and approves with `oxabl-cache approve`. security.md, "The owner key in the browser", says the same.
 
 ## How it is tested
 
-The tests are black box. Playwright drives the built `dist/` in the Chromium of the nix shell (`OXABL_WEB_CHROMIUM`), not a downloaded browser. The environment is faked by two small Node HTTP servers in `web/tests/support/`:
+The tests are black box. Playwright drives the built `dist/` in the Chromium of the nix shell (`OXABL_WEB_CHROMIUM`), not a downloaded browser. The environment is faked by small Node servers in `web/tests/support/`:
 
 - A fake identity provider with discovery, an authorize redirect and a token endpoint. It refuses a request with a wrong PKCE verifier, redirect address or client id, so a test only passes when the page sends what a real provider needs. A test can make it send a wrong `state` or a wrong `nonce`.
 - A fake cache server with the routes above, the real status codes and the error envelope. It checks a new access policy as the server does (names, claim, value, grants, registered issuer, 200 for an identical policy, 409 for another with the same name, 501 without the key) and keeps each value out of every answer. A test can switch off `tenant:admin` or `cache:admin`, make a route fail, or revoke every session.
 
-A third server serves `dist/` under `/app/` with the production headers, and puts the fake API under `/v1/`. Every test starts its own set of servers. The test fixture fails a test on any CSP violation, Trusted Types error or page error that the browser reports.
+- A fake issuer for join requests. It signs real ES256 ID tokens with `node:crypto`, serves its discovery document and key set with CORS, and records every request. The page reaches it at `https://join-idp.example.test`, an address that Playwright routes to this fake, because a vault accepts only an https issuer. A test can make the discovery document name another issuer or give a key address that is not https.
 
-The tests cover: sign-in end to end; a wrong `state` and a wrong `nonce` refused; a callback address that works once; a 401 and an expired session returning to sign-in; sign-out; sign-in not set up (404); sign-in with and without a tenant in the address (multi-tenant and single-tenant servers); the cache page with its ids and a `cache.toml` that matches the API, with and without `[login]`, copied to the clipboard; the admin-needed panels; a panel that fails for another reason; and a bad cache id. For the sign-in settings and the join requests: the link for admins only; clearing and setting the sign-in issuer; creating a policy (the exact request, the empty form after, no value in any answer or page); deleting a policy by name alone; the 409, 400 and 501 messages; the form's own limits with no request sent; the needs-admin states; the join request list, the command with its copy button and no approve button; no ID token anywhere in the page; and the badge in the title and in the list, with no badge for a failed or an empty count.
+The fake cache server also has the roster routes (`If-Match`, a stale answer on demand in 412 or 409), the join request state route and the vault routes, with the rules of protocol.md. It does not check a roster's signature: the tests open the vault in Node and verify what the page sent. A test owner (a vault, its passphrase and roster version 1) and the devices of join requests come from the WebAssembly build itself, loaded in Node with `initSync`.
+
+A further server serves `dist/` under `/app/` with the production headers, and puts the fake API under `/v1/`. Every test starts its own set of servers. The test fixture fails a test on any CSP violation, Trusted Types error or page error that the browser reports.
+
+The tests cover: sign-in end to end; a wrong `state` and a wrong `nonce` refused; a callback address that works once; a 401 and an expired session returning to sign-in; sign-out; sign-in not set up (404); sign-in with and without a tenant in the address (multi-tenant and single-tenant servers); the cache page with its ids and a `cache.toml` that matches the API, with and without `[login]`, copied to the clipboard; the admin-needed panels; a panel that fails for another reason; and a bad cache id. For the sign-in settings and the join requests: the link for admins only; clearing and setting the sign-in issuer; creating a policy (the exact request, the empty form after, no value in any answer or page); deleting a policy by name alone; the 409, 400 and 501 messages; the form's own limits with no request sent; the needs-admin states; the join request list, the command with its copy button and no approve button; no ID token anywhere in the page; and the badge in the title and in the list, with no badge for a failed or an empty count. For the owner key: the 404 state with its command; a wrong passphrase that unlocks nothing; unlocking, with the passphrase cleared; a vault of another cache refused; approving as reader and as developer, where the roster the page sent verifies under the vault's key and lists the member with the chosen role, and the roster, the marks and the vault go in that order with the vault's mark raised; a token signed by another key, or bound to another device, rejected and never added; a roster swapped for a stranger's refused, at load and at the click, with no PUT; a login configuration naming another issuer changing nothing; a discovery document naming another issuer, and a key address that is not https, not followed; no passphrase and no identity in any request; a stale roster running the pass again once (409 and 412), and a second one stopping; and locking.
 
 To run all the checks:
 
@@ -109,4 +144,4 @@ nix develop -c pnpm install --frozen-lockfile
 nix develop -c pnpm check
 ```
 
-`pnpm check` runs, in order: `fmt:check`, `lint`, `typecheck`, `build`, `check:csp` and `test`. CI runs the same steps in the `web` job.
+`pnpm check` runs, in order: `pnpm wasm` (builds the owner cryptography to `web/src/wasm/`), `fmt:check`, `lint`, `typecheck`, `build`, `check:csp` and `test`. CI runs the same steps in the `web` job.

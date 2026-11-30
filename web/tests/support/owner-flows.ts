@@ -4,7 +4,9 @@ import { signIn } from "./flows.ts";
 import type { World } from "./site.ts";
 import { newDevice, type TestOwner, testOwner } from "./owner-world.ts";
 
-export type RequestKind = "good" | "wrong-key" | "wrong-nonce";
+const OVERSIZED_CHARS = 1_100_000;
+
+export type RequestKind = "good" | "wrong-key" | "wrong-nonce" | "oversized";
 
 /** Makes the caller a cache owner whose vault and roster the fake server already holds. */
 export function seedOwner(world: World): TestOwner {
@@ -30,7 +32,7 @@ export function addJoinRequest(world: World, label: string, kind: RequestKind = 
     id,
     label,
     descriptor: device.descriptor,
-    idToken: world.joinIdp.token(claims, key),
+    idToken: kind === "oversized" ? "x".repeat(OVERSIZED_CHARS) : world.joinIdp.token(claims, key),
     createdAt: Math.floor(Date.now() / 1000) - 60,
   });
   return id;

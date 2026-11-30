@@ -282,3 +282,14 @@ test("a key address that is not https is not followed", async ({ page, world }) 
   ]);
   expect(cacheChanges(world)).toEqual([]);
 });
+
+test("a request list too large for the owner module is refused", async ({ page, world }) => {
+  addJoinRequest(world, "dave", "oversized");
+  await unlockedPage(page, world);
+
+  await expect(page.locator("[data-state=refused]")).toContainText(
+    "a list the owner module can read",
+  );
+  await expect(page.getByRole("button", { name: ADD })).toHaveCount(0);
+  expect(cacheChanges(world)).toEqual([]);
+});
