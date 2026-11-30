@@ -18,9 +18,9 @@ The page holds a session token. An owner who unlocks the owner key puts it in a 
 - The owner key and the vault passphrase never reach the page. Only the owner worker (`src/worker/`) imports the WebAssembly build, and it holds at most one opened vault. The page sends the passphrase once, in `open`, clears the field first, and keeps no copy. A worker call has a timeout that ends the worker, and a message has a size bound. The issuer whose keys check a join request is the one the vault pins, never one the server names. _Held by:_ the owner tests, which record every request the page makes and look for the passphrase and the identity in them, and the test that gives the server another issuer. The size bound is held by the test with an oversized request list; the timeout by review.
 - A worker starts only through a Trusted Types policy that accepts the built worker's address and nothing else. _Held by:_ the browser tests, which serve the site with the production policy and fail on any violation.
 - Never put a secret in an error message or an assertion message. A failure names the step, not the value. _Held by:_ review.
-- No inline script, no inline style, no `on*=` attribute, no HTML string, no `eval`. The server sends a strict Content Security Policy with Trusted Types, so such code fails to run. _Held by:_ `scripts/check-csp.ts` on the built site; oxlint `no-restricted-properties` (`innerHTML`, `outerHTML`, `insertAdjacentHTML`), `no-eval`, `no-implied-eval`, `no-new-func` and `no-script-url`; and the browser tests, which serve the site with the production policy and fail on any violation the browser reports.
+- No inline script, no inline style, no `on*=` attribute, no HTML string, no `eval`. The server sends a strict Content Security Policy with Trusted Types, so such code fails to run. The one script that must run before the first paint, `public/theme-init.js`, is a file in the head. _Held by:_ `scripts/check-csp.ts` on the built site; oxlint `no-restricted-properties` (`innerHTML`, `outerHTML`, `insertAdjacentHTML`), `no-eval`, `no-implied-eval`, `no-new-func` and `no-script-url`; and the browser tests, which serve the site with the production policy and fail on any violation the browser reports.
 - Build DOM with `el()` from `src/lib/dom.ts` and `textContent`. Text from the server or the identity provider is never markup. _Held by:_ the rules above, review.
-- No third-party request: no font, no script, no stylesheet, no analytics. _Held by:_ `scripts/check-csp.ts` (other origins in `src`, `href`, `action`) and the policy itself.
+- No third-party request: no font, no script, no stylesheet, no analytics. The fonts are woff2 files that the build copies into `dist/`. _Held by:_ `scripts/check-csp.ts` (other origins in `src`, `href`, `action`), the policy itself (`font-src 'self'`), and the test fixture, which fails on a blocked font.
 
 ### Limits
 
@@ -63,6 +63,7 @@ An assertion finds a programmer error. An operating error, such as a server that
 - Sketch the cost before you build. The shell makes one round trip for each panel, in parallel, and nothing blocks the first paint. A page that adds a list says how many rows it can hold and bounds the decoder to match.
 - The network is the slowest resource: batch what the server batches, and never fetch in a loop. A page with a loop over requests needs a bound and a reason. _Held by:_ oxlint `no-await-in-loop`.
 - The built site has content-hashed files and no third-party code. The dependency tree is small on purpose: the page holds secrets, so every package is a place to leak them. A new dependency needs a written reason in the commit. There are no runtime dependencies today; every package in `package.json` is a build or test tool.
+- Tailwind v4 (`tailwindcss`, `@tailwindcss/vite`) and the three font packages (`@fontsource-variable/ibm-plex-sans`, `@fontsource/michroma`, `@fontsource/ibm-plex-mono`) are build-time and asset-only, at the exact versions oxabl.org pins. They leave CSS and woff2 files in `dist/` and no JavaScript. That is acceptable on a page that holds an owner key because nothing they add runs in the browser: no script from them reaches the page, and `check:csp` fails on any other origin. The Martian Mono chrome subset (`src/assets/fonts/`) is vendored from oxabl.org with its README.
 
 ## Developer experience
 
@@ -95,6 +96,17 @@ An assertion finds a programmer error. An operating error, such as a server that
 - After you write a test or a guard, break what it protects and check that it goes red and names the failing assertion. Record the break in the pull request.
 - Never weaken a check to make it pass: no lint rule turned off, no skipped test, no loosened assertion.
 
+## Look
+
+The visual design is oxabl.org's, as its `DESIGN.md` states it. The dashboard does not make its own. A change here follows a law there, or amends the law there first.
+
+- **Tokens.** `src/styles/global.css` copies oxabl.org's token blocks, type roles and base layer with the same names and values. It drops what the dashboard cannot use (Monaco, the hero, the pipeline, the syntax palette). A new colour or a new size is not added here.
+- **Faces.** Michroma for the wordmark, Martian Mono (the chrome subset) for labels, table headers, readouts and badges, IBM Plex Sans for prose, IBM Plex Mono for ids, keys, descriptors, commands and `cache.toml`. The `@font-face` rules load the Latin woff2 files of the packages by path, not through the package stylesheets, because those add `woff` fallbacks and the server serves only `woff2` (`check:csp` fails on any other type).
+- **Parts.** Chrome is 1px rules and ink on paper: no fill, shadow or radius. A primary action has an ink border. A badge is a 1px ink box in chrome type. Only `--ok` (a verified join request) and `--error` (a rejected one, and failures) are coloured. The owner key panel is a screen while it is unlocked, and nothing else is: the person touches a live key there, and law 3 reserves dark for that.
+- **Theme.** `public/theme-init.js` is a render-blocking script in the head that reads the stored choice and the system preference and sets `dark` on `<html>` before the first paint. The control is wired by `src/entry/theme-control.ts` and the state logic is in `src/lib/theme.ts`. The choice lives in `sessionStorage` under `oxabl-cache.theme`: `localStorage` stays banned (above). `public/theme-init.js` has the same key. `.oxlintrc.json` turns off `import/unambiguous` for that one file, because a classic script has no import or export.
+- **Menu.** Below 640px a native `<dialog>` holds the links and the theme control (`src/entry/menu.ts`). The breakpoint is in the markup (`sm:`) and in `menu.ts`, and they change together.
+- _Held by:_ `tests/style.spec.ts`, `tests/theme.spec.ts`, `tests/policy.spec.ts`, and the font checks in the test fixture. Look at a visible change in light and dark at 1280px and 390px.
+
 ## The checks
 
 | Script           | What it does                                                                                        |
@@ -104,7 +116,7 @@ An assertion finds a programmer error. An operating error, such as a server that
 | `pnpm lint`      | oxlint with every category on, type-aware, `--deny-warnings`; then `scripts/check-suppressions.ts`. |
 | `pnpm typecheck` | `astro check`: TypeScript with every strictness flag, and the `.astro` files.                       |
 | `pnpm build`     | Astro static output under `dist/`, base `/app/`.                                                    |
-| `pnpm check:csp` | `scripts/check-csp.ts` over `dist/`.                                                                |
+| `pnpm check:csp` | `scripts/check-csp.ts` over `dist/`: policy, other origins, and file types the server serves.       |
 | `pnpm test`      | Playwright against `dist/`, with the Chromium of the nix shell (`OXABL_WEB_CHROMIUM`).              |
 | `pnpm check`     | All of the above, in CI order.                                                                      |
 

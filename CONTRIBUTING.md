@@ -66,4 +66,4 @@ A change to `crates/oxabl-cache-crypto` or `crates/oxabl-cache-web-crypto` also 
 nix develop -c cargo clippy -p oxabl-cache-web-crypto --target wasm32-unknown-unknown --locked -- -D warnings
 ```
 
-`pnpm check` runs all of them in this order. `pnpm fmt` writes the formatting.
+`pnpm check` runs all of them in this order. `pnpm fmt` writes the formatting. A visible change to the dashboard follows the design laws in [docs/dashboard.md](docs/dashboard.md#look): look at the page in light and dark, at 1280 px and 390 px wide.
