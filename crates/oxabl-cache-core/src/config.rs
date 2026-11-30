@@ -36,6 +36,28 @@ pub struct Config {
     pub default_hard_bytes: u64,
     /// Keys the hashes of OIDC policy claims; without it OIDC trust is not configured.
     pub claim_key: Option<ClaimKey>,
+    /// Set when the installation serves one tenant only.
+    pub single_tenant: Option<SingleTenant>,
+}
+
+/// A self-hosted installation with one tenant, whose people never type its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SingleTenant {
+    /// The tenant's name.
+    pub name: String,
+    /// Who administers it, decided by the IdP at each sign-in.
+    pub admin: Option<AdminRule>,
+}
+
+/// A claim value that makes a signed-in person a tenant administrator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminRule {
+    /// The issuer, which is also the tenant's sign-in issuer.
+    pub issuer: String,
+    /// The claim, such as `groups`.
+    pub claim: String,
+    /// The value the claim must hold or, for an array claim, contain.
+    pub value: String,
 }
 
 impl Default for Config {
@@ -56,6 +78,7 @@ impl Default for Config {
             default_retention_days: 30,
             default_hard_bytes: 20 * 1024 * 1024 * 1024,
             claim_key: None,
+            single_tenant: None,
         }
     }
 }

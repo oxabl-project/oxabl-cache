@@ -28,6 +28,14 @@ pub(crate) async fn init(config: &Config) -> Result<(), String> {
     if exists {
         return Err("an operator token already exists; init mints the first one only".to_owned());
     }
+    if let Some(tenant) = app
+        .engine
+        .ensure_single_tenant()
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        eprintln!("single-tenant mode: the tenant is {tenant}");
+    }
     let token = app
         .engine
         .create_operator_token("bootstrap".to_owned(), None)

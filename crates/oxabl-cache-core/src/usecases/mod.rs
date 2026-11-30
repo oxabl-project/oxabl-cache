@@ -43,6 +43,7 @@ mod segment_death;
 mod session_open;
 mod session_revoke;
 mod signature_check;
+mod single_tenant;
 mod telemetry;
 mod tenant_bootstrap;
 mod tenant_create;

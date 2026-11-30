@@ -20,6 +20,8 @@ pub(crate) struct Raw {
     #[serde(default)]
     pub log: Log,
     pub dashboard: Option<Dashboard>,
+    #[serde(default)]
+    pub tenancy: Tenancy,
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,4 +122,14 @@ pub(crate) struct Dashboard {
     pub dir: String,
     #[serde(default)]
     pub connect_src: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Tenancy {
+    pub mode: Option<String>,
+    pub name: Option<String>,
+    pub admin_issuer: Option<String>,
+    pub admin_claim: Option<String>,
+    pub admin_value: Option<String>,
 }

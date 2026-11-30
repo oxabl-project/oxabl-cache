@@ -329,3 +329,38 @@ fn the_postgres_timeouts_are_validated_and_apply_to_postgres_only() {
         stderr(&sqlite)
     );
 }
+
+#[test]
+fn tenancy_settings_are_checked_at_start() {
+    let cases = [
+        (
+            "tenancy-mode",
+            "[tenancy]\nmode = \"few\"\n",
+            "single or multi",
+        ),
+        (
+            "tenancy-admin-multi",
+            "[tenancy]\nadmin_issuer = \"https://sso.example.com\"\nadmin_value = \"/admins\"\n",
+            "tenancy.mode = \"single\"",
+        ),
+        (
+            "tenancy-half-admin",
+            "[tenancy]\nmode = \"single\"\nadmin_issuer = \"https://sso.example.com\"\n",
+            "go together",
+        ),
+        (
+            "tenancy-plain-issuer",
+            "[tenancy]\nmode = \"single\"\nadmin_issuer = \"http://sso.example.com\"\nadmin_value = \"/admins\"\n",
+            "https URL",
+        ),
+    ];
+    for (name, tenancy, expected) in cases {
+        let output = run(name, &format!("{BASE}{tenancy}"), &["check-store"], &[]);
+        assert!(!output.status.success(), "{name}: accepted");
+        assert!(
+            stderr(&output).contains(expected),
+            "{name}: {}",
+            stderr(&output)
+        );
+    }
+}

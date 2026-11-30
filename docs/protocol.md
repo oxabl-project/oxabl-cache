@@ -85,7 +85,9 @@ metrics listener (`/readyz`; operations.md, "Observability").
 ## Authentication
 
 `POST /v1/auth/oidc` (no bearer) with `{"tenant": "t_…", "id_token": "<JWT>"}`.
-The client takes `tenant` from `.oxabl/cache.toml`. The token's `aud` must be exactly
+The client takes `tenant` from `.oxabl/cache.toml`. A single-tenant server
+(operations.md, `[tenancy]`) takes the call without `tenant`; a multi-tenant server
+answers 400 without it. The token's `aud` must be exactly
 `oxabl-cache:<tenant>`; this is not configurable, and no endpoint ever suggests an
 audience to the client. The call returns 200 `{"token": "oxs_…", "expires_at": 1793000000, "grants": [{"cache": "c_…", "scopes": ["read", "write:trusted"]}]}`.
 The exchange checks the token as follows:
@@ -131,7 +133,7 @@ still-valid set, and the token is refused.
 start a sign-in: `{"tenant": "t_…", "issuer": "https://…", "client_id":
 "oxabl-cache:t_…", "scopes": ["openid", "profile", "email"]}`. The client id is the
 audience the exchange requires. An unknown or suspended tenant and a tenant without a
-sign-in issuer all answer the same 404.
+sign-in issuer all answer the same 404. A single-tenant server answers without `?tenant=`.
 
 `DELETE /v1/auth/session` revokes the calling session (204).
 

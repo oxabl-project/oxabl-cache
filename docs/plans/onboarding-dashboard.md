@@ -64,7 +64,7 @@ dashboard is what blocks real use of the cache.
   the IdP removes access within the hour without any call to the cache.
 - The issuer registration gains `login_client_id` (the public client) and `groups_claim`.
 - **Single-tenant mode** for self-hosting: `[tenancy] mode = "single"`, plus
-  `[bootstrap] admin_issuer`, `admin_claim`, `admin_value`. `init` creates the one tenant; the
+  `admin_issuer`, `admin_claim`, `admin_value` in the same section. `init` creates the one tenant; the
   first exchange by a matching identity becomes `tenant:admin`. No tenant admin token is ever
   minted. The tenant id still exists and is shown, but nobody types it.
 - Routes: `GET, POST, DELETE /v1/tenant/access-policies`.

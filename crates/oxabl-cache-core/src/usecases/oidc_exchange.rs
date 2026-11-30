@@ -1,7 +1,7 @@
 //! Exchanging a verified identity token for a session.
 
 use crate::domain::oidc::{AccessPolicy, WorkloadPolicy};
-use crate::domain::scope::{Grant, ScopeSet};
+use crate::domain::scope::{Grant, Scope, ScopeSet};
 use crate::domain::tenant::TenantStatus;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
@@ -62,33 +62,32 @@ where
         let urls: Vec<String> = issuers.into_iter().map(|issuer| issuer.url).collect();
         let identity = verifier.verify(&tenant, &urls, id_token).await?;
         let key = self.config.claim_key.clone();
+        let admin = self.admin_rule_matches(tenant, &identity);
         let label = identity.label().to_owned();
         let (issuer, subject) = (identity.issuer.clone(), identity.subject.clone());
         let resolved = self
             .meta
             .read(move |tx| {
-                let Some(key) = &key else {
-                    return match tx.user_by_subject(&tenant, &identity.issuer, &identity.subject)? {
-                        Some(user) if user.disabled_at.is_none() => {
-                            Ok(Resolved::User(user.id, Vec::new()))
-                        }
-                        _ => Err(Error::Unauthenticated),
-                    };
+                let (workloads, policies) = match &key {
+                    Some(_) => (tx.policies_of(&tenant)?, tx.access_policies_of(&tenant)?),
+                    None => (Vec::new(), Vec::new()),
                 };
-                let matched: Vec<WorkloadPolicy> = tx
-                    .policies_of(&tenant)?
-                    .into_iter()
-                    .filter(|policy| policy_matches(policy, &identity, key, &tenant))
-                    .collect();
+                let matched: Vec<&WorkloadPolicy> = key.as_ref().map_or_else(Vec::new, |key| {
+                    workloads
+                        .iter()
+                        .filter(|policy| policy_matches(policy, &identity, key, &tenant))
+                        .collect()
+                });
                 if let Some(first) = matched.first() {
                     let grants = union_grants(matched.iter().flat_map(|policy| &policy.grants));
                     return Ok(Resolved::Workload(first.id, grants));
                 }
-                let access: Vec<AccessPolicy> = tx
-                    .access_policies_of(&tenant)?
-                    .into_iter()
-                    .filter(|policy| access_matches(policy, &identity, key, &tenant))
-                    .collect();
+                let access: Vec<&AccessPolicy> = key.as_ref().map_or_else(Vec::new, |key| {
+                    policies
+                        .iter()
+                        .filter(|policy| access_matches(policy, &identity, key, &tenant))
+                        .collect()
+                });
                 let mut granted = Vec::new();
                 for grant in union_grants(access.iter().flat_map(|policy| &policy.grants)) {
                     let live = match &grant.cache {
@@ -99,12 +98,20 @@ where
                         granted.push(grant);
                     }
                 }
+                if admin {
+                    granted.push(Grant {
+                        cache: None,
+                        scopes: ScopeSet::EMPTY.with(Scope::TenantAdmin),
+                    });
+                }
                 match tx.user_by_subject(&tenant, &identity.issuer, &identity.subject)? {
                     Some(user) if user.disabled_at.is_none() => {
                         Ok(Resolved::User(user.id, granted))
                     }
                     Some(_) => Err(Error::Unauthenticated),
-                    None if !access.is_empty() => Ok(Resolved::NewUser(granted)),
+                    None if !granted.is_empty() || !access.is_empty() => {
+                        Ok(Resolved::NewUser(granted))
+                    }
                     None => Err(Error::Unauthenticated),
                 }
             })

@@ -326,3 +326,121 @@ async fn the_login_config_names_the_sign_in_issuer_once_it_is_set() {
     let after = env.server.api("", "GET", &route, None).await;
     assert_eq!(after.status, 404, "removing the issuer removes the sign-in");
 }
+
+const SINGLE: &str = "
+[tenancy]
+mode = \"single\"
+admin_issuer = \"https://idp.test/people\"
+admin_value = \"/oxabl-admins\"
+";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_single_tenant_server_needs_no_tenant_id_and_takes_its_admins_from_the_idp() {
+    if !netns::enter(&ADDRESSES) {
+        return;
+    }
+    let env = Env::with(SINGLE).await;
+    let signing = key(Alg::Es256, "people-1");
+    env.idp.publish("/people", vec![signing.clone()]);
+
+    let config = env
+        .server
+        .api("", "GET", "/v1/auth/login-config", None)
+        .await;
+    assert_eq!(config.status, 200, "{}", config.body);
+    let tenant = config.json()["tenant"].as_str().expect("tenant").to_owned();
+    assert_eq!(config.json()["issuer"], ISSUER);
+    let tenants = env.server.operator("GET", "/admin/v1/tenants", None).await;
+    let defaults = tenants.body.matches("\"default\"").count();
+    assert_eq!(
+        defaults, 1,
+        "init and serve made one tenant between them: {}",
+        tenants.body
+    );
+
+    let audience = format!("oxabl-cache:{tenant}");
+    let token = |subject: &str, groups: &[&str]| {
+        let mut claims = tokens::generic(ISSUER, &audience, subject);
+        claims
+            .as_object_mut()
+            .expect("object")
+            .insert("groups".into(), json!(groups));
+        tokens::sign(&signing, &claims)
+    };
+    let server = &env.server;
+    let exchange = |id_token: String| async move {
+        server
+            .api(
+                "",
+                "POST",
+                "/v1/auth/oidc",
+                Some(&json!({"id_token": id_token})),
+            )
+            .await
+    };
+
+    let admin = exchange(token("dana", &["/oxabl-admins"])).await;
+    assert_eq!(admin.status, 200, "{}", admin.body);
+    assert_eq!(
+        admin.json()["grants"],
+        json!([{"cache": null, "scopes": ["tenant:admin"]}]),
+        "the admin group makes a tenant administrator"
+    );
+    let caches = env
+        .server
+        .api(&token_of(&admin), "GET", "/v1/tenant/caches", None)
+        .await;
+    assert_eq!(caches.status, 200, "{}", caches.body);
+
+    let demoted = exchange(token("dana", &[])).await;
+    assert_eq!(demoted.status, 200, "{}", demoted.body);
+    assert_eq!(
+        demoted.json()["grants"],
+        json!([]),
+        "out of the group, no longer an admin"
+    );
+    let caches = env
+        .server
+        .api(&token_of(&demoted), "GET", "/v1/tenant/caches", None)
+        .await;
+    assert_eq!(caches.status, 403);
+
+    let stranger = exchange(token("erin", &["/staff"])).await;
+    assert_eq!(stranger.status, 401, "neither admin nor in a policy");
+
+    assert_eq!(env.register(ISSUER, "custom", &["sub"]).await.status, 201);
+    let mut elsewhere = tokens::generic(ISSUER, &env.tenant.audience(), "dana");
+    elsewhere
+        .as_object_mut()
+        .expect("object")
+        .insert("groups".into(), json!(["/oxabl-admins"]));
+    let other = env.exchange(&tokens::sign(&signing, &elsewhere)).await;
+    assert_eq!(
+        other.status, 401,
+        "the admin rule holds for the single tenant only: {}",
+        other.body
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_multi_tenant_server_needs_the_tenant_id() {
+    if !netns::enter(&ADDRESSES) {
+        return;
+    }
+    let env = Env::start().await;
+    let config = env
+        .server
+        .api("", "GET", "/v1/auth/login-config", None)
+        .await;
+    assert_eq!(config.status, 404, "{}", config.body);
+    let exchange = env
+        .server
+        .api(
+            "",
+            "POST",
+            "/v1/auth/oidc",
+            Some(&json!({"id_token": "x.y.z"})),
+        )
+        .await;
+    assert_eq!(exchange.status, 400, "{}", exchange.body);
+}

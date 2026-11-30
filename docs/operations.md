@@ -112,6 +112,13 @@ allowed_private_ranges = []
 dns_servers = []
 extra_ca_file = ""
 
+[tenancy]                                     # optional; default mode = "multi"
+mode = "single"                               # one tenant; nobody types its id
+name = "default"                              # the tenant's name
+admin_issuer = "https://sso.example.com/realms/dev"  # also the sign-in issuer
+admin_claim = "groups"                        # default
+admin_value = "/oxabl-admins"                 # members administer the tenant
+
 [dashboard]                                   # optional; without it /app/ answers 404
 dir = "/usr/share/oxabl-cache/dashboard"      # the built web app (web/dist)
 connect_src = ["https://sso.example.com"]     # issuer origins the browser calls
@@ -141,6 +148,8 @@ format = "json"
 `[keys] claim_hash_key_file` holds 64 hex characters, and `init` creates it. Without
 it, creating a workload policy answers 501 `not_configured`, while the OIDC exchange
 still opens human sessions.
+
+`[tenancy] mode = "single"` is for a self-hosted installation with one tenant. `init` and every start create the tenant named `name` when it does not exist, and, with `admin_issuer` and `admin_value`, register that issuer for the tenant and make it the sign-in issuer when none is set; running them again changes nothing. The sign-in and `GET /v1/auth/login-config` then need no tenant id. A person whose token from `admin_issuer` carries `admin_value` in `admin_claim` (a scalar claim, or a member of an array claim such as `groups`) is registered at first sign-in and gets `tenant:admin` for that sign-in; out of the group, the next sign-in gets no administration. No tenant admin token is minted. `name` and `admin_*` are refused in multi-tenant mode, and `admin_issuer` and `admin_value` go together.
 
 `[dashboard]` serves the web dashboard under `/app/` on the public listener. The server reads every file of `dir` once at start and refuses to start when `dir` has no `index.html`, holds a symbolic link, a file of an unknown type, more than 4,096 files or more than 64 MiB, or nests deeper than 8 levels. Every answer under `/app/` carries `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' <connect_src>; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'`, with `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin` and HSTS. `connect_src` lists the https origins (no path) of the issuers people sign in with, because the page exchanges its authorization code at the issuer's token endpoint. Files under `_astro/` have content-hashed names and are cached for a year; everything else is `no-cache`.
 

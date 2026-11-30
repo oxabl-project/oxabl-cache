@@ -7,6 +7,7 @@ use crate::path::tenant_id;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
+use oxabl_cache_core::Error;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -17,15 +18,20 @@ const SCOPES: [&str; 3] = ["openid", "profile", "email"];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LoginQuery {
-    tenant: String,
+    tenant: Option<String>,
 }
 
 /// Needs no credential. An unknown tenant and one without sign-in both answer 404.
+/// Without `tenant`, a single-tenant installation answers for its tenant.
 pub(crate) async fn get<B: Backend>(
     State(app): State<Arc<App<B>>>,
     Query(query): Query<LoginQuery>,
 ) -> Result<Response, ApiError> {
-    let config = app.engine.sign_in_config(tenant_id(&query.tenant)?).await?;
+    let tenant = match &query.tenant {
+        Some(text) => tenant_id(text)?,
+        None => app.engine.single_tenant().ok_or(Error::NotFound)?,
+    };
+    let config = app.engine.sign_in_config(tenant).await?;
     Ok(json_response(
         StatusCode::OK,
         &json!({
