@@ -1,0 +1,222 @@
+import { randomBytes } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { CACHE_DOCS, CACHE_MAIN, PRINCIPAL, TENANT } from "./data.ts";
+import { readBody, sendError, sendJson } from "./http.ts";
+import { LIVE_BYTES, quota, tenantData } from "./tenant-data.ts";
+
+export interface RecordedRequest {
+  readonly method: string;
+  readonly url: string;
+  readonly authorization: string | null;
+  readonly body: string;
+}
+
+/** What a test can change about the fake cache server while the page is open. */
+export interface ApiState {
+  tenantAdmin: boolean;
+  /** `null` answers 404 on the login configuration. */
+  loginConfig: { issuer: string; clientId: string } | null;
+  sessionSeconds: number;
+  /** Status to answer on one tenant route instead of its data, keyed by path. */
+  readonly failing: Map<string, number>;
+  rosterVersion: number;
+  /** A single-tenant server needs no tenant on sign-in; a multi-tenant one refuses without. */
+  singleTenant: boolean;
+}
+
+export interface FakeApi {
+  readonly state: ApiState;
+  readonly requests: RecordedRequest[];
+  /** Makes every session token answer 401 from now on. */
+  readonly revokeSessions: () => void;
+  readonly handle: (request: IncomingMessage, response: ServerResponse) => Promise<void>;
+}
+
+type IdTokenCheck = (idToken: string, audience: string) => boolean;
+
+interface Context {
+  readonly state: ApiState;
+  readonly requests: RecordedRequest[];
+  readonly sessions: Map<string, number>;
+  readonly verifyIdToken: IdTokenCheck;
+}
+
+const SCOPES_MEMBER = ["read", "write:personal"];
+const BEARER = "Bearer ";
+
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+function bearerOf(request: IncomingMessage): string {
+  const header = request.headers.authorization ?? "";
+  return header.startsWith(BEARER) ? header.slice(BEARER.length) : "";
+}
+
+function cacheEntry(id: string, name: string, rosterVersion: number): Record<string, unknown> {
+  return {
+    id,
+    display_name: name,
+    scopes: SCOPES_MEMBER,
+    epoch: 3,
+    roster_version: rosterVersion,
+    quota: quota(LIVE_BYTES),
+  };
+}
+
+function exchangeRequest(body: string): { tenant: string | null; idToken: string } | null {
+  const parsed: unknown = JSON.parse(body);
+  if (typeof parsed !== "object" || parsed === null) {
+    return null;
+  }
+  const tenant = "tenant" in parsed ? parsed.tenant : null;
+  const idToken = "id_token" in parsed ? parsed.id_token : null;
+  if (typeof idToken !== "string" || (tenant !== null && typeof tenant !== "string")) {
+    return null;
+  }
+  return { tenant, idToken };
+}
+
+function exchange(context: Context, body: string, response: ServerResponse): void {
+  const asked = exchangeRequest(body);
+  const tenant = asked?.tenant ?? (context.state.singleTenant ? TENANT : null);
+  if (asked === null || tenant !== TENANT) {
+    sendError(response, 400, "bad_request", "the tenant is missing or unknown");
+    return;
+  }
+  if (!context.verifyIdToken(asked.idToken, `oxabl-cache:${tenant}`)) {
+    sendError(response, 401, "unauthenticated", "credential rejected");
+    return;
+  }
+  const token = `oxs_${randomBytes(20).toString("hex")}`;
+  const expiresAt = nowSeconds() + context.state.sessionSeconds;
+  context.sessions.set(token, expiresAt);
+  sendJson(response, 200, {
+    token,
+    expires_at: expiresAt,
+    grants: [{ cache: CACHE_MAIN, scopes: SCOPES_MEMBER }],
+  });
+}
+
+function loginConfig(context: Context, url: URL, response: ServerResponse): void {
+  const asked = url.searchParams.get("tenant");
+  const { loginConfig: config } = context.state;
+  if (asked === null && !context.state.singleTenant) {
+    sendError(response, 400, "bad_request", "this server hosts several tenants: name one");
+    return;
+  }
+  if (config === null || (asked !== null && asked !== TENANT)) {
+    sendError(response, 404, "not_found", "sign-in is not set up");
+    return;
+  }
+  sendJson(response, 200, {
+    tenant: TENANT,
+    issuer: config.issuer,
+    client_id: config.clientId,
+    scopes: ["openid", "profile", "email"],
+  });
+}
+
+function tenantRoute(context: Context, pathname: string, response: ServerResponse): void {
+  const { state } = context;
+  const forced = state.failing.get(pathname);
+  const data = tenantData(pathname, state.rosterVersion, nowSeconds());
+  if (!state.tenantAdmin) {
+    sendError(response, 403, "forbidden", "tenant admin required");
+  } else if (forced === undefined && data === undefined) {
+    sendError(response, 404, "not_found", "not found");
+  } else if (forced === undefined) {
+    sendJson(response, 200, data);
+  } else {
+    sendError(response, forced, "internal", "the fake server was told to fail");
+  }
+}
+
+function cacheInfo(state: ApiState): Record<string, unknown> {
+  return {
+    id: CACHE_MAIN,
+    display_name: "Monorepo main",
+    epoch: 3,
+    roster_version: state.rosterVersion,
+    dictionary_version: 2,
+    store: { kind: "s3", if_none_match: true, checksum_sha256: false },
+    limits: { lookup_ids: 10_000, commit_entries: 2_000, pack_bytes: 33_554_432 },
+    quota: quota(LIVE_BYTES),
+  };
+}
+
+function route(context: Context, url: URL, response: ServerResponse): void {
+  const { state } = context;
+  if (url.pathname === "/v1/me") {
+    sendJson(response, 200, {
+      tenant: TENANT,
+      principal: PRINCIPAL,
+      tenant_admin: state.tenantAdmin,
+      caches: [
+        cacheEntry(CACHE_DOCS, "Docs site", state.rosterVersion),
+        cacheEntry(CACHE_MAIN, "Monorepo main", state.rosterVersion),
+      ],
+    });
+  } else if (url.pathname === `/v1/caches/${CACHE_MAIN}`) {
+    sendJson(response, 200, cacheInfo(state));
+  } else if (url.pathname.startsWith("/v1/tenant/")) {
+    tenantRoute(context, url.pathname, response);
+  } else {
+    sendError(response, 404, "not_found", "not found");
+  }
+}
+
+async function handle(
+  context: Context,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  const url = new URL(request.url ?? "/", "http://fake.invalid");
+  const body = await readBody(request);
+  context.requests.push({
+    method: request.method ?? "GET",
+    url: `${url.pathname}${url.search}`,
+    authorization: request.headers.authorization ?? null,
+    body,
+  });
+  const expiresAt = context.sessions.get(bearerOf(request));
+  if (url.pathname === "/v1/auth/login-config") {
+    loginConfig(context, url, response);
+  } else if (url.pathname === "/v1/auth/oidc" && request.method === "POST") {
+    exchange(context, body, response);
+  } else if (expiresAt === undefined || expiresAt <= nowSeconds()) {
+    sendError(response, 401, "unauthenticated", "missing, expired or revoked credential");
+  } else if (url.pathname === "/v1/auth/session" && request.method === "DELETE") {
+    context.sessions.delete(bearerOf(request));
+    response.writeHead(204).end();
+  } else {
+    route(context, url, response);
+  }
+}
+
+/** The slice of the cache server the dashboard calls, with real status codes and envelopes. */
+export function createFakeApi(verifyIdToken: IdTokenCheck): FakeApi {
+  const context: Context = {
+    state: {
+      tenantAdmin: true,
+      loginConfig: null,
+      sessionSeconds: 3_600,
+      failing: new Map(),
+      rosterVersion: 12,
+      singleTenant: false,
+    },
+    requests: [],
+    sessions: new Map(),
+    verifyIdToken,
+  };
+  return {
+    state: context.state,
+    requests: context.requests,
+    revokeSessions: () => {
+      context.sessions.clear();
+    },
+    handle: async (request, response) => {
+      await handle(context, request, response);
+    },
+  };
+}

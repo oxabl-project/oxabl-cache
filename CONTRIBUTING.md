@@ -45,3 +45,18 @@ nix develop -c cargo clippy --manifest-path desktop/Cargo.toml --all-targets --l
 nix develop -c cargo test --manifest-path desktop/Cargo.toml --locked
 nix develop -c desktop/scripts/previews.sh   # and look at the PNGs a visible change touches
 ```
+
+A change under `web/` (the dashboard, see `docs/dashboard.md`) follows `web/STYLE.md` and also runs:
+
+```sh
+cd web
+nix develop -c pnpm install --frozen-lockfile
+nix develop -c pnpm fmt:check
+nix develop -c pnpm lint
+nix develop -c pnpm typecheck
+nix develop -c pnpm build
+nix develop -c pnpm check:csp
+nix develop -c pnpm test   # Playwright, in the Chromium of the nix shell
+```
+
+`pnpm check` runs all of them in this order. `pnpm fmt` writes the formatting.

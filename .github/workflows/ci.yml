@@ -141,3 +141,34 @@ jobs:
       - uses: cachix/install-nix-action@v31
       - name: Helm chart, OpenTofu module and systemd units
         run: nix develop --command deploy/check.sh
+
+  web:
+    name: Web dashboard
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: web-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml', 'flake.lock') }}
+          restore-keys: web-${{ runner.os }}-
+      - name: Install
+        run: nix develop --command pnpm install --frozen-lockfile
+      - name: Format
+        run: nix develop --command pnpm fmt:check
+      - name: Lint
+        run: nix develop --command pnpm lint
+      - name: Type check
+        run: nix develop --command pnpm typecheck
+      - name: Build
+        run: nix develop --command pnpm build
+      - name: The built site fits the Content-Security-Policy
+        run: nix develop --command pnpm check:csp
+      - name: Allow unprivileged user namespaces for the browser
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Browser tests
+        run: nix develop --command pnpm test
