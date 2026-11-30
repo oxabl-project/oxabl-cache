@@ -13,9 +13,10 @@ FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS wasm
 RUN apk add --no-cache build-base
 WORKDIR /src
 COPY . .
+# The cargo caches are locked: this stage and the server build run at the same time.
 # wasm-bindgen-cli must be the exact version of the wasm-bindgen crate in Cargo.lock.
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)" \
     && test -n "$version" \
     && cargo install --locked --root /opt/wasm-bindgen wasm-bindgen-cli --version "$version" \
@@ -40,8 +41,8 @@ ENV CARGO_PROFILE_RELEASE_STRIP=symbols \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
     CARGO_INCREMENTAL=0 \
     RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=/src=/build --remap-path-prefix=/usr/local/cargo=/cargo"
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     triple="$(rustc -vV | sed -n 's/^host: //p')" \
     && cargo build --release --locked --target "$triple" -p oxabl-cache-server -p oxabl-cache-admin \
     && install -D -m 0555 -t /out/usr/local/bin \
