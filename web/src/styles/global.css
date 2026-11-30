@@ -5,11 +5,13 @@
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 
 /* The faces are the Latin subsets of the packages oxabl.org imports, as woff2 only: the server
-   serves no other font type. */
+   serves no other font type. `optional` ends the swap: a face that is ready in the first 100ms
+   (the layout preloads it) is the one the page uses, and a face that is late waits for the next
+   page, so no text changes its shape or its width after it is first painted. */
 @font-face {
   font-family: "IBM Plex Sans Variable";
   font-style: normal;
-  font-display: swap;
+  font-display: optional;
   font-weight: 100 700;
   src: url("@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2")
     format("woff2-variations");
@@ -21,7 +23,7 @@
 @font-face {
   font-family: "Michroma";
   font-style: normal;
-  font-display: swap;
+  font-display: optional;
   font-weight: 400;
   src: url("@fontsource/michroma/files/michroma-latin-400-normal.woff2") format("woff2");
   unicode-range:
@@ -32,7 +34,7 @@
 @font-face {
   font-family: "IBM Plex Mono";
   font-style: normal;
-  font-display: swap;
+  font-display: optional;
   font-weight: 400;
   src: url("@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
   unicode-range:
@@ -43,10 +45,50 @@
 @font-face {
   font-family: "Martian Mono Chrome";
   font-style: normal;
-  font-display: swap;
+  font-display: optional;
   font-weight: 400 500;
   src: url("../assets/fonts/martian-mono-chrome.woff2") format("woff2-variations");
   unicode-range: U+0020-0040, U+0041-005A, U+005B-0060, U+007B-007E;
+}
+
+/* What a page wears while a face is not there, and for the whole page when the face is late. Each
+   rule scales a system face to the advance widths and the line metrics of the face it stands for,
+   so a page set in it has the same line breaks and the same heights. The numbers come from
+   `scripts/measure-fallback-faces.ts`, which measures the real faces in Chromium. */
+@font-face {
+  font-family: "IBM Plex Sans Fallback";
+  src: local("Arial"), local("Liberation Sans"), local("Helvetica");
+  size-adjust: 100.85%;
+  ascent-override: 101.63%;
+  descent-override: 27.27%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Michroma Fallback";
+  src: local("Arial"), local("Liberation Sans"), local("Helvetica");
+  size-adjust: 139.13%;
+  ascent-override: 83.09%;
+  descent-override: 19.12%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono Fallback";
+  src: local("Courier New"), local("Liberation Mono");
+  size-adjust: 99.98%;
+  ascent-override: 102.52%;
+  descent-override: 27.5%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Martian Mono Fallback";
+  src: local("Courier New"), local("Liberation Mono");
+  size-adjust: 116.65%;
+  ascent-override: 85.73%;
+  descent-override: 17.15%;
+  line-gap-override: 0%;
 }
 
 @source "../layouts/Page.astro";
@@ -102,11 +144,11 @@
 }
 
 @theme inline {
-  --font-wordmark: "Michroma", sans-serif;
-  --font-chrome: "Martian Mono Chrome", monospace;
-  --font-sans: "IBM Plex Sans Variable", sans-serif;
-  --font-code: "IBM Plex Mono", monospace;
-  --font-mono: "IBM Plex Mono", monospace;
+  --font-wordmark: "Michroma", "Michroma Fallback", sans-serif;
+  --font-chrome: "Martian Mono Chrome", "Martian Mono Fallback", monospace;
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans Fallback", sans-serif;
+  --font-code: "IBM Plex Mono", "IBM Plex Mono Fallback", monospace;
+  --font-mono: "IBM Plex Mono", "IBM Plex Mono Fallback", monospace;
 
   --text-display: var(--type-display-size);
   --text-display--line-height: var(--type-display-line-height);
@@ -169,7 +211,7 @@
     margin: 0;
     background: var(--paper);
     color: var(--ink);
-    font-family: "IBM Plex Sans Variable", sans-serif;
+    font-family: var(--font-sans);
     font-size: 1.0625rem;
     font-weight: 400;
     line-height: 1.75rem;
