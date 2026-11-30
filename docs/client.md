@@ -427,13 +427,17 @@ tenant = "t_2h8k4m6p9q1r3s5t7v0w2x4y6z"
 cache = "c_6v2k9q3m8x1r4t7w0y5z2b8n4d"
 owner_keys = ["ed25519:Jx1…"]
 min_roster_version = 12
+
+[login]                                    # optional: where people sign in
+issuer = "https://sso.example.com/realms/dev"
+client_id = "oxabl-cache:t_2h8k4m6p9q1r3s5t7v0w2x4y6z"  # optional; this is the default
 ```
 
 Each `owner_keys` entry has exactly one spelling: `ed25519:` followed by the 32-byte
 key in standard base64 without padding. Padding, the URL-safe alphabet, whitespace,
 a missing prefix, or non-zero trailing bits are `ConfigError::Invalid`.
 
-- `Config::from_repo(root)` reads exactly these five keys. Unknown keys are an
+- `Config::from_repo(root)` reads exactly these five keys and the optional `[login]` table, whose keys are `issuer` and `client_id`. `oxabl-cache login` with no arguments signs in at that issuer with that client id (default `oxabl-cache:<tenant>`); the issuer never comes from the server, because a server that could name the sign-in page could also send people to a fake one. An invite's `cache_toml()` carries the table when the invite names a sign-in. Unknown keys are an
   error, and so is a file that is not a regular file inside `root`.
 - `tenant`, `cache`, `owner_keys` and `min_roster_version` can never be overridden.
   `Config` has no setter for them. `from_repo` fails with
@@ -568,7 +572,10 @@ establish what it needs fails; it never reports success for nothing.
 | `rotate [--purge]` | New epoch for all current members; optionally purge older epochs. |
 | `owner add <descriptor> --label <l> --cosign-identity-file <f>` | Add an owner (below). |
 | `owner remove <label\|ed25519:key> [--purge]` | Remove an owner and start a new epoch (below). |
-| `login --issuer <url> --client-id <id>`, `logout` | Device-flow OIDC session for humans (below). |
+| `owner vault` | Keep this owner identity in an owner vault on the server for the dashboard (below). |
+| `join [--issuer <url>] [--client-id <id>]` | Make this computer's identity if needed, sign in through the browser and file a join request (below). |
+| `approve [--admit <claim>=<value>[:reader\|developer]]… [--watch [--interval <s>]]` | Verify the cache's pending join requests and add the devices a rule admits, in one roster version (below). |
+| `login [--issuer <url>] [--client-id <id>]`, `logout` | Device-flow OIDC session for humans (below). |
 | `invite --name <n> [--issuer <url> --client-id <id>]` | Print a one-line invite to the repository's cache for the desktop app (above). Without `--issuer` and `--client-id`, people join with an access token. |
 | `token create --admin-token-file <f> --scopes <s,…> --name <n> --out <file> [--expires-in-days N]` | Create an API token for this repository's cache (or for the tenant, with only `tenant:admin`) and write its secret to a new mode 0600 file. Never prints the secret. |
 | `token list --admin-token-file <f>`, `token revoke <id> --admin-token-file <f>` | List the tenant's tokens without secrets, or revoke one at once. |
@@ -682,16 +689,32 @@ is one of the cache's owner keys (`owner_keys` in `.oxabl/cache.toml` and the se
   the removed key refuses the new roster and runs without the cache (security.md, "Owner key
   compromise"). The signing owner cannot remove itself, and a roster never loses its last owner.
 - `member remove` refuses an owner, and `member add` refuses the role `owner`.
+- `owner vault` seals this owner identity, with the repository's `owner_keys`, its `[login]` issuer and the roster high-water mark, under a new six-word passphrase, and stores it as the next version of this principal's vault (`PUT /v1/caches/<c>/vault`, protocol.md). It prints the passphrase once (`--json`: `{"version", "passphrase"}`); nothing else keeps it. The dashboard asks for it to approve join requests (dashboard.md). Running it again replaces the stored vault, and the earlier passphrase no longer opens it. It needs the `[login]` table: the vault pins the issuer that join requests must have signed in at.
 
 Only an owner whose signing key the repository pins changes the roster, and a roster without
 an owner is never signed. A change goes out as `current + 1` over the roster it was made on: if
 another roster was published first, the command fails and the change is repeated.
 
+### Joining
+
+`join [--issuer <url>] [--client-id <id>]` asks to join the repository's cache from this computer, in one step:
+
+1. It opens the identity file (`--identity-file`, else the default path). When there is none, it creates one, with the passphrase of `--passphrase-file` or `OXABL_CACHE_IDENTITY_PASSPHRASE` when given, else a random one it stores in the operating system's keyring and never shows (no keyring: exit 1, pass `--passphrase-file`).
+2. It signs the person in with the authorization code grant, PKCE (S256) and a loopback redirect (RFC 8252): it listens on `127.0.0.1` on a free port, prints the authorization address on stderr, and opens it with `$BROWSER`, else `xdg-open`. The request carries `scope=openid profile email`, a random `state`, and `nonce` set to the join nonce of this identity's descriptor (protocol.md, "join-requests"). The issuer and client id come from the arguments, else the `[login]` table, and the client id then defaults to `oxabl-cache:<tenant>`. The identity provider must allow the redirect `http://127.0.0.1:<any port>/callback` for that client. The person has 5 minutes.
+3. It checks that the ID token's audience is `oxabl-cache:<tenant>` and that it carries the nonce it sent, exchanges it for a session (stored as `login` stores one), and files the join request with it.
+
+It prints the request id; `--json` also gives the identity file, whether it was created, the descriptor and the session's expiry. The device can read once an owner approves it.
+
+### Approving join requests
+
+`approve` runs as an owner. It reads the pending join requests (`GET …/join-requests`), and checks each one by itself, trusting nothing the server says: it reads the discovery document and the key set of the `[login]` issuer that `.oxabl/cache.toml` pins (the document must name that issuer, and the key URL must be https), verifies the ID token's RS256, ES256 or EdDSA signature, requires `iss` to be the pinned issuer, `aud` to be `oxabl-cache:<tenant>` and `iat` to be at most 14 days old (an expired token passes: the question is what the person signed then), and recomputes the join nonce from the descriptor. A request that fails any check is rejected. A verified request is approved when its token holds the value of an `--admit` rule, as a scalar claim or as a member of an array claim such as `groups`; the rule's role is `reader` unless it says `developer`. Every approved device joins in one roster version of the same epoch, under the person's label (with `-2`, `-3`… when the label is taken), and the server records the decisions. A verified request no rule admits waits. At most 64 requests are decided per pass. With `--watch` it runs a pass every `--interval` seconds (default 15, 5 to 3,600) and prints only passes that decided something; a failed pass is reported on stderr and tried again. Without the `[login]` table it exits 2.
+
 ### Login
 
 `login` runs the OAuth device authorization grant (RFC 8628) against the issuer in `--issuer`
 with the client `--client-id` (also `OXABL_CACHE_OIDC_ISSUER`, `OXABL_CACHE_OIDC_CLIENT_ID`;
-neither is secret). It reads the issuer's discovery document, which must name that issuer, asks
+neither is secret). Without them it uses the `[login]` table of `.oxabl/cache.toml`, and the
+client id defaults to `oxabl-cache:<tenant>`; with neither, it exits 2 and names the table. It reads the issuer's discovery document, which must name that issuer, asks
 for a device code with `scope=openid` and `audience=oxabl-cache:<tenant>`, and prints the
 verification page and the code on stderr. The issuer must be registered for the tenant and
 must put exactly that audience in the ID token. The client refuses any other audience before

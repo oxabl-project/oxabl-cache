@@ -53,6 +53,10 @@ pub(crate) async fn run(config: Config) -> Result<(), String> {
         .heartbeat()
         .await
         .map_err(|error| format!("cannot reach the metadata database: {error}"))?;
+    app.engine
+        .ensure_single_tenant()
+        .await
+        .map_err(|error| format!("cannot prepare the single tenant: {error}"))?;
 
     let (stop, stopped) = watch::channel(false);
     let election = meta::Election::new(&config.metadata)?;

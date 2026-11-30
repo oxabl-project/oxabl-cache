@@ -124,6 +124,10 @@ prefixed_id!(
     /// A user, a workload or a token owner, `p_` plus 26 base32 characters.
     PrincipalId, 16, "p_"
 );
+prefixed_id!(
+    /// A request to join a cache's roster, `j_` plus 26 base32 characters.
+    JoinRequestId, 16, "j_"
+);
 hex_id!(
     /// A pack, 32 hex characters.
     PackId, 16

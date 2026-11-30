@@ -45,3 +45,25 @@ nix develop -c cargo clippy --manifest-path desktop/Cargo.toml --all-targets --l
 nix develop -c cargo test --manifest-path desktop/Cargo.toml --locked
 nix develop -c desktop/scripts/previews.sh   # and look at the PNGs a visible change touches
 ```
+
+A change under `web/` (the dashboard, see `docs/dashboard.md`) follows `web/STYLE.md` and also runs:
+
+```sh
+cd web
+nix develop -c pnpm install --frozen-lockfile
+nix develop -c pnpm wasm   # builds crates/oxabl-cache-web-crypto into src/wasm/
+nix develop -c pnpm fmt:check
+nix develop -c pnpm lint
+nix develop -c pnpm typecheck
+nix develop -c pnpm build
+nix develop -c pnpm check:csp
+nix develop -c pnpm test   # Playwright, in the Chromium of the nix shell
+```
+
+A change to `crates/oxabl-cache-crypto` or `crates/oxabl-cache-web-crypto` also checks the WebAssembly build:
+
+```sh
+nix develop -c cargo clippy -p oxabl-cache-web-crypto --target wasm32-unknown-unknown --locked -- -D warnings
+```
+
+`pnpm check` runs all of them in this order. `pnpm fmt` writes the formatting. A visible change to the dashboard follows the design laws in [docs/dashboard.md](docs/dashboard.md#look): look at the page in light and dark, at 1280 px and 390 px wide.

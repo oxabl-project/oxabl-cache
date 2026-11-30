@@ -1,7 +1,7 @@
 //! Opening sessions after an identity has been verified.
 
 use crate::domain::credential::{Credential, CredentialKind};
-use crate::domain::scope::{Grant, Scope};
+use crate::domain::scope::{Grant, Scope, ScopeSet};
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
 use crate::ids::{PrincipalId, TenantId};
@@ -46,17 +46,20 @@ where
         tenant: TenantId,
         user: PrincipalId,
     ) -> Result<NewCredential> {
-        self.user_session(tenant, user)
+        self.user_session(tenant, user, Vec::new())
             .await
             .map(|(credential, _)| credential)
     }
 
+    /// A user session with the user's standing grants joined with `granted`, the
+    /// grants access policies gave this sign-in.
     pub(crate) async fn user_session(
         &self,
         tenant: TenantId,
         user: PrincipalId,
+        granted: Vec<Grant>,
     ) -> Result<(NewCredential, Vec<Grant>)> {
-        let grants = self
+        let standing = self
             .meta
             .transact_in(TxScope::Tenant(tenant), move |tx| match tx.user(&user)? {
                 Some(found) if found.tenant == tenant && found.disabled_at.is_none() => {
@@ -65,6 +68,16 @@ where
                 _ => Err(Error::NotFound),
             })
             .await?;
+        let mut grants = standing;
+        for grant in granted {
+            match grants.iter_mut().find(|held| held.cache == grant.cache) {
+                Some(held) => {
+                    held.scopes = ScopeSet::from_bits(held.scopes.bits() | grant.scopes.bits())
+                        .ok_or_else(|| Error::internal("scope union"))?;
+                }
+                None => grants.push(grant),
+            }
+        }
         let credential = self
             .open_session(tenant, user, grants.clone(), USER_SESSION_SECS, "user")
             .await?;

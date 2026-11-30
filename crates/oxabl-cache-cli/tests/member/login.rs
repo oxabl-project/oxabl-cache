@@ -345,3 +345,45 @@ async fn an_issuer_that_is_not_https_is_refused_before_anything_is_sent() {
         refused.stderr
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn login_takes_the_issuer_and_client_from_the_committed_login_table() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Login::start().await;
+    let bare = env
+        .owner
+        .cli(&["login", "--ca-file", &env.ca_file])
+        .exits(2);
+    assert!(
+        bare.stderr.contains("[login] issuer"),
+        "without the table, the person is told what to add:\n{}",
+        bare.stderr
+    );
+    assert!(
+        env.idp.device_requests(PREFIX).is_empty(),
+        "nothing was asked"
+    );
+
+    let file = env.world.repo.path().join(".oxabl/cache.toml");
+    let pinned = fs::read_to_string(&file).expect("cache.toml");
+    env.world.write_repo_file(&format!(
+        "{pinned}\n[login]\nissuer = \"{}\"\nclient_id = \"{CLIENT}\"\n",
+        env.issuer
+    ));
+    let logged_in = env
+        .owner
+        .cli(&["login", "--ca-file", &env.ca_file])
+        .ok()
+        .json();
+    assert_eq!(logged_in["logged_in"], true);
+    let asked = env.idp.device_requests(PREFIX);
+    assert_eq!(asked.len(), 1, "one device code from the pinned issuer");
+    assert!(
+        asked[0].contains(&format!("client_id={CLIENT}")),
+        "{}",
+        asked[0]
+    );
+    assert!(env.session_file().exists());
+}

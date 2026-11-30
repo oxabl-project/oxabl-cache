@@ -9,6 +9,8 @@ pub const BACKEND: Metadata = Metadata::Postgres;
 mod bootstrap_cli;
 #[path = "../oidc/exchange.rs"]
 mod exchange;
+#[path = "../oidc/join.rs"]
+mod join;
 #[path = "../oidc/logs.rs"]
 mod logs;
 #[path = "../oidc/policies.rs"]
@@ -17,6 +19,8 @@ mod policies;
 mod rebinding;
 #[path = "../oidc/rejections.rs"]
 mod rejections;
+#[path = "../oidc/sign_in.rs"]
+mod sign_in;
 #[path = "../oidc/ssrf.rs"]
 mod ssrf;
 #[path = "../oidc/support.rs"]

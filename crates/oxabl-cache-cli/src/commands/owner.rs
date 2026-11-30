@@ -1,9 +1,11 @@
-use oxabl_cache_client::{Owner, open_identity_file};
+use oxabl_cache_client::{ExposeSecret, Owner, open_identity_file};
+use serde_json::json;
 
 use super::report::{Next, print};
 use crate::cli::OwnerCommand;
 use crate::context::Context;
 use crate::failure::Failure;
+use crate::output::print_json;
 use crate::secrets;
 
 pub async fn run(context: &Context, command: OwnerCommand) -> Result<(), Failure> {
@@ -35,6 +37,28 @@ pub async fn run(context: &Context, command: OwnerCommand) -> Result<(), Failure
         OwnerCommand::Remove { owner: who, purge } => {
             let published = owner.remove_owner(&who, purge).await?;
             print(context.json, &published, &next)
+        }
+        OwnerCommand::Vault => {
+            let stored = owner.store_vault().await?;
+            let passphrase = stored.passphrase.expose_secret();
+            if context.json {
+                print_json(&json!({ "version": stored.version, "passphrase": passphrase }));
+            } else {
+                println!(
+                    "owner vault v{} is on the server. Its passphrase, shown only now:",
+                    stored.version
+                );
+                println!();
+                println!("  {passphrase}");
+                println!();
+                println!(
+                    "Keep it in your password manager. The dashboard asks for it to approve joins;"
+                );
+                println!(
+                    "the server cannot open the vault without it, and an earlier passphrase no longer opens it."
+                );
+            }
+            Ok(())
         }
     }
 }

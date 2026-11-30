@@ -1,0 +1,35 @@
+{
+  "name": "oxabl-cache-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "fmt": "oxfmt .",
+    "fmt:check": "oxfmt --check .",
+    "lint": "astro sync && oxlint --type-aware --deny-warnings && node scripts/check-suppressions.ts",
+    "typecheck": "astro check",
+    "wasm": "sh scripts/build-wasm.sh",
+    "build": "astro build",
+    "check:csp": "node scripts/check-csp.ts dist",
+    "test": "playwright test",
+    "check": "pnpm wasm && pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm build && pnpm check:csp && pnpm test"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@fontsource-variable/ibm-plex-sans": "5.3.0",
+    "@fontsource/ibm-plex-mono": "5.2.7",
+    "@fontsource/michroma": "5.3.0",
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/vite": "4.3.3",
+    "@types/node": "26.6.11",
+    "astro": "7.4.13",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "tailwindcss": "4.3.3",
+    "typescript": "6.0.3"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.9.0"
+}

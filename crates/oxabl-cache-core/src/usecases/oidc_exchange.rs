@@ -1,7 +1,7 @@
 //! Exchanging a verified identity token for a session.
 
-use crate::domain::oidc::WorkloadPolicy;
-use crate::domain::scope::{Grant, ScopeSet};
+use crate::domain::oidc::{AccessPolicy, WorkloadPolicy};
+use crate::domain::scope::{Grant, Scope, ScopeSet};
 use crate::domain::tenant::TenantStatus;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
@@ -23,7 +23,8 @@ pub struct Exchanged {
 
 enum Resolved {
     Workload(crate::ids::PrincipalId, Vec<Grant>),
-    User(crate::ids::PrincipalId),
+    User(crate::ids::PrincipalId, Vec<Grant>),
+    NewUser(Vec<Grant>),
 }
 
 impl<M, S, A, C> Engine<M, S, A, C>
@@ -61,24 +62,57 @@ where
         let urls: Vec<String> = issuers.into_iter().map(|issuer| issuer.url).collect();
         let identity = verifier.verify(&tenant, &urls, id_token).await?;
         let key = self.config.claim_key.clone();
+        let admin = self.admin_rule_matches(tenant, &identity);
+        let label = identity.label().to_owned();
+        let (issuer, subject) = (identity.issuer.clone(), identity.subject.clone());
         let resolved = self
             .meta
             .read(move |tx| {
-                let matched: Vec<WorkloadPolicy> = match &key {
-                    Some(key) => tx
-                        .policies_of(&tenant)?
-                        .into_iter()
-                        .filter(|policy| policy_matches(policy, &identity, key, &tenant))
-                        .collect(),
-                    None => Vec::new(),
+                let (workloads, policies) = match &key {
+                    Some(_) => (tx.policies_of(&tenant)?, tx.access_policies_of(&tenant)?),
+                    None => (Vec::new(), Vec::new()),
                 };
+                let matched: Vec<&WorkloadPolicy> = key.as_ref().map_or_else(Vec::new, |key| {
+                    workloads
+                        .iter()
+                        .filter(|policy| policy_matches(policy, &identity, key, &tenant))
+                        .collect()
+                });
                 if let Some(first) = matched.first() {
-                    let grants = union_grants(&matched);
+                    let grants = union_grants(matched.iter().flat_map(|policy| &policy.grants));
                     return Ok(Resolved::Workload(first.id, grants));
                 }
+                let access: Vec<&AccessPolicy> = key.as_ref().map_or_else(Vec::new, |key| {
+                    policies
+                        .iter()
+                        .filter(|policy| access_matches(policy, &identity, key, &tenant))
+                        .collect()
+                });
+                let mut granted = Vec::new();
+                for grant in union_grants(access.iter().flat_map(|policy| &policy.grants)) {
+                    let live = match &grant.cache {
+                        Some(cache) => tx.cache(&tenant, cache)?.is_some(),
+                        None => false,
+                    };
+                    if live {
+                        granted.push(grant);
+                    }
+                }
+                if admin {
+                    granted.push(Grant {
+                        cache: None,
+                        scopes: ScopeSet::EMPTY.with(Scope::TenantAdmin),
+                    });
+                }
                 match tx.user_by_subject(&tenant, &identity.issuer, &identity.subject)? {
-                    Some(user) if user.disabled_at.is_none() => Ok(Resolved::User(user.id)),
-                    _ => Err(Error::Unauthenticated),
+                    Some(user) if user.disabled_at.is_none() => {
+                        Ok(Resolved::User(user.id, granted))
+                    }
+                    Some(_) => Err(Error::Unauthenticated),
+                    None if !granted.is_empty() || !access.is_empty() => {
+                        Ok(Resolved::NewUser(granted))
+                    }
+                    None => Err(Error::Unauthenticated),
                 }
             })
             .await?;
@@ -89,11 +123,47 @@ where
                     .await?;
                 Ok(Exchanged { session, grants })
             }
-            Resolved::User(user) => {
-                let (session, grants) = self.user_session(tenant, user).await?;
+            Resolved::User(user, granted) => {
+                let (session, grants) = self.user_session(tenant, user, granted).await?;
+                Ok(Exchanged { session, grants })
+            }
+            Resolved::NewUser(granted) => {
+                let user = self.provision_user(tenant, issuer, subject, label).await?;
+                let (session, grants) = self.user_session(tenant, user, granted).await?;
                 Ok(Exchanged { session, grants })
             }
         }
+    }
+
+    /// Registers a user an access policy admitted, or finds the one a concurrent
+    /// sign-in registered first.
+    async fn provision_user(
+        &self,
+        tenant: TenantId,
+        issuer: String,
+        subject: String,
+        label: String,
+    ) -> Result<crate::ids::PrincipalId> {
+        let user = crate::ports::metadata::User {
+            id: crate::ids::PrincipalId::random(),
+            tenant,
+            issuer,
+            subject,
+            label,
+            created_at: self.now(),
+            disabled_at: None,
+        };
+        self.meta
+            .transact_in(crate::ports::TxScope::Tenant(tenant), move |tx| {
+                if tx.insert_user(&user)? {
+                    return Ok(user.id);
+                }
+                match tx.user_by_subject(&tenant, &user.issuer, &user.subject)? {
+                    Some(found) if found.disabled_at.is_none() => Ok(found.id),
+                    _ => Err(Error::Unauthenticated),
+                }
+            })
+            .await
     }
 }
 
@@ -117,9 +187,29 @@ fn policy_matches(
         })
 }
 
-fn union_grants(policies: &[WorkloadPolicy]) -> Vec<Grant> {
+fn access_matches(
+    policy: &AccessPolicy,
+    identity: &VerifiedIdentity,
+    key: &crate::domain::claim_key::ClaimKey,
+    tenant: &TenantId,
+) -> bool {
+    let condition = &policy.condition;
+    policy.issuer == identity.issuer
+        && identity
+            .claims
+            .iter()
+            .chain(&identity.members)
+            .filter(|(name, _)| *name == condition.claim)
+            .any(|(_, value)| {
+                let hash = key.hash(tenant, &policy.issuer, &condition.claim, value);
+                bool::from(hash.ct_eq(&condition.value_hash))
+            })
+}
+
+/// The union of cache grants per cache, in the order caches first appear.
+fn union_grants<'g>(grants: impl Iterator<Item = &'g Grant>) -> Vec<Grant> {
     let mut merged: Vec<(CacheId, ScopeSet)> = Vec::new();
-    for grant in policies.iter().flat_map(|policy| &policy.grants) {
+    for grant in grants {
         let Some(cache) = grant.cache else { continue };
         match merged.iter_mut().find(|(id, _)| *id == cache) {
             Some((_, scopes)) => {

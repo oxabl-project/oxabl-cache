@@ -8,9 +8,11 @@ pub const BACKEND: Metadata = Metadata::Sqlite;
 
 mod bootstrap_cli;
 mod exchange;
+mod join;
 mod logs;
 mod policies;
 mod rebinding;
 mod rejections;
+mod sign_in;
 mod ssrf;
 mod support;

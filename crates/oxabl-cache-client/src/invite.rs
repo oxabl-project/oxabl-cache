@@ -179,6 +179,10 @@ impl Invite {
                 cache: self.cache,
                 owner_keys: self.owner_keys.clone(),
                 min_roster_version: self.min_roster_version,
+                login: self.sign_in.as_ref().map(|s| crate::config::LoginPins {
+                    issuer: s.issuer.clone(),
+                    client_id: Some(s.client_id.clone()),
+                }),
             },
             server: self.server.clone(),
             mode: Mode::Developer,
@@ -200,8 +204,15 @@ impl Invite {
             .iter()
             .map(|key| format!("\"{}\"", owner_key_text(key)))
             .collect();
+        let login = self.sign_in.as_ref().map_or_else(String::new, |s| {
+            format!(
+                "\n[login]\nissuer = \"{}\"\nclient_id = \"{}\"\n",
+                s.issuer.as_str().trim_end_matches('/'),
+                s.client_id
+            )
+        });
         format!(
-            "server = \"{}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [{}]\nmin_roster_version = {}\n",
+            "server = \"{}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [{}]\nmin_roster_version = {}\n{login}",
             self.server.as_str().trim_end_matches('/'),
             self.tenant.to_text(),
             self.cache.to_text(),

@@ -8,6 +8,8 @@ mod backup;
 mod commit_retry;
 #[path = "../single_node/config_rules.rs"]
 mod config_rules;
+#[path = "../single_node/dashboard.rs"]
+mod dashboard;
 #[path = "../single_node/dictionary_and_reports.rs"]
 mod dictionary_and_reports;
 #[path = "../single_node/first_write_wins.rs"]
@@ -32,6 +34,8 @@ mod migrate;
 mod object_urls;
 #[path = "../single_node/operator_tokens.rs"]
 mod operator_tokens;
+#[path = "../single_node/owner_vault.rs"]
+mod owner_vault;
 #[path = "../single_node/roster_rules.rs"]
 mod roster_rules;
 #[path = "../single_node/round_trip.rs"]

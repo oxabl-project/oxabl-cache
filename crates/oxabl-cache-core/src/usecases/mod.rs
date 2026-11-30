@@ -1,6 +1,7 @@
 //! Use cases, one per file, as methods of [`Engine`](crate::Engine).
 
 mod access_flush;
+mod access_policy;
 mod admission;
 mod audit;
 mod authenticate;
@@ -19,6 +20,7 @@ mod gc_mark;
 mod gc_orphans;
 mod gc_retention;
 mod gc_sweep;
+mod join;
 mod lookup;
 mod me;
 mod node_heartbeat;
@@ -42,6 +44,7 @@ mod segment_death;
 mod session_open;
 mod session_revoke;
 mod signature_check;
+mod single_tenant;
 mod telemetry;
 mod tenant_bootstrap;
 mod tenant_create;
@@ -55,13 +58,16 @@ mod usage_export;
 mod usage_flush;
 mod usage_rollup;
 mod user_manage;
+mod vault;
 
+pub use access_policy::{AccessPolicySpec, MAX_ACCESS_POLICIES, SignInConfig};
 pub use cache_create::CacheSpec;
 pub use cache_info::{CacheInfo, Limits};
 pub use dictionary_get::LocatedDictionary;
 pub use entry_removal::Removal;
 pub use gc_compaction::CompactionReport;
 pub use gc_mark::MarkReport;
+pub use join::{JOIN_KEEP_SECS, JOIN_NONCE_DOMAIN, JOIN_PAGE, MAX_PENDING_JOINS, join_nonce};
 pub use lookup::{
     DictionaryLocation, LookupHit, LookupRequest, LookupResponse, NamespaceSet, PackLocator,
     SegmentLocation,

@@ -36,7 +36,7 @@ Every non-2xx response, binary endpoints included, is JSON:
 ```
 
 A 409 also carries `error.reason`, which names the conflict: `pack_closed`,
-`pack_changed`, `pack_incomplete`, `exists` or `last_operator_token`. Clients act on `reason`, never on
+`pack_changed`, `pack_incomplete`, `exists`, `last_operator_token` or `vault_version`. Clients act on `reason`, never on
 `message`.
 
 | Status | `code` | Retry |
@@ -45,7 +45,7 @@ A 409 also carries `error.reason`, which names the conflict: `pack_closed`,
 | 401 | `unauthenticated` (missing, expired or revoked credential, or a token or session of a deleted tenant) | after re-authenticating |
 | 403 | `forbidden` (scope; also a bad or expired object-URL signature, with one generic message), `tenant_suspended` | no |
 | 404 | `not_found` (also for another tenant's cache, and for a deleted cache or tenant) | no |
-| 409 | `conflict` (natural-key clash, or a pack conflict named in `reason`) | no |
+| 409 | `conflict` (natural-key clash, or a pack or vault conflict named in `reason`) | no |
 | 412 | `precondition_failed` (`If-Match` on roster or dictionary) | after re-reading |
 | 413 | `too_large` | no |
 | 416 | `bad_request` (a `Range` outside the object, an end past the last byte, or several ranges) | no |
@@ -85,7 +85,9 @@ metrics listener (`/readyz`; operations.md, "Observability").
 ## Authentication
 
 `POST /v1/auth/oidc` (no bearer) with `{"tenant": "t_…", "id_token": "<JWT>"}`.
-The client takes `tenant` from `.oxabl/cache.toml`. The token's `aud` must be exactly
+The client takes `tenant` from `.oxabl/cache.toml`. A single-tenant server
+(operations.md, `[tenancy]`) takes the call without `tenant`; a multi-tenant server
+answers 400 without it. The token's `aud` must be exactly
 `oxabl-cache:<tenant>`; this is not configurable, and no endpoint ever suggests an
 audience to the client. The call returns 200 `{"token": "oxs_…", "expires_at": 1793000000, "grants": [{"cache": "c_…", "scopes": ["read", "write:trusted"]}]}`.
 The exchange checks the token as follows:
@@ -104,8 +106,16 @@ Then:
   booleans) are matched against the tenant's workload policies; every condition of a
   policy must hold. Several matching policies give the union of their grants, and
   the oldest one is the session's principal.
-- **Human session (12 h).** Otherwise, a registered, enabled user with that issuer
-  and subject gets a session with their standing grants.
+- **Human session (12 h).** Otherwise, the token is checked against the tenant's
+  access policies: a policy matches when the token comes from its issuer and its claim
+  holds the policy's value, either as a scalar claim or as a string member of an array
+  claim such as `groups` (at most 256 members are read). A registered, enabled user with
+  that issuer and subject gets a session with their standing grants joined with the
+  grants of every matching policy. A person who is not registered yet is registered at
+  that moment when at least one policy matches, labelled with `preferred_username`,
+  else `email`, else `sub`. Policy grants are worked out again at each exchange, so a
+  person who leaves the group loses them at the next sign-in; standing grants set by an
+  administrator stay. A disabled user is never registered again by a policy.
 - **401.** Anything else, including an unknown tenant or one with no issuers. Every
   token failure gets the same 401 and the same message. A suspended tenant gets 403
   `tenant_suspended`.
@@ -118,6 +128,12 @@ issuer. An unknown `kid` forces one refetch, unless the set was fetched less tha
 request, while a key rotation is still picked up within a second. A failed refetch
 after the hour leaves no keys (fail closed). A failed forced refetch keeps the
 still-valid set, and the token is refused.
+
+`GET /v1/auth/login-config?tenant=t_…` (no bearer) answers what a browser needs to
+start a sign-in: `{"tenant": "t_…", "issuer": "https://…", "client_id":
+"oxabl-cache:t_…", "scopes": ["openid", "profile", "email"]}`. The client id is the
+audience the exchange requires. An unknown or suspended tenant and a tenant without a
+sign-in issuer all answer the same 404. A single-tenant server answers without `?tenant=`.
 
 `DELETE /v1/auth/session` revokes the calling session (204).
 
@@ -346,6 +362,26 @@ An empty page keeps `next` equal to `after`.
 Needs `cache:admin`. `{"below_epoch": 4}` or `{"namespace": "personal", "user": "me"}`
 returns 202 `{"entries_marked": 10342}`.
 
+### `…/v1/caches/{cache}/join-requests`
+
+A signed-in person's device asks to be added to the roster, and an owner's client decides.
+
+- `POST /v1/caches/{cache}/join-requests` `{"descriptor": "oxabl-cache-member-1…", "id_token": "<JWT>"}` answers 201 `{"id": "j_…", "state": "pending"}`. The caller is a user session with `read` on the cache (403 otherwise). The server verifies `id_token` as in an exchange (401 when it fails), requires its issuer and subject to be the caller's (403), and requires its `nonce` claim to equal the join nonce of the descriptor (400): the lowercase hex BLAKE3 hash of the bytes `oxabl-cache v1 join`, the cache id's 16 bytes, and the descriptor text. A new request replaces the caller's pending one for the cache; a cache holds at most 256 pending requests (400 beyond).
+- `GET /v1/caches/{cache}/join-requests?state=pending|approved|rejected` (default `pending`, `cache:admin`) answers `{"requests": [{"id", "principal", "label", "descriptor", "id_token", "created_at", "state", "decided_at"}]}`, oldest first, at most 256, from the last 14 days.
+- `POST /v1/caches/{cache}/join-requests/{id}/state` `{"state": "approved" | "rejected"}` (`cache:admin`) answers 204, 404 for an unknown request and 409 when it is already decided.
+
+The server cannot be trusted to say who asked: an owner's client fetches the issuer's keys itself, verifies the ID token's signature, issuer, audience and age, recomputes the nonce from the descriptor, and only then adds the member to the roster.
+
+### `…/v1/caches/{cache}/vault`
+
+An owner's key, sealed by the owner's browser, kept so that the owner can open it from any browser. The vault is an age file (scrypt) that the client seals with a passphrase the server never sees. The server stores the bytes and cannot open them. Each principal has at most one vault for each cache, and every call reaches only the caller's own: there is no route to another principal's vault, not even for a tenant administrator. All three calls need `cache:admin` on the cache (403 otherwise), from a session or a token. Every answer carries `Cache-Control: no-store`.
+
+- `GET` answers 200 `{"version": 2, "vault": "<base64>", "updated_at": 1790000000}` (standard base64 with padding, `updated_at` in unix seconds) or 404 when the caller has none.
+- `PUT` `{"version": 2, "vault": "<base64>"}` answers 200 `{"version": 2, "updated_at": 1790000000}`. The server stores the vault only when `version` is exactly the stored version plus one, and 1 when there is none. Otherwise it answers 409 with `reason: vault_version`, and the message names the stored version. It answers 400 when the base64 is bad, the vault is empty or longer than 65,536 bytes, or the bytes do not start with the age header `age-encryption.org/v1` and a newline (a cheap test that this is a sealed vault, not a proof).
+- `DELETE` answers 204, or 404 when the caller has none. The next `PUT` starts at version 1 again.
+
+Deleting the cache or the tenant removes the vaults with it.
+
 ### Local-disk object route
 
 `PUT|GET /v1/caches/{cache}/objects/{pack_id}?exp=<unix>&sig=<base64url>`, where
@@ -371,6 +407,8 @@ size.
 | `GET, PUT /v1/tenant/grants` | Principal × cache × scopes. |
 | `GET, POST, DELETE /v1/tenant/oidc/issuers` | The tenant's issuers. POST `{"issuer": "https://…", "shape": "github" \| "gitlab" \| "custom", "id_claims": ["…"]}` (`shape` defaults to `custom`; `id_claims` is required for `custom`). 201 when new, 200 when identical, 409 for the same issuer with another shape or claims, 400 when the SSRF guard or the operator allowlist refuses it (one generic message). DELETE `{"issuer": "…"}` returns 204 and revokes every session opened through its policies and users. |
 | `GET, POST, DELETE /v1/tenant/oidc/policies` | Workload trust policies. POST `{"name": "…", "issuer": "…", "claims": {"repository_id": 123456789, "ref": "refs/heads/main"}, "grants": [{"cache": "c_…", "scopes": ["read", "write:trusted"]}]}`. Claim values are a string, an integer or a boolean, compared as text, and stored only as keyed hashes. 201, 200 for an identical policy, 409 for the same name with other content. 400 when no immutable id claim is matched, when an admin scope is requested (only `read`, `write:personal`, `write:trusted`), or when the issuer is not registered. 501 `not_configured` without `[keys] claim_hash_key_file`. GET lists names, issuers, claim names and grants, never values. DELETE `{"name": "…"}` returns 204 and revokes the policy's sessions. |
+| `GET, POST, DELETE /v1/tenant/access-policies` | Who may sign in, and what they get. POST `{"name": "readers", "issuer": "https://…", "claim": "groups", "value": "/oxabl-readers", "grants": [{"cache": "c_…", "scopes": ["read"]}]}`. Grants `read` and `write:personal` only (400 otherwise); the issuer must be registered (400). The value is stored only as a keyed hash; GET lists names, issuers, claim names and grants, never values. 201, 200 for an identical policy, 409 for the same name with other content; at most 64 per tenant. 501 `not_configured` without `[keys] claim_hash_key_file`. DELETE `{"name": "…"}` returns 204; sessions it granted run to their end. Deleting the issuer deletes its policies. |
+| `GET, PUT, DELETE /v1/tenant/sign-in` | The issuer people sign in with, which `GET /v1/auth/login-config` reports. PUT `{"issuer": "https://…"}` (must be registered, else 400) returns 204; GET answers `{"issuer", "client_id"}` or 404. Deleting the issuer clears it. |
 | `GET /v1/tenant/usage?month=2026-10` | The tenant's own usage. |
 
 Creates use natural keys (name, issuer URL): re-posting identical content returns

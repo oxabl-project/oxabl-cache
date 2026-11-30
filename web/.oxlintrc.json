@@ -1,0 +1,122 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "pedantic": "error",
+    "perf": "error",
+    "restriction": "error",
+    "style": "off",
+    "nursery": "off"
+  },
+  "options": { "typeAware": true, "typeCheck": false },
+  "env": { "browser": true, "es2024": true },
+  "ignorePatterns": ["dist", ".astro", "node_modules", "test-results", "src/wasm"],
+  "rules": {
+    "import/no-relative-parent-imports": "off",
+    "typescript/prefer-readonly-parameter-types": "off",
+    "oxc/no-async-await": "off",
+    "oxc/no-optional-chaining": "off",
+    "eslint/no-undefined": "off",
+    "eslint/no-void": "off",
+    "eslint/default-case": "off",
+    "eslint/require-await": "off",
+    "typescript/require-await": "error",
+    "node/no-top-level-await": "off",
+    "unicorn/prefer-query-selector": "off",
+    "eslint/curly": ["error", "all"],
+    "eslint/max-lines": ["error", { "max": 400, "skipBlankLines": true, "skipComments": true }],
+    "eslint/max-lines-per-function": [
+      "error",
+      { "max": 70, "skipBlankLines": true, "skipComments": true }
+    ],
+    "eslint/max-params": ["error", { "max": 5 }],
+    "eslint/max-depth": ["error", { "max": 4 }],
+    "eslint/max-nested-callbacks": ["error", { "max": 3 }],
+    "eslint/complexity": ["error", { "max": 15 }],
+    "eslint/no-console": "error",
+    "eslint/no-eval": "error",
+    "eslint/no-implied-eval": "error",
+    "eslint/no-new-func": "error",
+    "eslint/no-script-url": "error",
+    "eslint/no-restricted-globals": [
+      "error",
+      {
+        "name": "localStorage",
+        "message": "The session lives in sessionStorage, injected by the entry module."
+      },
+      { "name": "document.cookie", "message": "No cookies." },
+      { "name": "alert", "message": "Show a message in the page." },
+      { "name": "confirm", "message": "Show a message in the page." },
+      { "name": "prompt", "message": "Show a message in the page." }
+    ],
+    "eslint/no-restricted-properties": [
+      "error",
+      {
+        "property": "innerHTML",
+        "message": "Build nodes with el(); Trusted Types refuses HTML strings."
+      },
+      {
+        "property": "outerHTML",
+        "message": "Build nodes with el(); Trusted Types refuses HTML strings."
+      },
+      {
+        "property": "insertAdjacentHTML",
+        "message": "Build nodes with el(); Trusted Types refuses HTML strings."
+      },
+      { "property": "srcdoc", "message": "No frames." },
+      { "object": "document", "property": "write", "message": "Build nodes with el()." },
+      { "object": "document", "property": "cookie", "message": "No cookies." },
+      {
+        "object": "window",
+        "property": "localStorage",
+        "message": "The session lives in sessionStorage."
+      },
+      {
+        "object": "globalThis",
+        "property": "localStorage",
+        "message": "The session lives in sessionStorage."
+      }
+    ],
+    "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-ignore": true,
+        "ts-expect-error": true,
+        "ts-nocheck": true,
+        "ts-check": false
+      }
+    ],
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/strict-boolean-expressions": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/explicit-function-return-type": ["error", { "allowExpressions": true }]
+  },
+  "overrides": [
+    {
+      "files": ["**/*.astro"],
+      "rules": {
+        "import/no-unassigned-import": "off",
+        "import/unambiguous": "off"
+      }
+    },
+    {
+      "files": ["public/theme-init.js"],
+      "rules": { "import/unambiguous": "off" }
+    },
+    {
+      "files": ["astro.config.ts", "playwright.config.ts"],
+      "rules": { "import/no-default-export": "off", "node/no-process-env": "off" }
+    },
+    {
+      "files": ["tests/**"],
+      "rules": { "eslint/no-restricted-properties": "off" }
+    }
+  ]
+}

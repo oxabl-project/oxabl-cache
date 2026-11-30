@@ -4,6 +4,7 @@ mod body;
 mod cache_info;
 mod dictionary;
 mod error;
+mod join_requests;
 mod lookup;
 mod object;
 mod purge;
@@ -12,6 +13,7 @@ mod roster;
 mod sample;
 mod telemetry;
 mod uploads;
+mod vault;
 
 use std::sync::Arc;
 use std::time::Duration;

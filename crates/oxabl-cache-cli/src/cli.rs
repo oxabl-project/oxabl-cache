@@ -91,6 +91,10 @@ pub enum Command {
     Onboard(OnboardCommand),
     /// Print a one-line invite that lets a person join this cache from the desktop app.
     Invite(InviteArgs),
+    /// Ask to join this cache: sign in through the browser and file a request for this device.
+    Join(JoinArgs),
+    /// Verify pending join requests and add the devices a rule admits; needs an owner identity.
+    Approve(ApproveArgs),
     /// Log in with a device code and store a session.
     Login(LoginArgs),
     /// Revoke the stored session and delete it.
@@ -250,6 +254,33 @@ pub enum OwnerCommand {
         #[arg(long)]
         purge: bool,
     },
+    /// Keep this owner identity in an owner vault on the server, under a new passphrase that is
+    /// shown once, so the dashboard can approve joins with it.
+    Vault,
+}
+
+#[derive(Args)]
+pub struct JoinArgs {
+    /// The identity provider's issuer URL; default: `[login] issuer` of `.oxabl/cache.toml`.
+    #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER")]
+    pub issuer: Option<String>,
+    /// The client id at the issuer; default: `[login] client_id`, else `oxabl-cache:<tenant>`.
+    #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
+    pub client_id: Option<String>,
+}
+
+#[derive(Args)]
+pub struct ApproveArgs {
+    /// Admit people whose ID token carries a claim value, as `<claim>=<value>[:reader|developer]`
+    /// (default role `reader`), such as `groups=/oxabl-readers`. Repeatable; the first match wins.
+    #[arg(long = "admit", value_name = "RULE")]
+    pub admit: Vec<String>,
+    /// Keep running, one pass every `--interval` seconds.
+    #[arg(long)]
+    pub watch: bool,
+    /// Seconds between passes with `--watch`.
+    #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u64).range(5..=3600))]
+    pub interval: u64,
 }
 
 #[derive(Args)]
@@ -268,12 +299,13 @@ pub struct InviteArgs {
 
 #[derive(Args)]
 pub struct LoginArgs {
-    /// The identity provider's issuer URL.
+    /// The identity provider's issuer URL; default: `[login] issuer` of `.oxabl/cache.toml`.
     #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER")]
-    pub issuer: String,
-    /// The client id registered with the issuer for the device grant.
+    pub issuer: Option<String>,
+    /// The client id registered with the issuer for the device grant; default:
+    /// `[login] client_id` of `.oxabl/cache.toml`, else `oxabl-cache:<tenant>`.
     #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
-    pub client_id: String,
+    pub client_id: Option<String>,
 }
 
 #[derive(Subcommand)]

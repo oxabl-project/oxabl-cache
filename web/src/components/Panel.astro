@@ -1,0 +1,19 @@
+---
+interface Props {
+  id: string;
+  title: string;
+  badge?: boolean;
+  messages?: boolean;
+}
+
+const { id, title, badge = false, messages = false } = Astro.props;
+---
+
+<section class="panel" aria-labelledby={`${id}-title`}>
+  <h2 id={`${id}-title`}>
+    {title}
+    {badge && <span id={`${id}-badge`} class="badge" hidden />}
+  </h2>
+  <div id={`${id}-body`} aria-live="polite"></div>
+  {messages && <div id={`${id}-message`} class="message" />}
+</section>

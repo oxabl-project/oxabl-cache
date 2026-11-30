@@ -123,6 +123,26 @@ members
   owner                    owner
 ```
 
+## Let people join by group
+
+People can join with no hand-off when your identity provider puts them in a group:
+
+1. A tenant administrator registers the issuer, makes it the sign-in issuer, and adds an access policy that gives the group `read` on the cache (protocol.md, `access-policies` and `sign-in`; the dashboard's sign-in page does the same).
+2. Add the issuer to `.oxabl/cache.toml` and commit it:
+
+   ```toml
+   [login]
+   issuer = "https://sso.example.com/realms/dev"
+   ```
+
+3. Run the approver with your owner identity, on a machine that stays on, or now and then:
+
+   ```sh
+   oxabl-cache approve --watch --admit groups=/oxabl-readers
+   ```
+
+A person then runs `oxabl-cache join` in the clone (developer.md). The approver checks each request against the issuer itself and adds the people in the group as readers, in one roster version per pass.
+
 ## 4. Add a second owner key and keep it offline
 
 One owner key is one point of failure. If you lose it, nobody can change the roster again

@@ -10,6 +10,7 @@ pub(crate) use metadata::Metadata;
 pub(crate) use store::StoreConfig;
 
 use oxabl_cache_core::Config as CoreConfig;
+use oxabl_cache_core::config::{AdminRule, SingleTenant};
 use oxabl_cache_http::log::Level;
 use oxabl_cache_oidc::{Cidr, OidcSettings, Resolver};
 use std::net::SocketAddr;
@@ -56,6 +57,14 @@ pub(crate) struct Config {
     pub default_burst: u32,
     pub log_level: Level,
     pub oidc: OidcSettings,
+    pub dashboard: Option<Dashboard>,
+}
+
+/// The web dashboard's files and the issuer origins its pages may call.
+#[derive(Debug, Clone)]
+pub(crate) struct Dashboard {
+    pub dir: PathBuf,
+    pub connect_src: Vec<String>,
 }
 
 fn address(name: &str, text: &str) -> Result<SocketAddr, String> {
@@ -79,6 +88,45 @@ fn dns_server(text: &str) -> Result<std::net::SocketAddr, String> {
     text.parse()
         .or_else(|_| text.parse::<std::net::IpAddr>().map(|ip| (ip, 53).into()))
         .map_err(|_| format!("oidc.dns_servers entry `{text}` is not an address"))
+}
+
+fn tenancy(raw: &raw::Tenancy) -> Result<Option<SingleTenant>, String> {
+    let admin_keys =
+        raw.admin_issuer.is_some() || raw.admin_value.is_some() || raw.admin_claim.is_some();
+    match raw.mode.as_deref() {
+        None | Some("multi") => {
+            if admin_keys || raw.name.is_some() {
+                return Err(
+                    "tenancy.name and tenancy.admin_* need tenancy.mode = \"single\"".into(),
+                );
+            }
+            Ok(None)
+        }
+        Some("single") => {
+            let admin = match (&raw.admin_issuer, &raw.admin_value) {
+                (Some(issuer), Some(value)) => {
+                    if !issuer.starts_with("https://") || value.is_empty() {
+                        return Err("tenancy.admin_issuer is an https URL and tenancy.admin_value is not empty".into());
+                    }
+                    Some(AdminRule {
+                        issuer: issuer.clone(),
+                        claim: raw
+                            .admin_claim
+                            .clone()
+                            .unwrap_or_else(|| "groups".to_owned()),
+                        value: value.clone(),
+                    })
+                }
+                (None, None) if raw.admin_claim.is_none() => None,
+                _ => return Err("tenancy.admin_issuer and tenancy.admin_value go together".into()),
+            };
+            Ok(Some(SingleTenant {
+                name: raw.name.clone().unwrap_or_else(|| "default".to_owned()),
+                admin,
+            }))
+        }
+        Some(_) => Err("tenancy.mode is single or multi".into()),
+    }
 }
 
 fn oidc_settings(raw: &raw::Oidc) -> Result<OidcSettings, String> {
@@ -214,6 +262,7 @@ impl Config {
             );
         }
         let oidc = oidc_settings(&raw.oidc)?;
+        let single_tenant = tenancy(&raw.tenancy)?;
         let store = store::parse(raw.store)?;
         if raw
             .log
@@ -265,6 +314,7 @@ impl Config {
             core.evict_high_permille = permille(ratio, "defaults.soft_quota_ratio")?;
             core.evict_low_permille = core.evict_high_permille.saturating_sub(100);
         }
+        core.single_tenant = single_tenant;
         if let Some(days) = raw.defaults.retention_days {
             core.default_retention_days = days;
         }
@@ -291,6 +341,10 @@ impl Config {
             default_burst: raw.defaults.burst.unwrap_or(200),
             log_level,
             oidc,
+            dashboard: raw.dashboard.map(|dashboard| Dashboard {
+                dir: dashboard.dir.into(),
+                connect_src: dashboard.connect_src,
+            }),
         })
     }
 }

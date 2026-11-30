@@ -1,5 +1,6 @@
 //! The state every route shares.
 
+use crate::dashboard::Dashboard;
 use crate::limiter::RateLimiter;
 use crate::metrics::Metrics;
 use oxabl_cache_core::Engine;
@@ -52,6 +53,8 @@ pub struct App<B: Backend> {
     pub metrics: Arc<Metrics>,
     /// Rates for tenants created without explicit ones.
     pub defaults: TenantDefaults,
+    /// The web dashboard served under `/app/`, when one is configured.
+    pub dashboard: Option<Dashboard>,
     pub(crate) limiter: RateLimiter,
     leader: AtomicBool,
 }
@@ -71,9 +74,17 @@ impl<B: Backend> App<B> {
             local,
             metrics,
             defaults,
+            dashboard: None,
             limiter: RateLimiter::default(),
             leader: AtomicBool::new(false),
         }
+    }
+
+    /// Serves `dashboard` under `/app/`.
+    #[must_use]
+    pub fn with_dashboard(mut self, dashboard: Dashboard) -> Self {
+        self.dashboard = Some(dashboard);
+        self
     }
 
     /// Flushes this node's usage counters to the ledger and counts what the ledger

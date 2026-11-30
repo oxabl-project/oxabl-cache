@@ -24,6 +24,10 @@ pub enum LoginError {
     /// The cache server did not open a session for the ID token.
     Exchange(OpenError),
     State(io::ErrorKind),
+    /// The cache server did not file the join request.
+    JoinRefused {
+        status: u16,
+    },
 }
 
 impl fmt::Display for LoginError {
@@ -38,6 +42,12 @@ impl fmt::Display for LoginError {
             Self::IdToken(e) => e.fmt(f),
             Self::Exchange(e) => write!(f, "the cache server did not open a session: {e}"),
             Self::State(kind) => write!(f, "local state: {kind}"),
+            Self::JoinRefused { status } => {
+                write!(
+                    f,
+                    "the cache server did not file the join request ({status})"
+                )
+            }
         }
     }
 }

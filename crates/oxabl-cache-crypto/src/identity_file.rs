@@ -1,7 +1,12 @@
 //! Passphrase-protected identity files: an age file with one scrypt recipient.
 
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::File;
+#[cfg(unix)]
+use std::fs::OpenOptions;
+use std::io::Read;
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -61,6 +66,7 @@ pub fn unprotect_with_max_work_factor(
 }
 
 /// Writes a protected identity file with mode 0600. Fails if the path exists.
+#[cfg(unix)]
 pub fn save(path: &Path, identity: &Identity, passphrase: &SecretString) -> Result<()> {
     let bytes = protect(identity, passphrase)?;
     let mut file = OpenOptions::new()

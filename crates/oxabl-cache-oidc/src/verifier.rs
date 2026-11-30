@@ -4,7 +4,7 @@ use crate::fetch::Fetcher;
 use crate::jwk::Jwk;
 use crate::keyset::{KeySets, fetch_keys};
 use crate::settings::OidcSettings;
-use crate::token::{self, claims_hold, scalar_claims};
+use crate::token::{self, claims_hold, member_claims, scalar_claims};
 use oxabl_cache_core::ids::TenantId;
 use oxabl_cache_core::ports::{IdentityVerifier, VerifiedIdentity};
 use oxabl_cache_core::{Error, Result};
@@ -101,6 +101,7 @@ impl IdentityVerifier for OidcVerifier {
             issuer,
             subject,
             claims: scalar_claims(&parsed.claims),
+            members: member_claims(&parsed.claims),
         })
     }
 

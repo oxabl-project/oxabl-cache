@@ -17,7 +17,7 @@ use std::sync::Arc;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OidcBody {
-    tenant: String,
+    tenant: Option<String>,
     id_token: String,
 }
 
@@ -28,10 +28,15 @@ pub(crate) async fn oidc<B: Backend>(
     body: Body,
 ) -> Result<Response, ApiError> {
     let body: OidcBody = read_json(body).await?;
-    let tenant = body
-        .tenant
-        .parse()
-        .map_err(|_| ApiError::bad_request("tenant is t_ and 26 base32 characters"))?;
+    let tenant = match &body.tenant {
+        Some(text) => text
+            .parse()
+            .map_err(|_| ApiError::bad_request("tenant is t_ and 26 base32 characters"))?,
+        None => app
+            .engine
+            .single_tenant()
+            .ok_or_else(|| ApiError::bad_request("tenant is required"))?,
+    };
     let count = |result: &str| {
         app.metrics
             .inc("oxabl_cache_oidc_exchanges_total", &[("result", result)], 1);

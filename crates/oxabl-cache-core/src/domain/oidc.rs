@@ -73,6 +73,24 @@ impl Issuer {
     }
 }
 
+/// A sign-in rule for people: a verified user whose token carries the claim value
+/// gets the grants, and is registered on first sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessPolicy {
+    /// The tenant it belongs to.
+    pub tenant: TenantId,
+    /// The tenant's name for the policy; the natural key.
+    pub name: String,
+    /// The issuer URL the token must come from.
+    pub issuer: String,
+    /// The condition: one claim, scalar or a member of an array claim.
+    pub condition: ClaimCondition,
+    /// What a matching user may do, per cache: `read` and `write:personal` only.
+    pub grants: Vec<Grant>,
+    /// Creation time, unix seconds.
+    pub created_at: i64,
+}
+
 /// An exact-match condition on one claim; only a keyed hash of the value is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClaimCondition {

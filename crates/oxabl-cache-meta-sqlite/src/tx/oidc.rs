@@ -204,6 +204,10 @@ impl OidcTx for SqliteTx<'_> {
                (SELECT policy_id FROM workload_policies WHERE tenant_id = ?1 AND issuer = ?2)",
             "DELETE FROM workload_policies WHERE tenant_id = ?1 AND issuer = ?2",
             "DELETE FROM oidc_issuer_claims WHERE tenant_id = ?1 AND issuer = ?2",
+            "DELETE FROM access_policy_grants WHERE tenant_id = ?1 AND name IN
+               (SELECT name FROM access_policies WHERE tenant_id = ?1 AND issuer = ?2)",
+            "DELETE FROM access_policies WHERE tenant_id = ?1 AND issuer = ?2",
+            "DELETE FROM tenant_sign_in WHERE tenant_id = ?1 AND issuer = ?2",
         ] {
             self.conn.execute(statement, params![tenant, url]).db()?;
         }

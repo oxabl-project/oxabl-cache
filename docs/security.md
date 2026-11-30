@@ -15,6 +15,7 @@ integrity. ADRs: [0004](adr/0004-crypto-scheme.md), [0005](adr/0005-trust-tiers.
 | CI producer (protected-branch jobs) | Writing the trusted namespace: holds a `ci` signing key. |
 | Developer | Reading trusted entries; writing their own personal namespace. |
 | Reader (PR jobs, read-only tools) | Reading only. |
+| Dashboard page in an owner's browser | What the owner trusts it with once they unlock their vault there (below, "The owner key in the browser"). |
 | Server, operator, storage provider | **Availability only.** Neither confidentiality nor integrity. |
 | Network attacker, other tenants, departed members | Nothing. |
 
@@ -40,6 +41,7 @@ exists.
 | Tenant, cache display name, user emails, token names | yes | operator-visible account data; customers choose cache names |
 | OIDC claims (repository, ref) | transiently, in memory, during exchange | never persisted or logged; trust policies store keyed hashes of the expected values |
 | Times, counts, access pattern | yes | when entries are written and read, how many, by whom |
+| Owner vault | its size, version and time of change, and which principal owns it | an age file sealed with a passphrase (scrypt) in the owner's browser |
 | Telemetry report (how a fetch or store went) | when it arrives, its epoch and size | sealed, a fixed 96 bytes per report |
 
 **A full leak of buckets plus database** gives: ciphertext, entry counts per cache
@@ -64,6 +66,8 @@ a member finished an operation at that moment, which its own request log already
 nothing about how it went. A member can forge a report, as a member can fetch and store at
 will; reports are numbers to look at, never an input to a decision. Reports sealed under an
 old epoch are not readable in the new one, so a removed member's history ends with them.
+
+**Owner vault.** The dashboard holds an owner's key in the browser. To open it from another browser, the owner's client (`oxabl-cache owner vault`, or the dashboard) seals it as an age file under a passphrase (scrypt, work factor 2^18) that the server never sees, and `PUT /v1/caches/{cache}/vault` stores the bytes. Only the principal that stored a vault can read it back, and the server checks only that the bytes start with the age header. A stolen vault (a database leak, or an operator) gives an attacker the file and nothing else: the only attack is to guess the passphrase offline, one scrypt of 2^18 (256 MiB of memory) for each guess. A six-word passphrase from a 7,776-word list holds about 77 bits, which is out of reach. A shorter or chosen passphrase gives less, and the strength of the vault is the strength of the passphrase. A guess that succeeds gives the owner's key.
 
 **Size padding.** Each segment's plaintext is padded to its Padmé length, which
 leaks O(log log L) bits of the size. On 100,000 synthetic sizes, log-uniform between
@@ -331,6 +335,16 @@ cache design can detect that.
 - **Humans:** `oxabl-cache login` runs the OAuth device authorization grant
   (RFC 8628) against the tenant's IdP (or the hosted service's IdP) and exchanges the
   ID token at the same endpoint for a 12-hour session.
+- **Access policies** let the IdP decide who signs in: a person whose token carries a
+  claim value (such as a group) is registered at first sign-in and gets `read`, or
+  `write:personal`, on the policy's caches. A policy never grants `write:trusted` or an
+  administration scope, its value is stored only as a keyed hash, and its grants are
+  worked out again at every exchange, so removing someone from the group in the IdP
+  removes the access at their next sign-in. Server access is not the same as key
+  access: a person admitted this way still needs an owner to add their device to the
+  roster before they can read anything.
+- **Join requests** carry a fresh ID token whose `nonce` is a hash of the cache and the device's descriptor, so the sign-in vouches for that device only. The owner's client (`approve`) verifies the token against the issuer pinned in `.oxabl/cache.toml`, with keys it fetches itself, before it adds anyone: a server that forges, replays or re-binds a request cannot get a key added without the issuer's signature over a nonce bound to its own descriptor.
+- **The owner key in the browser.** An owner can keep their identity in an owner vault so the dashboard can approve joins. The vault (above, "Owner vault") is sealed under a generated six-word passphrase from the EFF long list (about 77 bits); it holds the identity, the pinned owner keys, the `[login]` issuer and the roster high-water mark. The server keeps the sealed bytes and cannot open them: a stolen vault gives an attacker an offline guess at the passphrase under scrypt. Because the pins and the issuer are inside the vault, a server that swaps the roster, the vault or the issuer it names cannot change what the dashboard trusts, and the dashboard verifies every join request against the pinned issuer as `approve` does. The cost is the one every web password manager carries: the page's code comes from the server, so whoever controls the server can serve a page that steals the key the next time an owner unlocks it there. The page is locked down (operations.md, `[dashboard]`) and the owner identity never leaves the WebAssembly memory of a worker, but an owner who does not accept that risk keeps their key out of the browser and approves with `oxabl-cache approve` instead.
 - **Sessions** are random, stored hashed, revocable at once, and listed per user.
 - **Presigned URLs** are bearer capabilities for one pack for 15 minutes; a leaked
   URL yields ciphertext only.

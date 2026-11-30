@@ -6,6 +6,7 @@ mod credentials;
 mod entries;
 mod fence;
 mod grants;
+mod join_requests;
 mod ledger;
 mod oidc;
 mod operator_tokens;
@@ -15,10 +16,12 @@ mod packs;
 mod roster;
 mod scrub_queue;
 mod segments;
+mod sign_in;
 mod teardown;
 mod telemetry;
 mod tenants;
 mod users;
+mod vaults;
 
 pub use admin::AdminTx;
 pub use caches::CachesTx;
@@ -26,6 +29,7 @@ pub use credentials::CredentialsTx;
 pub use entries::{EntriesTx, EvictionScope};
 pub use fence::FenceTx;
 pub use grants::GrantsTx;
+pub use join_requests::JoinRequestsTx;
 pub use ledger::LedgerTx;
 pub use oidc::OidcTx;
 pub use operator_tokens::OperatorTokensTx;
@@ -35,10 +39,12 @@ pub use packs::{PacksTx, RecordedCommit};
 pub use roster::RosterTx;
 pub use scrub_queue::ScrubQueueTx;
 pub use segments::SegmentsTx;
+pub use sign_in::SignInTx;
 pub use teardown::TeardownTx;
 pub use telemetry::TelemetryTx;
 pub use tenants::TenantsTx;
 pub use users::{User, UsersTx};
+pub use vaults::VaultsTx;
 
 use crate::error::Result;
 use crate::ids::{CacheId, TenantId};
@@ -54,6 +60,8 @@ pub trait MetaTx:
     + AdminTx
     + OperatorTokensTx
     + OidcTx
+    + SignInTx
+    + JoinRequestsTx
     + RosterTx
     + PacksTx
     + PackSelectionTx
@@ -65,6 +73,7 @@ pub trait MetaTx:
     + FenceTx
     + TeardownTx
     + TelemetryTx
+    + VaultsTx
 {
 }
 
@@ -77,6 +86,8 @@ impl<T> MetaTx for T where
         + AdminTx
         + OperatorTokensTx
         + OidcTx
+        + SignInTx
+        + JoinRequestsTx
         + RosterTx
         + PacksTx
         + PackSelectionTx
@@ -88,6 +99,7 @@ impl<T> MetaTx for T where
         + FenceTx
         + TeardownTx
         + TelemetryTx
+        + VaultsTx
 {
 }
 

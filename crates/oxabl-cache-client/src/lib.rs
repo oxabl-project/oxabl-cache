@@ -57,10 +57,15 @@ pub use keyring::{
     KeyringError, forget_passphrase, forget_token, save_passphrase, save_token, stored_passphrase,
     stored_token,
 };
-pub use login::{Challenge, DeviceLogin, LoginError, LoginSession, Logout, logout};
+pub use login::{
+    Challenge, DeviceLogin, JoinFiled, LoginError, LoginSession, Logout, join, logout,
+};
 pub use me::{Me, VisibleCache, me, round_trip, signed_in};
 pub use mode::Mode;
-pub use owner::{InitReport, InitRequest, Owner, OwnerError, Published, Purge, init};
+pub use owner::{
+    ApprovalPass, ApprovalRule, InitReport, InitRequest, JoinDecision, JoinOutcome, Owner,
+    OwnerError, Published, Purge, StoredVault, init, join_nonce,
+};
 pub use oxabl_cache_crypto::{ExposeSecret, SecretString};
 pub use oxabl_cache_format::Role;
 pub use roster_summary::{MemberSummary, RosterSummary, role_name};

@@ -1,10 +1,13 @@
 //! The routers of the three listeners.
 
 mod admin;
+mod app_files;
 mod cache_info;
 mod commit;
 mod dictionary;
 mod health;
+mod join_requests;
+mod login_config;
 mod lookup;
 mod me;
 mod metrics_page;
@@ -20,6 +23,7 @@ mod telemetry;
 mod tenant;
 mod uploads;
 mod urls;
+mod vault;
 mod versioned;
 
 use crate::app::{App, Backend};
@@ -29,8 +33,15 @@ use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{delete, get, patch, post, put};
 use std::sync::Arc;
 
+/// An explicit fallback keeps unmatched paths inside the envelope: a router merged with this
+/// one would otherwise answer them with its own bare 404.
+async fn unmatched() -> axum::http::StatusCode {
+    axum::http::StatusCode::NOT_FOUND
+}
+
 fn wrap<B: Backend>(routes: Router<Arc<App<B>>>, app: Arc<App<B>>) -> Router {
     routes
+        .fallback(unmatched)
         .route_layer(from_fn(label_route))
         .layer(from_fn_with_state(Arc::clone(&app), envelope::<B>))
         .with_state(app)
@@ -42,6 +53,7 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
         .route("/v1/health", get(health::public))
         .route("/v1/auth/oidc", post(session::oidc::<B>))
         .route("/v1/auth/session", delete(session::revoke::<B>))
+        .route("/v1/auth/login-config", get(login_config::get::<B>))
         .route("/v1/me", get(me::get::<B>))
         .route("/v1/caches/{cache}", get(cache_info::get::<B>))
         .route(
@@ -66,6 +78,20 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
         .route("/v1/caches/{cache}/urls", post(urls::post::<B>))
         .route("/v1/caches/{cache}/reports", post(reports::post::<B>))
         .route("/v1/caches/{cache}/purge", post(purge::post::<B>))
+        .route(
+            "/v1/caches/{cache}/join-requests",
+            get(join_requests::list::<B>).post(join_requests::post::<B>),
+        )
+        .route(
+            "/v1/caches/{cache}/join-requests/{id}/state",
+            post(join_requests::decide::<B>),
+        )
+        .route(
+            "/v1/caches/{cache}/vault",
+            get(vault::get::<B>)
+                .put(vault::put::<B>)
+                .delete(vault::delete::<B>),
+        )
         .route(
             "/v1/caches/{cache}/telemetry",
             get(telemetry::get::<B>).post(telemetry::post::<B>),
@@ -111,8 +137,20 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
                 .post(tenant::oidc::add_policy::<B>)
                 .delete(tenant::oidc::delete_policy::<B>),
         )
+        .route(
+            "/v1/tenant/access-policies",
+            get(tenant::sign_in::list_policies::<B>)
+                .post(tenant::sign_in::add_policy::<B>)
+                .delete(tenant::sign_in::delete_policy::<B>),
+        )
+        .route(
+            "/v1/tenant/sign-in",
+            get(tenant::sign_in::get_sign_in::<B>)
+                .put(tenant::sign_in::put_sign_in::<B>)
+                .delete(tenant::sign_in::delete_sign_in::<B>),
+        )
         .route("/v1/tenant/usage", get(tenant::usage::get::<B>));
-    wrap(routes, app)
+    wrap(routes, Arc::clone(&app)).merge(app_files::router(app))
 }
 
 /// The operator listener.

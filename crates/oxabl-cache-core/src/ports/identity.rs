@@ -13,6 +13,24 @@ pub struct VerifiedIdentity {
     pub subject: String,
     /// The scalar claims a trust policy may match, as name and value.
     pub claims: Vec<(String, String)>,
+    /// The string members of array claims (such as `groups`), as name and value; an
+    /// access policy may match them, a workload policy never does.
+    pub members: Vec<(String, String)>,
+}
+
+impl VerifiedIdentity {
+    /// The first non-empty of `preferred_username`, `email` and the subject.
+    pub fn label(&self) -> &str {
+        ["preferred_username", "email"]
+            .into_iter()
+            .find_map(|name| {
+                self.claims
+                    .iter()
+                    .find(|(claim, value)| claim == name && !value.is_empty())
+                    .map(|(_, value)| value.as_str())
+            })
+            .unwrap_or(&self.subject)
+    }
 }
 
 /// Validates OIDC identity tokens and vets issuers.

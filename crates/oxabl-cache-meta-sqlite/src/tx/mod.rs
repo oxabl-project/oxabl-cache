@@ -4,14 +4,17 @@ mod accounts;
 mod admin;
 mod entries;
 mod fence;
+mod join_requests;
 mod ledger;
 mod oidc;
 mod operator_tokens;
 mod packs;
 mod roster;
 mod segments;
+mod sign_in;
 mod teardown;
 mod telemetry;
+mod vaults;
 
 use rusqlite::Connection;
 

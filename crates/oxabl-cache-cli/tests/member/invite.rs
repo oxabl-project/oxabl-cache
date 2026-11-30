@@ -27,10 +27,14 @@ async fn an_owner_prints_an_invite_that_pins_the_repository_cache() {
         invite.sign_in(),
         Some(("https://login.example.com/", "oxabl-desktop"))
     );
+    let pinned = std::fs::read_to_string(owned.world.repo.path().join(".oxabl/cache.toml"))
+        .expect("cache.toml");
     assert_eq!(
         invite.cache_toml(),
-        std::fs::read_to_string(owned.world.repo.path().join(".oxabl/cache.toml"))
-            .expect("cache.toml")
+        format!(
+            "{pinned}\n[login]\nissuer = \"https://login.example.com\"\nclient_id = \"oxabl-desktop\"\n"
+        ),
+        "the repository's pins, and where its people sign in"
     );
     assert!(!printed.contains(&owned.owner.token));
 
@@ -59,7 +63,7 @@ async fn an_owner_prints_an_invite_that_pins_the_repository_cache() {
         .stdout;
     let without = Invite::parse(without.trim()).expect("an invite without a sign-in");
     assert_eq!(without.sign_in(), None);
-    assert_eq!(without.cache_toml(), invite.cache_toml());
+    assert_eq!(without.cache_toml(), pinned, "no sign-in, no [login] table");
 
     for args in [
         vec!["invite", "--name", "Codebase", "--client-id", "x"],

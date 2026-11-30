@@ -1,0 +1,17 @@
+---
+import Panel from "../components/Panel.astro";
+import Page from "../layouts/Page.astro";
+---
+
+<Page title="Sign-in settings" signedIn>
+  <p><a href={`${import.meta.env.BASE_URL}caches/`}>← All caches</a></p>
+  <h1>Sign-in settings</h1>
+  <p id="sign-in-panels-loading" class="notice" role="status">Loading…</p>
+  <div id="sign-in-panels" hidden>
+    <Panel id="sign-in-issuer" title="Sign-in issuer" messages />
+    <Panel id="access-policies" title="Access policies" messages />
+  </div>
+  <script>
+    import "../entry/sign-in.ts";
+  </script>
+</Page>

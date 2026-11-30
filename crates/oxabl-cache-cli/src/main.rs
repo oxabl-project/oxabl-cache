@@ -30,6 +30,8 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::Token(command) => commands::token::run(&context, command).await,
         Command::Onboard(OnboardCommand::Ci(args)) => commands::onboard::ci(&context, args).await,
         Command::Invite(args) => commands::invite::run(&context, args),
+        Command::Join(args) => commands::join::run(&context, args).await,
+        Command::Approve(args) => commands::approve::run(&context, args).await,
         Command::Login(args) => commands::login::run(&context, args).await,
         Command::Logout => commands::login::run_logout(&context).await,
         Command::Status => commands::status::run(&context).await,
