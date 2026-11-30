@@ -17,6 +17,7 @@ export const paths = {
   home: base,
   callback: `${base}callback/`,
   caches: `${base}caches/`,
+  signIn: `${base}sign-in/`,
   cache: (id: string): string => `${base}cache/?id=${encodeURIComponent(id)}`,
 } as const;
 
