@@ -254,6 +254,9 @@ pub enum OwnerCommand {
         #[arg(long)]
         purge: bool,
     },
+    /// Keep this owner identity in an owner vault on the server, under a new passphrase that is
+    /// shown once, so the dashboard can approve joins with it.
+    Vault,
 }
 
 #[derive(Args)]

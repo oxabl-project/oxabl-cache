@@ -13,6 +13,7 @@ mod roster;
 mod sample;
 mod telemetry;
 mod uploads;
+mod vault;
 
 use std::sync::Arc;
 use std::time::Duration;

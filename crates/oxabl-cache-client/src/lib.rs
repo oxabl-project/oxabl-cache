@@ -64,7 +64,7 @@ pub use me::{Me, VisibleCache, me, round_trip, signed_in};
 pub use mode::Mode;
 pub use owner::{
     ApprovalPass, ApprovalRule, InitReport, InitRequest, JoinDecision, JoinOutcome, Owner,
-    OwnerError, Published, Purge, init, join_nonce,
+    OwnerError, Published, Purge, StoredVault, init, join_nonce,
 };
 pub use oxabl_cache_crypto::{ExposeSecret, SecretString};
 pub use oxabl_cache_format::Role;

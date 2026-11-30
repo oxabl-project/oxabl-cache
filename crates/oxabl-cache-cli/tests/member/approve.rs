@@ -445,3 +445,98 @@ async fn a_sign_in_that_does_not_carry_the_device_nonce_files_nothing() {
         .await;
     assert_eq!(pending.json()["requests"], json!([]), "nothing was filed");
 }
+
+/// The owner vault on the server: its version and the age file it holds.
+async fn stored_vault(env: &Joining) -> (u64, Vec<u8>) {
+    use base64::Engine;
+    let got = env
+        .world
+        .server
+        .api(
+            &env.owner.token,
+            "GET",
+            &format!("/v1/caches/{}/vault", env.cache),
+            None,
+        )
+        .await;
+    assert_eq!(got.status, 200, "{}", got.body);
+    let body = got.json();
+    let sealed = base64::engine::general_purpose::STANDARD
+        .decode(body["vault"].as_str().expect("vault"))
+        .expect("base64");
+    (body["version"].as_u64().expect("version"), sealed)
+}
+
+fn open_vault(sealed: &[u8], passphrase: &str) -> Option<Value> {
+    let identity =
+        age::scrypt::Identity::new(age::secrecy::SecretString::from(passphrase.to_owned()));
+    let plain = age::decrypt(&identity, sealed).ok()?;
+    serde_json::from_slice(&plain).ok()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owner_keeps_their_key_in_a_vault_only_its_passphrase_opens() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let first = env.owner.cli(&["owner", "vault"]).ok().json();
+    let passphrase = first["passphrase"].as_str().expect("passphrase").to_owned();
+    let words: Vec<&str> = passphrase.split('-').collect();
+    assert_eq!(words.len(), 6, "{passphrase}");
+    assert_eq!(first["version"], 1);
+
+    let (version, sealed) = stored_vault(&env).await;
+    assert_eq!(version, 1);
+    assert!(sealed.starts_with(b"age-encryption.org/v1\n"));
+    let text = String::from_utf8_lossy(&sealed);
+    assert!(
+        !text.contains(&passphrase),
+        "the passphrase is not in the vault"
+    );
+    let document = open_vault(&sealed, &passphrase).expect("the printed passphrase opens it");
+    assert_eq!(document["cache"], env.cache);
+    assert_eq!(document["tenant"], env.world.tenant);
+    assert_eq!(document["issuer"], env.issuer);
+    assert_eq!(document["high_water"], 1);
+    assert_eq!(document["owner_keys"].as_array().expect("pins").len(), 1);
+    assert!(!document["identity"].as_str().expect("identity").is_empty());
+
+    let second = env.owner.cli(&["owner", "vault"]).ok().json();
+    assert_eq!(second["version"], 2);
+    let (version, sealed) = stored_vault(&env).await;
+    assert_eq!(version, 2);
+    assert!(
+        open_vault(&sealed, &passphrase).is_none(),
+        "the earlier passphrase no longer opens it"
+    );
+    assert!(open_vault(&sealed, second["passphrase"].as_str().expect("passphrase")).is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owner_vault_needs_the_pinned_issuer() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let pinned = fs::read_to_string(env.world.repo.path().join(".oxabl/cache.toml")).expect("toml");
+    let without = pinned.split("\n[login]").next().expect("head").to_owned();
+    env.world.write_repo_file(&format!("{without}\n"));
+    let refused = env.owner.cli(&["owner", "vault"]).exits(2);
+    assert!(
+        refused.stderr.contains("[login] issuer"),
+        "{}",
+        refused.stderr
+    );
+    let got = env
+        .world
+        .server
+        .api(
+            &env.owner.token,
+            "GET",
+            &format!("/v1/caches/{}/vault", env.cache),
+            None,
+        )
+        .await;
+    assert_eq!(got.status, 404, "nothing was stored");
+}

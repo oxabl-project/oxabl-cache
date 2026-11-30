@@ -6,6 +6,7 @@ mod init;
 mod members;
 mod owners;
 mod publish;
+mod vault;
 
 use oxabl_cache_format::Role;
 
@@ -18,6 +19,7 @@ pub use error::OwnerError;
 pub use init::{InitReport, InitRequest, init};
 pub use oxabl_cache_crypto::join::JoinDecision;
 pub use publish::{Published, Purge};
+pub use vault::StoredVault;
 
 /// A cache handle whose identity is an owner, which signs the rosters it publishes.
 pub struct Owner {
