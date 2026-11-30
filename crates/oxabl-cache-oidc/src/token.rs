@@ -7,6 +7,8 @@ use serde_json::{Map, Value};
 
 /// Largest accepted token.
 pub(crate) const MAX_TOKEN_BYTES: usize = 16 * 1024;
+/// Most array members read from one token; the rest are ignored.
+const MAX_MEMBERS: usize = 256;
 /// Allowed clock difference in seconds.
 pub(crate) const SKEW_SECS: i64 = 60;
 
@@ -105,5 +107,20 @@ pub(crate) fn scalar_claims(claims: &Map<String, Value>) -> Vec<(String, String)
             };
             Some((name.clone(), text))
         })
+        .collect()
+}
+
+/// The string members of the token's array claims, at most [`MAX_MEMBERS`] in all.
+pub(crate) fn member_claims(claims: &Map<String, Value>) -> Vec<(String, String)> {
+    claims
+        .iter()
+        .filter(|(name, _)| name.as_str() != "aud")
+        .filter_map(|(name, value)| value.as_array().map(|list| (name, list)))
+        .flat_map(|(name, list)| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(move |member| (name.clone(), member.to_owned()))
+        })
+        .take(MAX_MEMBERS)
         .collect()
 }

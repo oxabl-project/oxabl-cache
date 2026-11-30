@@ -6,7 +6,9 @@ use crate::keys;
 use crate::meta::{self, AnyMeta};
 use crate::store::{self, AnyStore};
 use oxabl_cache_core::Engine;
-use oxabl_cache_http::{App, Backend, MeteredMeta, MeteredStore, Metrics, TenantDefaults};
+use oxabl_cache_http::{
+    App, Backend, Dashboard, MeteredMeta, MeteredStore, Metrics, TenantDefaults,
+};
 use oxabl_cache_oidc::OidcVerifier;
 use std::sync::Arc;
 
@@ -38,7 +40,7 @@ pub(crate) async fn build(config: &Config, public_url: &str) -> Result<Arc<App<P
         oxabl_cache_core::ports::SystemClock,
         core,
     );
-    Ok(Arc::new(App::new(
+    let app = App::new(
         engine,
         verifier,
         local,
@@ -47,5 +49,13 @@ pub(crate) async fn build(config: &Config, public_url: &str) -> Result<Arc<App<P
             rate: config.default_rate,
             burst: config.default_burst,
         },
-    )))
+    );
+    let app = match &config.dashboard {
+        Some(dashboard) => app.with_dashboard(
+            Dashboard::load(&dashboard.dir, &dashboard.connect_src)
+                .map_err(|error| format!("dashboard: {error}"))?,
+        ),
+        None => app,
+    };
+    Ok(Arc::new(app))
 }

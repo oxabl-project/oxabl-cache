@@ -112,6 +112,10 @@ allowed_private_ranges = []
 dns_servers = []
 extra_ca_file = ""
 
+[dashboard]                                   # optional; without it /app/ answers 404
+dir = "/usr/share/oxabl-cache/dashboard"      # the built web app (web/dist)
+connect_src = ["https://sso.example.com"]     # issuer origins the browser calls
+
 [log]
 level = "info"
 format = "json"
@@ -137,6 +141,8 @@ format = "json"
 `[keys] claim_hash_key_file` holds 64 hex characters, and `init` creates it. Without
 it, creating a workload policy answers 501 `not_configured`, while the OIDC exchange
 still opens human sessions.
+
+`[dashboard]` serves the web dashboard under `/app/` on the public listener. The server reads every file of `dir` once at start and refuses to start when `dir` has no `index.html`, holds a symbolic link, a file of an unknown type, more than 4,096 files or more than 64 MiB, or nests deeper than 8 levels. Every answer under `/app/` carries `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' <connect_src>; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'`, with `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin` and HSTS. `connect_src` lists the https origins (no path) of the issuers people sign in with, because the page exchanges its authorization code at the issuer's token endpoint. Files under `_astro/` have content-hashed names and are cached for a year; everything else is `no-cache`.
 
 `[oidc]` is live:
 - `dns_servers` takes `ip` or `ip:port` (default port 53), queried over UDP;

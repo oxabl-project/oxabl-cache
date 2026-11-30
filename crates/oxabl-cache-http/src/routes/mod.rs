@@ -1,10 +1,12 @@
 //! The routers of the three listeners.
 
 mod admin;
+mod app_files;
 mod cache_info;
 mod commit;
 mod dictionary;
 mod health;
+mod login_config;
 mod lookup;
 mod me;
 mod metrics_page;
@@ -42,6 +44,7 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
         .route("/v1/health", get(health::public))
         .route("/v1/auth/oidc", post(session::oidc::<B>))
         .route("/v1/auth/session", delete(session::revoke::<B>))
+        .route("/v1/auth/login-config", get(login_config::get::<B>))
         .route("/v1/me", get(me::get::<B>))
         .route("/v1/caches/{cache}", get(cache_info::get::<B>))
         .route(
@@ -111,8 +114,20 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
                 .post(tenant::oidc::add_policy::<B>)
                 .delete(tenant::oidc::delete_policy::<B>),
         )
+        .route(
+            "/v1/tenant/access-policies",
+            get(tenant::sign_in::list_policies::<B>)
+                .post(tenant::sign_in::add_policy::<B>)
+                .delete(tenant::sign_in::delete_policy::<B>),
+        )
+        .route(
+            "/v1/tenant/sign-in",
+            get(tenant::sign_in::get_sign_in::<B>)
+                .put(tenant::sign_in::put_sign_in::<B>)
+                .delete(tenant::sign_in::delete_sign_in::<B>),
+        )
         .route("/v1/tenant/usage", get(tenant::usage::get::<B>));
-    wrap(routes, app)
+    wrap(routes, Arc::clone(&app)).merge(app_files::router(app))
 }
 
 /// The operator listener.

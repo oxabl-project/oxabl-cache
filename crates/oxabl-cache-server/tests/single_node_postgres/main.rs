@@ -8,6 +8,8 @@ mod backup;
 mod commit_retry;
 #[path = "../single_node/config_rules.rs"]
 mod config_rules;
+#[path = "../single_node/dashboard.rs"]
+mod dashboard;
 #[path = "../single_node/dictionary_and_reports.rs"]
 mod dictionary_and_reports;
 #[path = "../single_node/first_write_wins.rs"]

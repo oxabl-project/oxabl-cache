@@ -51,6 +51,9 @@ pub const MIGRATED_TABLES: &[&str] = &[
     "workload_policies",
     "workload_policy_claims",
     "workload_policy_grants",
+    "access_policies",
+    "access_policy_grants",
+    "tenant_sign_in",
     "telemetry",
 ];
 

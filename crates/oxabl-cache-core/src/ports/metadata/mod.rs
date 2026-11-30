@@ -15,6 +15,7 @@ mod packs;
 mod roster;
 mod scrub_queue;
 mod segments;
+mod sign_in;
 mod teardown;
 mod telemetry;
 mod tenants;
@@ -35,6 +36,7 @@ pub use packs::{PacksTx, RecordedCommit};
 pub use roster::RosterTx;
 pub use scrub_queue::ScrubQueueTx;
 pub use segments::SegmentsTx;
+pub use sign_in::SignInTx;
 pub use teardown::TeardownTx;
 pub use telemetry::TelemetryTx;
 pub use tenants::TenantsTx;
@@ -54,6 +56,7 @@ pub trait MetaTx:
     + AdminTx
     + OperatorTokensTx
     + OidcTx
+    + SignInTx
     + RosterTx
     + PacksTx
     + PackSelectionTx
@@ -77,6 +80,7 @@ impl<T> MetaTx for T where
         + AdminTx
         + OperatorTokensTx
         + OidcTx
+        + SignInTx
         + RosterTx
         + PacksTx
         + PackSelectionTx

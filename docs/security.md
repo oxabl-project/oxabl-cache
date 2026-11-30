@@ -331,6 +331,14 @@ cache design can detect that.
 - **Humans:** `oxabl-cache login` runs the OAuth device authorization grant
   (RFC 8628) against the tenant's IdP (or the hosted service's IdP) and exchanges the
   ID token at the same endpoint for a 12-hour session.
+- **Access policies** let the IdP decide who signs in: a person whose token carries a
+  claim value (such as a group) is registered at first sign-in and gets `read`, or
+  `write:personal`, on the policy's caches. A policy never grants `write:trusted` or an
+  administration scope, its value is stored only as a keyed hash, and its grants are
+  worked out again at every exchange, so removing someone from the group in the IdP
+  removes the access at their next sign-in. Server access is not the same as key
+  access: a person admitted this way still needs an owner to add their device to the
+  roster before they can read anything.
 - **Sessions** are random, stored hashed, revocable at once, and listed per user.
 - **Presigned URLs** are bearer capabilities for one pack for 15 minutes; a leaked
   URL yields ciphertext only.

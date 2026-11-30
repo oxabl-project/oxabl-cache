@@ -17,6 +17,8 @@ mod policies;
 mod rebinding;
 #[path = "../oidc/rejections.rs"]
 mod rejections;
+#[path = "../oidc/sign_in.rs"]
+mod sign_in;
 #[path = "../oidc/ssrf.rs"]
 mod ssrf;
 #[path = "../oidc/support.rs"]

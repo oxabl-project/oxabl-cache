@@ -104,8 +104,16 @@ Then:
   booleans) are matched against the tenant's workload policies; every condition of a
   policy must hold. Several matching policies give the union of their grants, and
   the oldest one is the session's principal.
-- **Human session (12 h).** Otherwise, a registered, enabled user with that issuer
-  and subject gets a session with their standing grants.
+- **Human session (12 h).** Otherwise, the token is checked against the tenant's
+  access policies: a policy matches when the token comes from its issuer and its claim
+  holds the policy's value, either as a scalar claim or as a string member of an array
+  claim such as `groups` (at most 256 members are read). A registered, enabled user with
+  that issuer and subject gets a session with their standing grants joined with the
+  grants of every matching policy. A person who is not registered yet is registered at
+  that moment when at least one policy matches, labelled with `preferred_username`,
+  else `email`, else `sub`. Policy grants are worked out again at each exchange, so a
+  person who leaves the group loses them at the next sign-in; standing grants set by an
+  administrator stay. A disabled user is never registered again by a policy.
 - **401.** Anything else, including an unknown tenant or one with no issuers. Every
   token failure gets the same 401 and the same message. A suspended tenant gets 403
   `tenant_suspended`.
@@ -118,6 +126,12 @@ issuer. An unknown `kid` forces one refetch, unless the set was fetched less tha
 request, while a key rotation is still picked up within a second. A failed refetch
 after the hour leaves no keys (fail closed). A failed forced refetch keeps the
 still-valid set, and the token is refused.
+
+`GET /v1/auth/login-config?tenant=t_…` (no bearer) answers what a browser needs to
+start a sign-in: `{"tenant": "t_…", "issuer": "https://…", "client_id":
+"oxabl-cache:t_…", "scopes": ["openid", "profile", "email"]}`. The client id is the
+audience the exchange requires. An unknown or suspended tenant and a tenant without a
+sign-in issuer all answer the same 404.
 
 `DELETE /v1/auth/session` revokes the calling session (204).
 
@@ -371,6 +385,8 @@ size.
 | `GET, PUT /v1/tenant/grants` | Principal × cache × scopes. |
 | `GET, POST, DELETE /v1/tenant/oidc/issuers` | The tenant's issuers. POST `{"issuer": "https://…", "shape": "github" \| "gitlab" \| "custom", "id_claims": ["…"]}` (`shape` defaults to `custom`; `id_claims` is required for `custom`). 201 when new, 200 when identical, 409 for the same issuer with another shape or claims, 400 when the SSRF guard or the operator allowlist refuses it (one generic message). DELETE `{"issuer": "…"}` returns 204 and revokes every session opened through its policies and users. |
 | `GET, POST, DELETE /v1/tenant/oidc/policies` | Workload trust policies. POST `{"name": "…", "issuer": "…", "claims": {"repository_id": 123456789, "ref": "refs/heads/main"}, "grants": [{"cache": "c_…", "scopes": ["read", "write:trusted"]}]}`. Claim values are a string, an integer or a boolean, compared as text, and stored only as keyed hashes. 201, 200 for an identical policy, 409 for the same name with other content. 400 when no immutable id claim is matched, when an admin scope is requested (only `read`, `write:personal`, `write:trusted`), or when the issuer is not registered. 501 `not_configured` without `[keys] claim_hash_key_file`. GET lists names, issuers, claim names and grants, never values. DELETE `{"name": "…"}` returns 204 and revokes the policy's sessions. |
+| `GET, POST, DELETE /v1/tenant/access-policies` | Who may sign in, and what they get. POST `{"name": "readers", "issuer": "https://…", "claim": "groups", "value": "/oxabl-readers", "grants": [{"cache": "c_…", "scopes": ["read"]}]}`. Grants `read` and `write:personal` only (400 otherwise); the issuer must be registered (400). The value is stored only as a keyed hash; GET lists names, issuers, claim names and grants, never values. 201, 200 for an identical policy, 409 for the same name with other content; at most 64 per tenant. 501 `not_configured` without `[keys] claim_hash_key_file`. DELETE `{"name": "…"}` returns 204; sessions it granted run to their end. Deleting the issuer deletes its policies. |
+| `GET, PUT, DELETE /v1/tenant/sign-in` | The issuer people sign in with, which `GET /v1/auth/login-config` reports. PUT `{"issuer": "https://…"}` (must be registered, else 400) returns 204; GET answers `{"issuer", "client_id"}` or 404. Deleting the issuer clears it. |
 | `GET /v1/tenant/usage?month=2026-10` | The tenant's own usage. |
 
 Creates use natural keys (name, issuer URL): re-posting identical content returns

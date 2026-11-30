@@ -1,6 +1,7 @@
 //! Use cases, one per file, as methods of [`Engine`](crate::Engine).
 
 mod access_flush;
+mod access_policy;
 mod admission;
 mod audit;
 mod authenticate;
@@ -56,6 +57,7 @@ mod usage_flush;
 mod usage_rollup;
 mod user_manage;
 
+pub use access_policy::{AccessPolicySpec, MAX_ACCESS_POLICIES, SignInConfig};
 pub use cache_create::CacheSpec;
 pub use cache_info::{CacheInfo, Limits};
 pub use dictionary_get::LocatedDictionary;

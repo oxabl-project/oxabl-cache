@@ -15,6 +15,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, include_str!("../schema/0004_gc_leader.sql")),
     (5, include_str!("../schema/0005_tombstones.sql")),
     (6, include_str!("../schema/0006_telemetry.sql")),
+    (7, include_str!("../schema/0007_sign_in.sql")),
 ];
 
 /// The schema version this release writes.

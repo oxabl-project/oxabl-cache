@@ -10,6 +10,7 @@ mod operator_tokens;
 mod packs;
 mod roster;
 mod segments;
+mod sign_in;
 mod teardown;
 mod telemetry;
 
