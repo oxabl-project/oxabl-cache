@@ -93,7 +93,7 @@ export function unlockedView(summary: VaultSummary, actions: UnlockedActions): H
   });
   return el(
     "div",
-    { attributes: { "data-state": "unlocked" } },
+    { className: "screen screen-material", attributes: { "data-state": "unlocked" } },
     facts([
       ["Status", "Unlocked"],
       [

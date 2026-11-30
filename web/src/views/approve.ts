@@ -11,15 +11,20 @@ export interface ApproveActions {
 
 const LEAVE = "leave";
 
-function verdict(reviewed: ReviewedRequest): string {
+/** "verified" is a passing check, so it takes the pass colour; "rejected" takes the error colour. */
+function verdict(reviewed: ReviewedRequest): Node | string {
   const { outcome } = reviewed;
   if (outcome === null) {
     return "not checked";
   }
   if (outcome.decision === "rejected") {
-    return `rejected: ${outcome.reason ?? "the sign-in did not verify"}`;
+    return el(
+      "span",
+      { className: "verdict-error" },
+      `rejected: ${outcome.reason ?? "the sign-in did not verify"}`,
+    );
   }
-  return "verified";
+  return el("span", { className: "verdict-ok" }, "verified");
 }
 
 function roleSelect(request: JoinRequest): HTMLSelectElement {

@@ -25,7 +25,22 @@ function isPolicyProblem(text: string): boolean {
   );
 }
 
-/** Every test starts its own world, and fails on any CSP, Trusted Types or page error. */
+/** The faces of the page that did not load, by family and status, in the document now showing. */
+async function failedFonts(page: Page): Promise<string[]> {
+  if (page.isClosed()) {
+    return [];
+  }
+  return page.evaluate(() =>
+    [...document.fonts]
+      .filter((face) => face.status === "error")
+      .map((face) => `${face.family} (${face.status})`),
+  );
+}
+
+/**
+ * Every test starts its own world, and fails on any CSP, Trusted Types or page error, and on a
+ * font that is blocked, answered with an error status, or that the browser could not decode.
+ */
 export const test = base.extend<Fixtures>({
   world: async ({ browserName }, use) => {
     expect(browserName).toBe("chromium");
@@ -43,10 +58,23 @@ export const test = base.extend<Fixtures>({
     page.on("pageerror", (error) => {
       problems.push(`page error: ${error.message}`);
     });
+    page.on("requestfailed", (request) => {
+      // A navigation cancels the fonts of the page it leaves; the new page asks for its own.
+      const reason = request.failure()?.errorText ?? "unknown";
+      if (request.resourceType() === "font" && reason !== "net::ERR_ABORTED") {
+        problems.push(`font request failed: ${request.url()} ${reason}`);
+      }
+    });
+    page.on("response", (response) => {
+      if (response.request().resourceType() === "font" && !response.ok()) {
+        problems.push(`font answered ${String(response.status())}: ${response.url()}`);
+      }
+    });
     await page.addInitScript(REPORT_VIOLATIONS);
     await world.joinIdp.install(page);
     await use(page);
-    expect(problems, "the browser reported CSP, Trusted Types or script errors").toEqual([]);
+    problems.push(...(await failedFonts(page)).map((font) => `font did not load: ${font}`));
+    expect(problems, "the browser reported CSP, Trusted Types, script or font errors").toEqual([]);
   },
 });
 

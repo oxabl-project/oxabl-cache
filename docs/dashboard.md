@@ -10,17 +10,21 @@ The dashboard holds no owner key until an owner unlocks one. It changes the sign
 
 | Path | What it holds |
 | --- | --- |
-| `web/src/pages/` | The four pages: `index` (sign-in), `callback`, `caches` and `cache`. |
-| `web/src/entry/` | One TypeScript module for each page. It reads the address, calls the API and fills the page. |
+| `web/src/pages/` | The five pages: `index` (sign-in), `callback`, `caches`, `cache` and `sign-in` (settings). |
+| `web/src/layouts/`, `web/src/components/` | The page layout, the bar (wordmark, links, theme control, menu panel) and the panel frame. |
+| `web/src/styles/global.css` | The design tokens, type roles and parts ([Look](#look)). |
+| `web/src/assets/fonts/` | The Martian Mono chrome subset, with its README. |
+| `web/public/` | `theme-init.js`, the script that sets the theme before the first paint. |
+| `web/src/entry/` | One TypeScript module for each page. It reads the address, calls the API and fills the page. `chrome.ts` runs on every page: the theme control and the menu panel. |
 | `web/src/views/` | Functions that build DOM from typed values. They know nothing of the network. |
 | `web/src/worker/` | The owner worker, the only code that calls the WebAssembly build (`web/src/wasm/`, made by `pnpm wasm`, not committed). |
 | `web/src/lib/` | The protocol: decoders, the API client, the OIDC code, the session store, the `cache.toml` renderer. |
 | `web/tests/` | Browser tests and the fakes they run against. |
 | `web/scripts/` | `check-csp.ts` and `check-suppressions.ts`. |
 
-The build writes `web/dist/`: HTML, one script for each page and one stylesheet, all with content-hashed names. The base path is `/app/`. The routes are `/app/`, `/app/callback/`, `/app/caches/` and `/app/cache/?id=<cache id>`.
+The build writes `web/dist/`: HTML, one script for each page and one stylesheet, all with content-hashed names, four font files, and `theme-init.js`. The base path is `/app/`. The routes are `/app/`, `/app/callback/`, `/app/caches/` and `/app/cache/?id=<cache id>`.
 
-The code style is [web/STYLE.md](../web/STYLE.md): TigerStyle for TypeScript, with every rule tied to the check that holds it. Everything that comes from the network goes through a hand-written decoder that returns a typed value or an error. The page holds a session token, so the dependency tree is small. There are no runtime dependencies. Every package in `web/package.json` is a build or test tool.
+The code style is [web/STYLE.md](../web/STYLE.md): TigerStyle for TypeScript, with every rule tied to the check that holds it. Everything that comes from the network goes through a hand-written decoder that returns a typed value or an error. The page holds a session token, so the dependency tree is small. There are no runtime dependencies. Every package in `web/package.json` is a build or test tool, Tailwind and the font packages included: they run at build time and leave CSS and font files, and no script, in `dist/`.
 
 ## How it is served
 
@@ -37,10 +41,25 @@ Referrer-Policy: no-referrer
 The built site must work under that policy. So the build holds these rules, and `web/scripts/check-csp.ts` fails when `dist/` breaks one:
 
 - No `<script>` without a `src`, no `<style>`, no `style=` attribute and no `on*=` attribute.
+- No file in `dist/` of a type the server does not serve: it refuses to start on one. Fonts are `woff2` only.
 - No `javascript:` address, no frame, no form and no address on another origin.
-- No code that assigns an HTML string (`innerHTML`, `outerHTML`, `insertAdjacentHTML`), calls `eval` or `document.write`, or uses `localStorage` or cookies.
+- No code that assigns an HTML string (`innerHTML`, `outerHTML`, `insertAdjacentHTML`), calls `eval` or `document.write`, or uses `localStorage` or cookies. The theme choice is kept in `sessionStorage`, with the session.
 
 The code builds DOM nodes and sets `textContent`, so Trusted Types holds. A lint rule bans the HTML-string properties in the source.
+
+## Look
+
+The dashboard is the third member of the oxabl.org family, after oxabl.org and its docs site. It takes the design of oxabl.org as written in that site's `DESIGN.md`: the same token values, the same four faces and the same part construction. It does not copy the page structure of the home page.
+
+- **Materials.** Paper for what is read, screen for what is touched. The chrome is colourless: 1px rules, square corners, no fill, no shadow, no radius. The token blocks in `web/src/styles/global.css` are copied from oxabl.org with the same names and values.
+- **Type.** Five sizes: display 56, heading 24, body 17, chrome 12 and code 14 px. The dashboard uses every size but display. Two weights: 400 and 500. The wordmark `oxabl` is Michroma. Labels, table headers, readouts and badges are Martian Mono, uppercase and tracked, and it never sets prose or code. Prose is IBM Plex Sans. Ids, keys, descriptors, commands and `cache.toml` are IBM Plex Mono.
+- **Colour is real output.** Green is the `--ok` of a passing check: a "verified" join request. Red is `--error`: a "rejected" request, and a failure notice. Nothing else is coloured. A primary action is an ink border, not a hue.
+- **Screens.** Law 3 of the design says dark means interactive. The one screen is the owner key panel while it is unlocked, because there the person touches a live key that sits in the owner worker. Every other panel, the forms included, is printed. A copyable snippet is printed, never a dark terminal.
+- **The bar.** The wordmark, the page links, and the Auto, Light and Dark control. Below 640 px the bar holds the wordmark and a menu control, and the links, "Sign out" and the theme control move to a panel that opens from the bottom. Without script the links print as plain anchors.
+- **The theme.** Auto follows the system, and keeps following it while the page is open. Light and Dark stay until the tab closes: the choice is in `sessionStorage`, because the dashboard keeps nothing in `localStorage`. A render-blocking script from `web/public/theme-init.js` settles the theme in the head, so the first paint already has the right material. It is a file because the policy forbids an inline script.
+- **Fonts.** The faces are self-hosted `woff2` files, which `font-src 'self'` allows. The page requests no other origin.
+
+The tests hold the look: `tests/style.spec.ts` measures every element of each page in both themes (no radius, no shadow, five sizes, two weights, no hue outside the signal elements) and checks which font the browser painted the wordmark, a chrome label, prose and code with. `tests/theme.spec.ts` drives the control. The test fixture fails a test when a font is blocked, answered with an error or cannot be decoded, and `tests/policy.spec.ts` compares the test server's policy with the one in `crates/oxabl-cache-http/src/dashboard.rs`.
 
 ## Sign-in
 
@@ -132,9 +151,9 @@ The tests are black box. Playwright drives the built `dist/` in the Chromium of 
 
 The fake cache server also has the roster routes (`If-Match`, a stale answer on demand in 412 or 409), the join request state route and the vault routes, with the rules of protocol.md. It does not check a roster's signature: the tests open the vault in Node and verify what the page sent. A test owner (a vault, its passphrase and roster version 1) and the devices of join requests come from the WebAssembly build itself, loaded in Node with `initSync`.
 
-A further server serves `dist/` under `/app/` with the production headers, and puts the fake API under `/v1/`. Every test starts its own set of servers. The test fixture fails a test on any CSP violation, Trusted Types error or page error that the browser reports.
+A further server serves `dist/` under `/app/` with the production headers, and puts the fake API under `/v1/`. Every test starts its own set of servers. The test fixture fails a test on any CSP violation, Trusted Types error or page error that the browser reports, and on a font that is blocked, answered with an error status, or that the browser cannot decode.
 
-The tests cover: sign-in end to end; a wrong `state` and a wrong `nonce` refused; a callback address that works once; a 401 and an expired session returning to sign-in; sign-out; sign-in not set up (404); sign-in with and without a tenant in the address (multi-tenant and single-tenant servers); the cache page with its ids and a `cache.toml` that matches the API, with and without `[login]`, copied to the clipboard; the admin-needed panels; a panel that fails for another reason; and a bad cache id. For the sign-in settings and the join requests: the link for admins only; clearing and setting the sign-in issuer; creating a policy (the exact request, the empty form after, no value in any answer or page); deleting a policy by name alone; the 409, 400 and 501 messages; the form's own limits with no request sent; the needs-admin states; the join request list, the command with its copy button and no approve button; no ID token anywhere in the page; and the badge in the title and in the list, with no badge for a failed or an empty count. For the owner key: the 404 state with its command; a wrong passphrase that unlocks nothing; unlocking, with the passphrase cleared; a vault of another cache refused; approving as reader and as developer, where the roster the page sent verifies under the vault's key and lists the member with the chosen role, and the roster, the marks and the vault go in that order with the vault's mark raised; a token signed by another key, or bound to another device, rejected and never added; a roster swapped for a stranger's refused, at load and at the click, with no PUT; a login configuration naming another issuer changing nothing; a discovery document naming another issuer, and a key address that is not https, not followed; no passphrase and no identity in any request; a stale roster running the pass again once (409 and 412), and a second one stopping; and locking.
+The tests cover: sign-in end to end; a wrong `state` and a wrong `nonce` refused; a callback address that works once; a 401 and an expired session returning to sign-in; sign-out; sign-in not set up (404); sign-in with and without a tenant in the address (multi-tenant and single-tenant servers); the cache page with its ids and a `cache.toml` that matches the API, with and without `[login]`, copied to the clipboard; the admin-needed panels; a panel that fails for another reason; and a bad cache id. For the sign-in settings and the join requests: the link for admins only; clearing and setting the sign-in issuer; creating a policy (the exact request, the empty form after, no value in any answer or page); deleting a policy by name alone; the 409, 400 and 501 messages; the form's own limits with no request sent; the needs-admin states; the join request list, the command with its copy button and no approve button; no ID token anywhere in the page; and the badge in the title and in the list, with no badge for a failed or an empty count. For the owner key: the 404 state with its command; a wrong passphrase that unlocks nothing; unlocking, with the passphrase cleared; a vault of another cache refused; approving as reader and as developer, where the roster the page sent verifies under the vault's key and lists the member with the chosen role, and the roster, the marks and the vault go in that order with the vault's mark raised; a token signed by another key, or bound to another device, rejected and never added; a roster swapped for a stranger's refused, at load and at the click, with no PUT; a login configuration naming another issuer changing nothing; a discovery document naming another issuer, and a key address that is not https, not followed; no passphrase and no identity in any request; a stale roster running the pass again once (409 and 412), and a second one stopping; and locking. For the look: the theme control (Auto follows the system, also while the page is open; Light and Dark stay across a reload and are in place before the page script runs; Auto hands the choice back); the menu panel below 640 px; the laws of the design measured on four pages in both themes; the four faces painted on the wordmark, a chrome label, prose and code; and the test server's policy equal to the server's.
 
 To run all the checks:
 

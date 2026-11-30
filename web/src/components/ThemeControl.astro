@@ -1,0 +1,31 @@
+---
+// Three states rather than two: a binary switch cannot express "follow the system", so once it
+// were touched the reader could never hand the choice back. It carries no icon.
+const modes = [
+  { value: "system", label: "Auto" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+] as const;
+---
+
+<div
+  class="flex border border-rule-strong font-chrome text-chrome uppercase"
+  role="radiogroup"
+  aria-label="Colour theme"
+  data-theme-control
+>
+  {
+    modes.map(({ value, label }) => (
+      <button
+        type="button"
+        role="radio"
+        aria-checked="false"
+        tabindex="-1"
+        data-theme-value={value}
+        class="border-r border-rule px-2 py-1 text-ink-muted last:border-r-0 hover:text-ink aria-checked:bg-paper-sunk aria-checked:text-ink"
+      >
+        {label}
+      </button>
+    ))
+  }
+</div>
