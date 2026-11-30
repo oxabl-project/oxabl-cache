@@ -71,3 +71,14 @@ export function sendError(
     error: { code, message, retryable: false, request_id: "01jc4z5a9r0d6e7f8g9h0k1m2n" },
   });
 }
+
+/** A JSON body as an object; anything else is an empty object. */
+export function readBodyJson(body: string): Record<string, unknown> {
+  if (body === "") {
+    return {};
+  }
+  const parsed: unknown = JSON.parse(body);
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ? Object.fromEntries(Object.entries(parsed))
+    : {};
+}

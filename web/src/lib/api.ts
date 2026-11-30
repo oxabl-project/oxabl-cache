@@ -22,6 +22,9 @@ export interface ApiOptions {
 export interface Api {
   get: <T>(path: string, decoder: Decoder<T>) => Promise<Result<T, ApiFailure>>;
   post: <T>(path: string, body: unknown, decoder: Decoder<T>) => Promise<Result<T, ApiFailure>>;
+  put: <T>(path: string, body: unknown, decoder: Decoder<T>) => Promise<Result<T, ApiFailure>>;
+  /** Sends DELETE; `body` may be `undefined` for a route that takes none. */
+  remove: <T>(path: string, body: unknown, decoder: Decoder<T>) => Promise<Result<T, ApiFailure>>;
   deleteSession: () => Promise<Result<null, ApiFailure>>;
 }
 
@@ -150,12 +153,15 @@ async function send<T>(
   return err(failureOf(response.status, await errorMessage(response)));
 }
 
-const nothing: Decoder<null> = () => ok(null);
+/** Decodes an answer with no body. */
+export const nothing: Decoder<null> = () => ok(null);
 
 export function createApi(options: ApiOptions): Api {
   return {
     get: async (path, decoder) => send(options, "GET", path, undefined, decoder),
     post: async (path, body, decoder) => send(options, "POST", path, body, decoder),
+    put: async (path, body, decoder) => send(options, "PUT", path, body, decoder),
+    remove: async (path, body, decoder) => send(options, "DELETE", path, body, decoder),
     deleteSession: async () => send(options, "DELETE", "/v1/auth/session", undefined, nothing),
   };
 }

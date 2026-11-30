@@ -2,7 +2,7 @@
 
 The dashboard is a static web app in `web/`. It signs a person in through the tenant's identity provider and shows what the API already knows about a cache: the ids, the owner keys, the tokens and users, and a ready `.oxabl/cache.toml`. This page says how it is built, how it is served and how it is tested. The plan is in [plans/onboarding-dashboard.md](plans/onboarding-dashboard.md) (milestone M5, the web shell).
 
-The shell is read only. It makes no change to a cache, a tenant or a roster, and it holds no owner key.
+The dashboard holds no owner key. It changes two things on the server, both for a tenant admin: the sign-in issuer and the access policies. It changes no cache and no roster, and it approves no join request.
 
 ## How it is built
 
@@ -66,23 +66,40 @@ The discovery document's `authorization_endpoint` and `token_endpoint` must be `
 
 | Page | Calls | Without `tenant:admin` |
 | --- | --- | --- |
-| Caches | `GET /v1/me`; and `GET /v1/tenant/caches` for an admin (retention and creation time). | The list from `/v1/me` only. |
+| Caches | `GET /v1/me`; `GET /v1/tenant/caches` for an admin (retention and creation time); `GET /v1/caches/{cache}/join-requests` for each cache where the person holds `cache:admin` (at most 32 caches), for the pending badge. | The list from `/v1/me` only. A tenant admin also gets a "Sign-in settings" link. |
+| Sign-in settings (`/app/sign-in/`) | `GET /v1/tenant/sign-in`, `PUT` and `DELETE` the same; `GET /v1/tenant/oidc/issuers`; `GET`, `POST` and `DELETE /v1/tenant/access-policies`; `GET /v1/me` for the cache names. | Both panels show "This needs a tenant admin", and no form. |
 | One cache | `GET /v1/me`, `GET /v1/caches/{cache}`, `GET /v1/tenant/caches/{cache}/owner-keys`, `GET /v1/tenant/tokens`, `GET /v1/tenant/users`, `GET /v1/tenant/grants`, `GET /v1/tenant/oidc/issuers`, `GET /v1/tenant/oidc/policies`. | Each panel that gets a 403 shows "This needs a tenant admin". The connection facts and the quota still show. |
 
-The cache page shows the server URL, tenant id, cache id, display name, epoch, roster version, dictionary version, quota and usage, the owner public keys, the tokens that reach the cache with their expiry, the users with their access, the grants, the OIDC issuers and the workload policies. Each panel loads on its own, so one failure does not hide the others.
+The cache page also has a "Join requests" panel, which needs `cache:admin` on the cache. Without it the panel says that it needs a cache owner. The page shows the server URL, tenant id, cache id, display name, epoch, roster version, dictionary version, quota and usage, the owner public keys, the tokens that reach the cache with their expiry, the users with their access, the grants, the OIDC issuers and the workload policies. Each panel loads on its own, so one failure does not hide the others.
 
 The ready `.oxabl/cache.toml` has the keys the client reads (`server`, `tenant`, `cache`, `owner_keys`, `min_roster_version`). The server URL is the origin of the dashboard. The owner keys come from the owner-keys route as hex and are written as `ed25519:` and unpadded base64. `min_roster_version` is the current roster version, or 1 when the cache has no roster yet. When the server answers `GET /v1/auth/login-config`, the file ends with the `[login]` table (a blank line, then `issuer` and `client_id`), which tells the client how to sign in. The panel has a copy button. Without `tenant:admin` the owner keys are not readable, so this panel shows the admin notice too.
+
+## Sign-in settings
+
+The page has two panels. Both are for a tenant admin.
+
+**Sign-in issuer.** It shows the issuer that people sign in with and its client id (`GET /v1/tenant/sign-in`; a 404 means that none is set, and the page says that nobody can sign in). A list of the registered issuers has a button that sets one (`PUT`). Another button clears it (`DELETE`).
+
+**Access policies.** A policy says: people whose identity provider token holds a value in a claim may sign in and get grants on caches. A person who leaves the group loses the grants at the next sign-in. The list shows each policy's name, issuer, claim, grants and creation time, and a delete button. The server never returns a policy's value, so the page cannot show it. The form below the list has a name, an issuer from the registered list, a claim (default `groups`), a value, and for each cache a `read` box and a `write:personal` box (which needs `read`). The page checks the limits the server states (name 1 to 128 characters without control characters, claim 1 to 128 printable ASCII characters, value 1 to 512 bytes, at least one cache) and does not send a request that breaks them. The server stays the authority: its 400, 409 and 501 answers show next to the form, with the server's message. After a save, the form is empty again, and the value is in no page, no storage and no request except the one that sends it.
+
+The page has no `<form>` element: the Content-Security-Policy sets `form-action 'none'`, so every action is a button that calls `fetch`. A button is disabled while its request runs.
+
+## Join requests
+
+A device that asks to join a cache files a join request (protocol.md, `…/join-requests`). The "Join requests" panel of the cache page lists the pending ones with the person's label, when they asked, and the device descriptor with its middle cut out (the full text is in the tooltip). The badge in the panel title shows the count. The caches list shows the same badge for each cache where the person holds `cache:admin`. A failed count call leaves out the badge and never fails the list.
+
+The dashboard cannot approve a request. Approval needs the owner key, and the dashboard holds none. The panel shows the command that an owner runs, `oxabl-cache approve --admit groups=<group>`, with a copy button. The owner's client reads the issuer's keys, verifies each ID token, recomputes the request's nonce, and trusts nothing this server says (client.md, "Approving join requests"). The server also sends each person's raw ID token with the request. The dashboard does not read it, keep it or show it.
 
 ## How it is tested
 
 The tests are black box. Playwright drives the built `dist/` in the Chromium of the nix shell (`OXABL_WEB_CHROMIUM`), not a downloaded browser. The environment is faked by two small Node HTTP servers in `web/tests/support/`:
 
 - A fake identity provider with discovery, an authorize redirect and a token endpoint. It refuses a request with a wrong PKCE verifier, redirect address or client id, so a test only passes when the page sends what a real provider needs. A test can make it send a wrong `state` or a wrong `nonce`.
-- A fake cache server with the routes above, the real status codes and the error envelope. A test can switch off `tenant:admin`, make a route fail, or revoke every session.
+- A fake cache server with the routes above, the real status codes and the error envelope. It checks a new access policy as the server does (names, claim, value, grants, registered issuer, 200 for an identical policy, 409 for another with the same name, 501 without the key) and keeps each value out of every answer. A test can switch off `tenant:admin` or `cache:admin`, make a route fail, or revoke every session.
 
 A third server serves `dist/` under `/app/` with the production headers, and puts the fake API under `/v1/`. Every test starts its own set of servers. The test fixture fails a test on any CSP violation, Trusted Types error or page error that the browser reports.
 
-The tests cover: sign-in end to end; a wrong `state` and a wrong `nonce` refused; a callback address that works once; a 401 and an expired session returning to sign-in; sign-out; sign-in not set up (404); sign-in with and without a tenant in the address (multi-tenant and single-tenant servers); the cache page with its ids and a `cache.toml` that matches the API, with and without `[login]`, copied to the clipboard; the admin-needed panels; a panel that fails for another reason; and a bad cache id.
+The tests cover: sign-in end to end; a wrong `state` and a wrong `nonce` refused; a callback address that works once; a 401 and an expired session returning to sign-in; sign-out; sign-in not set up (404); sign-in with and without a tenant in the address (multi-tenant and single-tenant servers); the cache page with its ids and a `cache.toml` that matches the API, with and without `[login]`, copied to the clipboard; the admin-needed panels; a panel that fails for another reason; and a bad cache id. For the sign-in settings and the join requests: the link for admins only; clearing and setting the sign-in issuer; creating a policy (the exact request, the empty form after, no value in any answer or page); deleting a policy by name alone; the 409, 400 and 501 messages; the form's own limits with no request sent; the needs-admin states; the join request list, the command with its copy button and no approve button; no ID token anywhere in the page; and the badge in the title and in the list, with no badge for a failed or an empty count.
 
 To run all the checks:
 

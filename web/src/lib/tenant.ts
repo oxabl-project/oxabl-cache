@@ -1,7 +1,7 @@
 import {
   arrayOf,
+  listIn,
   asObject,
-  type Decoder,
   type DecodeError,
   field,
   nullable,
@@ -119,16 +119,6 @@ function adminCacheOf(value: unknown, path: string): Decoded<AdminCache> {
     pendingBytes: pendingBytes.value,
     createdAtSeconds: createdAtSeconds.value,
   });
-}
-
-function listIn<T>(key: string, item: Decoder<T>): Decoder<readonly T[]> {
-  return (value, path) => {
-    const source = asObject(value, path);
-    if (!source.ok) {
-      return source;
-    }
-    return field(source.value, key, arrayOf(item), path);
-  };
 }
 
 export const decodeAdminCaches = listIn("caches", adminCacheOf);

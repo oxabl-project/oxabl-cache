@@ -98,3 +98,14 @@ export function parseJson(text: string): Result<unknown, DecodeError> {
     return mismatch("$", "JSON text");
   }
 }
+
+/** Decodes an object that holds one array under `key`, such as `{"users": [...]}`. */
+export function listIn<T>(key: string, item: Decoder<T>): Decoder<readonly T[]> {
+  return (value, path) => {
+    const source = asObject(value, path);
+    if (!source.ok) {
+      return source;
+    }
+    return field(source.value, key, arrayOf(item), path);
+  };
+}
