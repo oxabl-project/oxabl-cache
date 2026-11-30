@@ -211,9 +211,14 @@ async fn an_invite_carries_the_pins_and_opens_the_same_cache() {
         read.sign_in(),
         Some(("https://login.example.com/", "oxabl-desktop"))
     );
+    let pinned_toml =
+        std::fs::read_to_string(world.repo().join(".oxabl/cache.toml")).expect("toml");
     assert_eq!(
         read.cache_toml(),
-        std::fs::read_to_string(world.repo().join(".oxabl/cache.toml")).expect("toml")
+        format!(
+            "{pinned_toml}\n[login]\nissuer = \"https://login.example.com\"\nclient_id = \"oxabl-desktop\"\n"
+        ),
+        "the invite's file is the repository's, with the sign-in as its [login] table"
     );
 
     let config = read
