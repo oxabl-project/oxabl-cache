@@ -63,6 +63,31 @@ impl DeviceLogin {
         })
     }
 
+    /// A login whose issuer and client id default to the `[login]` table of
+    /// `.oxabl/cache.toml`, and the client id then to `oxabl-cache:<tenant>`. The issuer
+    /// never comes from the server: the committed file is the root of trust.
+    pub fn for_repo(
+        config: &Config,
+        issuer: Option<&str>,
+        client_id: Option<&str>,
+    ) -> Result<Self, LoginError> {
+        let pinned = config.pins.login.as_ref();
+        let issuer = match (issuer, pinned) {
+            (Some(issuer), _) => issuer.to_owned(),
+            (None, Some(login)) => login.issuer.as_str().trim_end_matches('/').to_owned(),
+            (None, None) => {
+                return Err(LoginError::Config(crate::config::ConfigError::Invalid(
+                    "no issuer: pass --issuer or add [login] issuer to .oxabl/cache.toml",
+                )));
+            }
+        };
+        let client_id = client_id
+            .map(str::to_owned)
+            .or_else(|| pinned.and_then(|login| login.client_id.clone()))
+            .unwrap_or_else(|| audience(&config.pins.tenant));
+        Self::new(config, &issuer, &client_id)
+    }
+
     /// Asks the issuer for a device code to show the person.
     pub async fn begin(&self) -> Result<Challenge, LoginError> {
         let endpoints = discovery::discover(&self.http, &self.issuer).await?;

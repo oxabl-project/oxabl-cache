@@ -427,13 +427,17 @@ tenant = "t_2h8k4m6p9q1r3s5t7v0w2x4y6z"
 cache = "c_6v2k9q3m8x1r4t7w0y5z2b8n4d"
 owner_keys = ["ed25519:Jx1…"]
 min_roster_version = 12
+
+[login]                                    # optional: where people sign in
+issuer = "https://sso.example.com/realms/dev"
+client_id = "oxabl-cache:t_2h8k4m6p9q1r3s5t7v0w2x4y6z"  # optional; this is the default
 ```
 
 Each `owner_keys` entry has exactly one spelling: `ed25519:` followed by the 32-byte
 key in standard base64 without padding. Padding, the URL-safe alphabet, whitespace,
 a missing prefix, or non-zero trailing bits are `ConfigError::Invalid`.
 
-- `Config::from_repo(root)` reads exactly these five keys. Unknown keys are an
+- `Config::from_repo(root)` reads exactly these five keys and the optional `[login]` table, whose keys are `issuer` and `client_id`. `oxabl-cache login` with no arguments signs in at that issuer with that client id (default `oxabl-cache:<tenant>`); the issuer never comes from the server, because a server that could name the sign-in page could also send people to a fake one. An invite's `cache_toml()` carries the table when the invite names a sign-in. Unknown keys are an
   error, and so is a file that is not a regular file inside `root`.
 - `tenant`, `cache`, `owner_keys` and `min_roster_version` can never be overridden.
   `Config` has no setter for them. `from_repo` fails with
@@ -568,7 +572,7 @@ establish what it needs fails; it never reports success for nothing.
 | `rotate [--purge]` | New epoch for all current members; optionally purge older epochs. |
 | `owner add <descriptor> --label <l> --cosign-identity-file <f>` | Add an owner (below). |
 | `owner remove <label\|ed25519:key> [--purge]` | Remove an owner and start a new epoch (below). |
-| `login --issuer <url> --client-id <id>`, `logout` | Device-flow OIDC session for humans (below). |
+| `login [--issuer <url>] [--client-id <id>]`, `logout` | Device-flow OIDC session for humans (below). |
 | `invite --name <n> [--issuer <url> --client-id <id>]` | Print a one-line invite to the repository's cache for the desktop app (above). Without `--issuer` and `--client-id`, people join with an access token. |
 | `token create --admin-token-file <f> --scopes <s,…> --name <n> --out <file> [--expires-in-days N]` | Create an API token for this repository's cache (or for the tenant, with only `tenant:admin`) and write its secret to a new mode 0600 file. Never prints the secret. |
 | `token list --admin-token-file <f>`, `token revoke <id> --admin-token-file <f>` | List the tenant's tokens without secrets, or revoke one at once. |
@@ -691,7 +695,8 @@ another roster was published first, the command fails and the change is repeated
 
 `login` runs the OAuth device authorization grant (RFC 8628) against the issuer in `--issuer`
 with the client `--client-id` (also `OXABL_CACHE_OIDC_ISSUER`, `OXABL_CACHE_OIDC_CLIENT_ID`;
-neither is secret). It reads the issuer's discovery document, which must name that issuer, asks
+neither is secret). Without them it uses the `[login]` table of `.oxabl/cache.toml`, and the
+client id defaults to `oxabl-cache:<tenant>`; with neither, it exits 2 and names the table. It reads the issuer's discovery document, which must name that issuer, asks
 for a device code with `scope=openid` and `audience=oxabl-cache:<tenant>`, and prints the
 verification page and the code on stderr. The issuer must be registered for the tenant and
 must put exactly that audience in the ID token. The client refuses any other audience before

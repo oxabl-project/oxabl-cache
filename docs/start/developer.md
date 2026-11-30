@@ -67,8 +67,10 @@ Copy the identity passphrase that the app offers into your password manager.
    - **A sign-in.** If your administrator registered your identity provider (below), run `login`:
 
      ```sh
-     oxabl-cache login --issuer https://idp.example --client-id <client id>
+     oxabl-cache login
      ```
+
+     When the repository's `.oxabl/cache.toml` has no `[login]` table, name the issuer and the client: `oxabl-cache login --issuer https://idp.example --client-id <client id>`.
 
      It prints a verification page and a code. Open the page, enter the code and approve. The command
      stores a session that lasts 12 hours. `oxabl-cache logout` revokes it and deletes the file.

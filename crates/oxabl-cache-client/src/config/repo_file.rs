@@ -9,12 +9,13 @@ use url::Url;
 use super::error::ConfigError;
 use super::owner_key::parse_owner_key;
 
-const KEYS: [&str; 5] = [
+const KEYS: [&str; 6] = [
     "server",
     "tenant",
     "cache",
     "owner_keys",
     "min_roster_version",
+    "login",
 ];
 const MAX_BYTES: u64 = 64 * 1024;
 
@@ -25,6 +26,21 @@ pub(crate) struct RepoFile {
     pub cache: CacheId,
     pub owner_keys: Vec<PublicKey>,
     pub min_roster_version: u64,
+    pub login: Option<LoginPins>,
+}
+
+/// Where people of this repository sign in: the `[login]` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoginPins {
+    pub issuer: Url,
+    pub client_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLogin {
+    issuer: String,
+    client_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -34,6 +50,7 @@ struct Raw {
     cache: String,
     owner_keys: Vec<String>,
     min_roster_version: u64,
+    login: Option<RawLogin>,
 }
 
 fn io(error: std::io::Error) -> ConfigError {
@@ -101,6 +118,16 @@ impl RepoFile {
             cache: CacheId::from_text(&raw.cache).map_err(|_| ConfigError::Invalid("cache"))?,
             owner_keys,
             min_roster_version: raw.min_roster_version,
+            login: raw
+                .login
+                .map(|login| {
+                    Ok::<_, ConfigError>(LoginPins {
+                        issuer: Url::parse(&login.issuer)
+                            .map_err(|_| ConfigError::Invalid("login.issuer"))?,
+                        client_id: login.client_id,
+                    })
+                })
+                .transpose()?,
         })
     }
 }

@@ -268,12 +268,13 @@ pub struct InviteArgs {
 
 #[derive(Args)]
 pub struct LoginArgs {
-    /// The identity provider's issuer URL.
+    /// The identity provider's issuer URL; default: `[login] issuer` of `.oxabl/cache.toml`.
     #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER")]
-    pub issuer: String,
-    /// The client id registered with the issuer for the device grant.
+    pub issuer: Option<String>,
+    /// The client id registered with the issuer for the device grant; default:
+    /// `[login] client_id` of `.oxabl/cache.toml`, else `oxabl-cache:<tenant>`.
     #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
-    pub client_id: String,
+    pub client_id: Option<String>,
 }
 
 #[derive(Subcommand)]

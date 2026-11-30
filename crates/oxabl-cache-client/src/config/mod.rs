@@ -25,6 +25,7 @@ pub(crate) use owner_key::{owner_key_text, parse_owner_key};
 pub(crate) use server::check_server;
 
 use environment::Environment;
+pub(crate) use repo_file::LoginPins;
 use repo_file::RepoFile;
 
 /// Default number of concurrent connections.
@@ -42,6 +43,7 @@ pub(crate) struct Pins {
     pub cache: CacheId,
     pub owner_keys: Vec<PublicKey>,
     pub min_roster_version: u64,
+    pub login: Option<LoginPins>,
 }
 
 /// Configuration; trust fields come only from `.oxabl/cache.toml`.
@@ -64,7 +66,7 @@ impl Config {
     /// Reads `<root>/.oxabl/cache.toml` and the environment.
     ///
     /// The file holds exactly `server`, `tenant`, `cache`, `owner_keys` and
-    /// `min_roster_version`. Setting `OXABL_CACHE_TENANT`, `OXABL_CACHE_CACHE`,
+    /// `min_roster_version`, and optionally a `[login]` table with `issuer` and `client_id`. Setting `OXABL_CACHE_TENANT`, `OXABL_CACHE_CACHE`,
     /// `OXABL_CACHE_OWNER_KEYS` or `OXABL_CACHE_MIN_ROSTER_VERSION` is a
     /// [`ConfigError::TrustOverride`].
     pub fn from_repo(root: &Path) -> Result<Config, ConfigError> {
@@ -80,6 +82,7 @@ impl Config {
                 cache: file.cache,
                 owner_keys: file.owner_keys,
                 min_roster_version: file.min_roster_version,
+                login: file.login,
             },
             server,
             mode: environment.mode,
