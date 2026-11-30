@@ -34,6 +34,8 @@ mod migrate;
 mod object_urls;
 #[path = "../single_node/operator_tokens.rs"]
 mod operator_tokens;
+#[path = "../single_node/owner_vault.rs"]
+mod owner_vault;
 #[path = "../single_node/roster_rules.rs"]
 mod roster_rules;
 #[path = "../single_node/round_trip.rs"]

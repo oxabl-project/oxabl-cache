@@ -58,6 +58,7 @@ mod usage_export;
 mod usage_flush;
 mod usage_rollup;
 mod user_manage;
+mod vault;
 
 pub use access_policy::{AccessPolicySpec, MAX_ACCESS_POLICIES, SignInConfig};
 pub use cache_create::CacheSpec;

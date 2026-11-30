@@ -39,3 +39,13 @@ CREATE TABLE join_requests (
     decided_at   BIGINT
 );
 CREATE INDEX join_requests_cache ON join_requests (cache_id, state, created_at);
+
+CREATE TABLE owner_vaults (
+    cache_id     BYTEA NOT NULL,
+    principal_id BYTEA NOT NULL,
+    tenant_id    BYTEA NOT NULL REFERENCES tenants (tenant_id),
+    blob         BYTEA NOT NULL,
+    version      BIGINT NOT NULL CHECK (version >= 1),
+    updated_at   BIGINT NOT NULL,
+    PRIMARY KEY (cache_id, principal_id)
+);

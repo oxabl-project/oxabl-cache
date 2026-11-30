@@ -48,6 +48,11 @@ pub enum Conflict {
     PackIncomplete,
     /// The only operator token still valid cannot be revoked.
     LastOperatorToken,
+    /// An owner vault put did not name the next version; the stored version is `current`.
+    VaultVersion {
+        /// The stored version, 0 when there is none.
+        current: u64,
+    },
 }
 
 /// Result alias used across the crate.
