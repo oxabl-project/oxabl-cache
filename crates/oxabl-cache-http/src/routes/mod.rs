@@ -33,8 +33,15 @@ use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{delete, get, patch, post, put};
 use std::sync::Arc;
 
+/// An explicit fallback keeps unmatched paths inside the envelope: a router merged with this
+/// one would otherwise answer them with its own bare 404.
+async fn unmatched() -> axum::http::StatusCode {
+    axum::http::StatusCode::NOT_FOUND
+}
+
 fn wrap<B: Backend>(routes: Router<Arc<App<B>>>, app: Arc<App<B>>) -> Router {
     routes
+        .fallback(unmatched)
         .route_layer(from_fn(label_route))
         .layer(from_fn_with_state(Arc::clone(&app), envelope::<B>))
         .with_state(app)
