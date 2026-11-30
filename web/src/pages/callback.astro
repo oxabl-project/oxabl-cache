@@ -1,0 +1,16 @@
+---
+import Page from "../layouts/Page.astro";
+---
+
+<Page title="Signing in">
+  <h1>Signing in</h1>
+  <p id="callback-working" role="status">Finishing the sign-in…</p>
+  <section id="callback-failure" hidden>
+    <h2>The sign-in did not finish</h2>
+    <p id="callback-detail" role="alert"></p>
+    <p><a class="button" href={import.meta.env.BASE_URL}>Start again</a></p>
+  </section>
+  <script>
+    import "../entry/callback.ts";
+  </script>
+</Page>
