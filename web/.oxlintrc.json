@@ -107,6 +107,10 @@
       }
     },
     {
+      "files": ["public/theme-init.js"],
+      "rules": { "import/unambiguous": "off" }
+    },
+    {
       "files": ["astro.config.ts", "playwright.config.ts"],
       "rules": { "import/no-default-export": "off", "node/no-process-env": "off" }
     },
