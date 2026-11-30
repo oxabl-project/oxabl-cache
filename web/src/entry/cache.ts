@@ -6,6 +6,7 @@ import { decodeCacheInfo, decodeMe } from "../lib/protocol.ts";
 import { connectionFacts, quotaFacts } from "../views/facts.ts";
 import { panel } from "../views/panel.ts";
 import { loadAdminPanels, loadKeyPanels } from "./cache-panels.ts";
+import { loadJoinPanel } from "./join-panel.ts";
 
 function showProblem(message: string): void {
   requireElement("cache-title").textContent = "Cache";
@@ -40,7 +41,11 @@ async function main(): Promise<void> {
   panel("facts").content(connectionFacts(app.origin, me.value, info.value));
   panel("quota").content(quotaFacts(info.value));
   requireElement("back-link").setAttribute("href", paths.caches);
-  await Promise.all([loadKeyPanels(app, me.value, info.value), loadAdminPanels(app, cacheId)]);
+  await Promise.all([
+    loadKeyPanels(app, me.value, info.value),
+    loadAdminPanels(app, cacheId),
+    loadJoinPanel(app, cacheId),
+  ]);
 }
 
 await main();

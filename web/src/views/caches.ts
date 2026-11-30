@@ -1,6 +1,7 @@
 import { el, table } from "../lib/dom.ts";
 import { formatBytes, formatInstant } from "../lib/format.ts";
 import { paths } from "../lib/app.ts";
+import { pendingBadge } from "./badge.ts";
 import type { CacheSummary } from "../lib/protocol.ts";
 import type { AdminCache } from "../lib/tenant.ts";
 
@@ -25,15 +26,23 @@ function usage(cache: CacheSummary): HTMLElement {
   return el("span", { className: "usage" }, meter, " ", label);
 }
 
-export function cachesTable(
-  caches: readonly CacheSummary[],
-  admin: ReadonlyMap<string, AdminCache> | null,
-): HTMLElement {
+export interface CachesTableData {
+  readonly caches: readonly CacheSummary[];
+  readonly admin: ReadonlyMap<string, AdminCache> | null;
+  /** Pending join requests for each cache whose count is known. */
+  readonly pending: ReadonlyMap<string, number>;
+}
+
+export function cachesTable(data: CachesTableData): HTMLElement {
+  const { caches, admin, pending } = data;
   const columns = [
     {
       heading: "Name",
-      cell: (cache: CacheSummary) =>
-        el("a", { attributes: { href: paths.cache(cache.id) } }, cache.displayName),
+      cell: (cache: CacheSummary) => {
+        const link = el("a", { attributes: { href: paths.cache(cache.id) } }, cache.displayName);
+        const badge = pendingBadge(pending.get(cache.id));
+        return badge === null ? link : el("span", {}, link, " ", badge);
+      },
     },
     { heading: "Cache id", cell: (cache: CacheSummary) => el("code", {}, cache.id) },
     {
