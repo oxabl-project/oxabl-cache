@@ -1,0 +1,360 @@
+# Plan: the headless server and the full product
+
+Status: accepted, revised after one review; execution starts with milestone 0. This page is the working plan for moving the dashboard and the hosted features into `app/`, a Laravel for Rust application, while the cache server stays a small headless binary. Each milestone turns its parts into ADRs and updates the pages it changes. It takes over milestone M8 of [onboarding-dashboard.md](onboarding-dashboard.md) and the dashboard shell of M5 and M6.
+
+## Decisions taken
+
+1. **Two editions from one public repository, all MIT.**
+   - *Headless*: `oxabl-cache-server`, the CLI, the admin CLI and the desktop app. No web UI.
+   - *Full product*: the same cache server, plus `app/`: the dashboard and every feature a hosted service needs (accounts, organizations, sign-up, billing, mail, notices, operator console).
+2. **The Astro dashboard (`web/`) is dropped.** The server stops serving files under `/app/`.
+3. **Moving from headless to full is seamless.** The cache server, its configuration and its metadata do not change. An operator adds the app next to it and points the app at it.
+4. **Features we sell are off unless configured.** Sign-up, billing and organizations stay off in a self-hosted install. A self-hosted full product gets the dashboard and the operator console.
+5. **No private repository for code.** Stripe price ids, plan limits, company identity, legal pages and runbooks live outside the repository, in the deployment's configuration.
+
+## Target shape
+
+### Repository
+
+```
+crates/                 unchanged set; oxabl-cache-http loses the dashboard
+app/                    the full product (Laravel for Rust, Inertia, React, ui-sdk)
+  src/cache/            typed client of the server's /v1 and /admin/v1 APIs, cache.toml renderer
+  src/http/             handlers, middleware (CSP, member session), webhook receivers
+  src/hosted/           accounts, organizations, provisioning, billing (registered only when hosted)
+  src/operator/         operator console
+  src/console/ src/events/ src/listeners/ src/mail/
+  resources/js/pages/   Inertia pages
+  resources/js/owner/   the owner worker, its messages and the approval code (no npm runtime dependency)
+  resources/js/wasm/    the WebAssembly build of oxabl-cache-web-crypto (built, not committed)
+  scripts/              build-wasm.sh, check-csp.ts
+  tests/                feature tests; tests/browser/ (Playwright); tests/full_stack/ (real server)
+deploy/app/             the app's container image and its Cloud notes
+desktop/                unchanged
+tests/e2e/              unchanged
+web/                    removed
+```
+
+### Runtime
+
+| Edition | Processes | State |
+| --- | --- | --- |
+| Headless | `oxabl-cache-server` | its metadata (SQLite or Postgres) and its store (directory or S3) |
+| Full, self-hosted | `oxabl-cache-server` and the app (web process, queue worker, scheduler) | the server's state as above, plus the app's database (SQLite or Postgres) |
+| Hosted (ours) | the server and the app as two Laravel Cloud applications (Fly.io for the server as the fallback) | the server's Neon Postgres and a Cloud bucket (R2); the app's own Neon Postgres |
+
+## The main design choice: the app is a client of the server
+
+The app talks to the cache server only through the protocol: `/v1` with the signed-in member's own session token, and `/admin/v1` with an operator token. It does not link `oxabl-cache-core`, does not open the server's metadata database, and serves no `/v1` route.
+
+Why:
+
+- **The server stays the authority.** Every dashboard action runs as the person who asked, under their scopes. The app cannot do more than the member could do with the CLI.
+- **The headless binary is the same in both editions.** One thing to test, release and upgrade. Adding the app needs no migration of the server.
+- **No shared schema.** The server's migrations and the app's migrations never meet. A version skew between the two is a protocol question, which the contract test holds.
+- **No second database stack in one binary.** The evaluation slice linked the core next to sqlx and needed Cargo to downgrade `libsqlite3-sys`. This removes that.
+- **The data plane scales apart from the dashboard.**
+
+The cost: one more network hop for dashboard pages, a typed client to write (about 600 lines), and the admin API must be reachable from the app (see [Hosting](#hosting-the-hosted-service)).
+
+Rejected: mounting `public_router` inside the app. It saves the hop, but the app would then own the scheduler, the garbage collector's leader election, the three listeners and the server's configuration, and the full product would run a different binary from the headless one.
+
+The app needs two server addresses: `CACHE_SERVER_URL`, which it calls (it can be an internal address), and `CACHE_SERVER_PUBLIC_URL`, which it writes into `.oxabl/cache.toml` and shows to people. The Astro dashboard used its own origin, because it shared one with the server.
+
+## What is dropped
+
+### From `web/`, the server and deploy
+
+| Path | Size | Note |
+| --- | --- | --- |
+| `web/` (all of it) | 106 files: 10,947 lines of text, plus `pnpm-lock.yaml` and one font | Logic worth keeping moves to `app/` (see [What is moved](#what-is-moved)). |
+| `crates/oxabl-cache-http/src/dashboard.rs` | 228 lines | File serving and the `/app/` headers. |
+| `crates/oxabl-cache-http/src/routes/app_files.rs` | 44 lines | The `/app/` routes, and `.merge(app_files::router(app))` in `routes/mod.rs`. |
+| `App::dashboard`, `App::with_dashboard`, `pub use dashboard::Dashboard` | ~15 lines | `crates/oxabl-cache-http/src/app.rs`, `lib.rs`. |
+| `[dashboard]` config | ~40 lines | `crates/oxabl-cache-server/src/config/{mod,raw}.rs`, `wiring.rs`. Removed outright (decision D7). |
+| `crates/oxabl-cache-server/tests/single_node/dashboard.rs` | 168 lines | And `mod dashboard;` in `single_node/main.rs:14` and `single_node_postgres/main.rs:11-12`. |
+| `deploy/container/Containerfile` dashboard stages | ~25 lines | The `wasm` and `web` stages, `ARG NODE_IMAGE`, and `COPY --from=web`. The `web/` lines in `Containerfile.dockerignore`. |
+| Helm `dashboard.*` values | ~25 lines | `values.yaml`, `templates/configmap.yaml`, `deploy/helm/check.sh` lines 58-64. |
+| CI job `web` | ~45 lines | `.github/workflows/ci.yml` "Web dashboard". Its steps move to the `app` job. |
+| `CONTRIBUTING.md` web section | lines 49-69 | Replaced by an app section. The `oxabl-cache-web-crypto` wasm clippy line (63-67) stays. |
+
+### From the evaluation slice in `app/`
+
+Everything that links the core or serves `/v1`: `src/services/`, `src/routes/api.rs` and `.api(...).api_prefix("/v1")` in `src/app.rs`, `src/http/handlers/me.rs`, `src/http/guards.rs`, `src/http/envelope.rs` and its error renderer in `src/app.rs`, `src/http/handlers/sessions.rs` (the pasted-token form), `tests/me.rs`, `tests/support/`, and in `Cargo.toml` the path dependencies on `oxabl-cache-core`, `oxabl-cache-meta-sqlite`, `oxabl-cache-store-fs`, and `getrandom` and `ed25519-dalek`. The `/caches` page stays and is rewired to the server in milestone 1.
+
+## What is moved
+
+From `web/` into `app/`, rewritten where the frame changes:
+
+| From | To | How |
+| --- | --- | --- |
+| `src/worker/owner-worker.ts`, `src/lib/owner-worker.ts`, `src/lib/owner-messages.ts` | `resources/js/owner/` | Kept nearly as is. Its own Vite entry, with no npm runtime dependency: only the WebAssembly build and typed messages. |
+| `src/lib/approval.ts`, `src/lib/issuer-keys.ts`, `src/lib/vault-api.ts` | `resources/js/owner/` | Kept. The browser fetches the pinned issuer's documents itself, never through the app. The calls to `/v1` become calls to app routes. |
+| `scripts/build-wasm.sh` | `app/scripts/build-wasm.sh` | Writes to `resources/js/wasm/`; `pnpm run wasm` runs it. |
+| `src/lib/oidc.ts`, `src/lib/signin.ts`, `src/entry/home.ts`, `src/entry/callback.ts` | `resources/js/sign-in/`, `src/http/handlers/sign_in.rs` | Discovery and the PKCE verifier stay in the browser; `state` and `nonce` move to the app's session (see [Sign-in](#sign-in)). The page states stay: sign-in not set up (404), tenant needed (400), `?reason=expired` and `signedout`. |
+| `src/lib/cache-toml.ts` | `src/cache/cache_toml.rs` | Rendered on the server with `CACHE_SERVER_PUBLIC_URL`. |
+| `src/lib/decode.ts`, `protocol.ts`, `api.ts`, `session.ts`, `tenant.ts`, `access.ts` | `src/cache/` | Become the Rust typed client. The browser no longer calls `/v1`. |
+| `src/views/*`, `src/entry/*`, `src/pages/*`, `src/components/*` | `resources/js/pages/*`, `resources/js/parts/*` | Rewritten as Inertia pages with ui-sdk parts. The usage bar keeps its severity (ink below 80%, warn from 80%, error at 100% or when pending reaches the quota). |
+| `public/theme-init.js`, `src/lib/theme.ts`, `src/entry/theme-control.ts`, `src/entry/menu.ts` | `resources/js/chrome/` | The theme script is loaded with the CSP nonce, before the first paint. The menu panel below 640 px. |
+| `src/styles/global.css`, `src/assets/fonts/`, `scripts/measure-fallback-faces.ts` | `resources/css/`, `resources/fonts/`, `app/scripts/` | The oxabl.org tokens theme ui-sdk (decision D6). |
+| `scripts/check-csp.ts` | `app/scripts/check-csp.ts` | Split: strict static checks on the owner worker's bundle and on the rendered root view; the main bundle is checked at run time (see [Page lock-down](#page-lock-down)). |
+| `tests/*.spec.ts`, `tests/support/` | `app/tests/browser/` | Retargeted at the app plus a real cache server. The fake IdP and the join IdP stay; the fake cache API goes. |
+
+## What is tweaked
+
+### Cache server
+
+| Change | Where | Why |
+| --- | --- | --- |
+| Remove the dashboard (above). | `oxabl-cache-http`, `oxabl-cache-server` | Decision 2. |
+| `POST /admin/v1/tenants/{t}/admins` accepts an `id_token` in place of `subject`: the server verifies it (signature, issuer, audience `oxabl-cache:<tenant>`) and binds its subject. It also gains `set_sign_in: bool`, which sets the tenant's sign-in issuer when none is set, as `ensure_single_tenant` does (`single_tenant.rs:69`). | `routes/admin/admins.rs`, `usecases/tenant_bootstrap.rs` | The IdP wizard binds the organization's owner without the app trusting a claim it cannot verify. Without `set_sign_in` a provisioned tenant answers 404 on `login-config` and nobody can sign in (`tenant_bootstrap.rs` never calls `set_sign_in_issuer`). |
+| `GET /admin/v1/tenants/{tenant}`. | `routes/admin/tenants.rs` | The app reads one tenant; today only the list exists. |
+| Scoped operator tokens: `tenants`, `usage`, `health`, and `tokens` (mint and revoke operator tokens). A token without `tokens` cannot change operator tokens. | core, both meta stores, `routes/admin/*`, `oxabl-cache-admin` | The app's token can create, suspend and read tenants, and no more. It cannot revoke itself or mint another. |
+| Per-tenant sign-in client id: the tenant's sign-in issuer carries its own `client_id`, and the verifier checks the audience against it, with `oxabl-cache:<tenant>` as the default. A pair of issuer and client id may belong to one tenant only. | core (`access_policy.rs:225`, sign-in config), `oxabl-cache-oidc/src/verifier.rs:89`, both meta stores, `PUT /v1/tenant/sign-in`, the admins route | The audience is hard-coded to `oxabl-cache:<tenant>` today. Keycloak lets an admin pick a client id; Entra ID, Okta, Auth0 and Google generate one (Entra: a GUID). Without this change only Keycloak-like IdPs work. The uniqueness rule stops a token for one tenant from opening another. |
+| Admin routes on the public listener: `[server] admin_on_public = true` (default false). Only scoped operator tokens are accepted there; the separate admin listener stays the default. `/metrics` on the public listener behind its own token, same switch. | `serve.rs`, `routes/mod.rs` | Cloud and Fly publish one port. Cloud's edge ends TLS, so a client certificate cannot reach the server; the boundary is the scoped token. Decision D4. |
+| Secrets from the environment: `*_env` next to each `*_file` (`keys`, `store` and `metadata`), and `[metadata] url_env`, which may carry a password because it never sits in a file. Files stay the documented default; the permission check stays for files. | `config/raw.rs`, `config/metadata.rs`, `config/store.rs`, `keys.rs`, `commands.rs` (`init` skips env keys), `oxabl-cache-store-s3` (`S3Config` takes a secret, not only a path) | Cloud injects environment variables, not files, and its `DATABASE_URL` carries the password (`metadata.rs:60` refuses that today). Decision D3. |
+| `keys.url_key_file` optional when `store.kind = "s3"`. | `config/raw.rs:75`, `keys.rs` | The key is never read in S3 mode. |
+| The server reads `PORT` when `server.listen` is unset. | `config/` | Cloud and Fly pass the port this way. |
+| Event sink: `[notify] url`, `secret_file`. A leader-fenced ticker (every 5 s, separate from `gc_tick`) posts signed events from an outbox table: `join_request.created`, `token.expiring` (14 and 3 days, deduplicated by token and threshold), `quota.warning` and `quota.full` (with hysteresis: a new event only after usage drops below 75%), `tenant.suspended`. | core port `EventSender`, both meta crates (outbox table, dedup keys), `scheduler.rs`, a POST-only, no-redirect adapter in the server | Notices (M2 of the onboarding plan, operator-wide first). Useful headless too. |
+| A shared egress guard crate `oxabl-cache-egress` (address, CIDR and DNS rules moved out of `oxabl-cache-oidc`, which then depends on it). | new crate; `oxabl-cache-oidc` | Webhook calls need the same SSRF rules. The core cannot depend on `oxabl-cache-oidc` (it depends on the core). |
+| Customer webhooks per cache: `GET, POST, DELETE /v1/caches/{cache}/webhooks`, on the same outbox, through the egress guard. | `routes/`, core, meta | As designed in M2 of the onboarding plan. After the sink. |
+
+The server's dependency gate (`scripts/check-server-deps.sh`) and `check-release-graph.sh` must still pass: nothing here adds a client-side crate, and the new crate sits below `oxabl-cache-oidc`.
+
+On Cloud the server needs Postgres (no persistent disk, so no SQLite) and Neon's **direct** connection string, not the pooled one: the pooler runs in transaction mode, which breaks the leader's advisory lock, the per-connection `statement_timeout` options and the cached prepared statements of `oxabl-cache-meta-postgres`. Spike 0(c) checks that Cloud exposes the direct string and that the pool stays inside Neon's connection limit.
+
+### CLI (headless parity)
+
+The Astro dashboard is the only UI today for writing these, so the headless edition needs commands:
+
+| Command | Calls |
+| --- | --- |
+| `oxabl-cache tenant issuer list\|add\|remove` | `/v1/tenant/oidc/issuers` |
+| `oxabl-cache tenant sign-in show\|set\|clear` | `/v1/tenant/sign-in` |
+| `oxabl-cache tenant access-policy list\|add\|remove` | `/v1/tenant/access-policies` |
+| `oxabl-cache tenant users\|grants\|policies` (read) | `/v1/tenant/users`, `grants`, `oidc/policies` |
+| `oxabl-cache join-requests list` | `/v1/caches/{cache}/join-requests` (`approve` already exists) |
+| `oxabl-cache cache-toml` | prints the ready `.oxabl/cache.toml` |
+| `oxabl-cache webhook list\|add\|remove` | the new webhook routes |
+
+### Deploy, CI and release
+
+| Change | Where | Milestone |
+| --- | --- | --- |
+| The app's image: `deploy/app/Containerfile` with a `wasm` stage (`wasm-bindgen-cli` at the exact `Cargo.lock` version), a Node stage (`pnpm run build`), a Rust stage, and a runtime that holds the binary, `resources/views/` and `public/`. The runtime is `distroless/cc` unless the static musl build works. | new | 1 |
+| `image.yml` builds both images: server on `v*` tags and server paths, app on `oxabl-cache-app-v*` tags and `app/**`, `deploy/app/**`. | `.github/workflows/image.yml` | 1 |
+| CI `app` job: `pnpm run wasm`, the CSP check, Playwright with the nix Chromium (`OXABL_APP_CHROMIUM`, renamed from `OXABL_WEB_CHROMIUM`) and the user-namespace step, and the full-stack test (builds the server from the workspace). | `.github/workflows/ci.yml`, `flake.nix` | 1 |
+| `app/` becomes a release-please package (`oxabl-cache-app`). It has no path dependency on a workspace crate, so no `extra-files` entry. | `release-please-config.json`, `RELEASING.md` | 1 |
+| `app/package.json`: build tools to `devDependencies`, exact versions as `web/` had. `laravel-rust = "=0.1.2"`. | `app/` | 1 |
+| Container image of the server without the dashboard; `Containerfile.dockerignore` without `web/`. | `deploy/container/` | 2 |
+| Helm chart drops `dashboard.*`. A second chart `oxabl-cache-app` for the full product. | `deploy/helm/` | 2 |
+| CI drops the `web` job. | `.github/workflows/ci.yml` | 2 |
+| Fly and systemd: headless only, with a note that the full product adds the app. | `deploy/fly/`, `deploy/systemd/` | 2 |
+
+## What is added: the app
+
+### Configuration
+
+A typed section `AppMode` read from the environment at start (not a Laravel feature flag, which stores its first value in the database and answers 400):
+
+- `HOSTED=false` (default): no account routes, no organizations, no billing, no provisioning jobs. Those routes, listeners and scheduled tasks are not registered at all, so their paths fall through to the 404 fallback.
+- `OPERATOR_CONSOLE=false` (default).
+- `CACHE_SERVER_URL`, `CACHE_SERVER_PUBLIC_URL`, `CACHE_EXTRA_CONNECT_SRC` (origins for `connect-src`, as Helm's `dashboard.extraConnectSrc` today).
+- `OXABL_OPERATOR_TOKEN`, a scoped token (only for the console and hosted).
+
+Production settings: `trust_proxies` for Cloud's edge or the ingress, `SESSION_DRIVER=database`, `SESSION_ENCRYPT=true`, a shared `CACHE_STORE` so `on_one_runner()` and `without_overlapping()` hold across replicas, `Throttle` on sign-in, account, webhook and console routes.
+
+### Sign-in
+
+The member's cache session is held by a custom `RequestGuard` (`MemberSession`), not by Laravel's session guard: Laravel for Rust allows one session guard per application (authentication.md, "a single session guard for one user type"), and in hosted mode that one belongs to accounts. `MemberSession` reads the cache token and tenant from the encrypted session, redirects a guest to `/sign-in` (keeping `?tenant=`), and drops the token on any 401 from the server.
+
+The flow (discovery and the PKCE verifier stay in the browser, so the app never fetches a URL a tenant chose):
+
+1. `GET /sign-in` calls `GET /v1/auth/login-config` and renders the page with its states (not set up, tenant needed, expired, signed out). It changes no session state.
+2. "Sign in" sends `POST /sign-in/start` (CSRF-protected). The app stores a single-use pending sign-in in the session (`state`, `nonce`, tenant, issuer, client id, expiry in 10 minutes) and returns `state` and `nonce`.
+3. The browser reads the issuer's discovery document, checks its `issuer`, makes the PKCE verifier, keeps it and the token endpoint in `sessionStorage`, and goes to the authorization endpoint.
+4. On `/sign-in/callback` the browser posts the code and the verifier to the token endpoint, then posts `{state, id_token}` to `POST /sign-in/callback` (CSRF-protected).
+5. The app takes the pending sign-in out of the session (so it works once), checks `state` and the token's `nonce` claim, posts `{tenant, id_token}` to `/v1/auth/oidc` (the server checks the signature, audience and issuer), checks `expires_at` is in the future, regenerates the session id, and stores the token.
+
+Sign-out calls `DELETE /v1/auth/session`, invalidates the session, and clears Inertia's history; `encrypt_history(true)` is on, so Back after sign-out shows nothing.
+
+**Breaking change for self-hosters**: the IdP redirect address moves from `<server>/app/callback/` to `<app>/sign-in/callback`, and the web origin to the app's origin. operations.md and dashboard.md say so; the server has never been released, so no installed base is affected (decision D7).
+
+### Pages
+
+Parity with the Astro dashboard. Each page fetches its panels concurrently on the server and renders once, with fixed panel geometry, so nothing moves after the first paint. A panel whose call failed carries its message.
+
+| Page | Route | Server calls (by the app) |
+| --- | --- | --- |
+| Sign-in | `/sign-in`, `/sign-in/start`, `/sign-in/callback`, `DELETE /session` | `GET /v1/auth/login-config`, `POST /v1/auth/oidc`, `DELETE /v1/auth/session` |
+| Caches | `/caches` | `GET /v1/me`, `GET /v1/tenant/caches` (admin), `GET /v1/caches/{c}/join-requests` counts (at most 32) |
+| One cache | `/caches/{cache}` | `GET /v1/me`, `GET /v1/auth/login-config`, `GET /v1/caches/{c}`, `GET /v1/tenant/caches/{c}/owner-keys`, `GET /v1/tenant/{tokens,users,grants}`, `GET /v1/tenant/oidc/{issuers,policies}`, `GET /v1/caches/{c}/vault`, join request count |
+| Owner actions (JSON, for the worker) | `/caches/{cache}/owner/*` | `GET /v1/caches/{c}/join-requests` (opaque, with ID tokens), `GET, PUT /v1/caches/{c}/roster` (`If-Match`), `POST /v1/caches/{c}/join-requests/{id}/state`, `GET, PUT /v1/caches/{c}/vault` |
+| Sign-in settings | `/settings/sign-in` | `GET, PUT, DELETE /v1/tenant/sign-in`, `GET /v1/tenant/oidc/issuers`, `GET, POST, DELETE /v1/tenant/access-policies`, `GET /v1/me` |
+| Webhooks | `/caches/{cache}/webhooks` | the new webhook routes |
+
+**ID tokens stay out of the page.** The cache page's props carry the join request count and the safe fields only. The worker gets the opaque join request list from an owner route, and only after the vault is unlocked. The browser test "no ID token anywhere in the page" stays.
+
+**Owner key.** The worker and its rules stay: one dedicated module worker, the vault and passphrase sent once, public facts back, 60-second limit, 1 MiB messages, typed decoders on both sides. The issuer's discovery document and key set are still fetched by the browser from the issuer the vault pins.
+
+### Page lock-down
+
+A middleware sets a per-request nonce (`view::use_csp_nonce`) and these headers on every page:
+
+```
+Content-Security-Policy: default-src 'none'; script-src 'nonce-…' 'strict-dynamic' 'wasm-unsafe-eval'; style-src 'self' 'nonce-…'; img-src 'self' data:; font-src 'self'; connect-src 'self' <origins>; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types oxabl-worker
+Cross-Origin-Opener-Policy: same-origin
+Referrer-Policy: no-referrer
+```
+
+- `style-src` takes the nonce, because ui-sdk and Inertia insert `<style>` elements at run time (`app/public/build/assets/app-*.js`, `Caches-*.js`).
+- Inertia's progress bar is off (`progress: false`). Inertia's `<Head>` and its development error dialog write `innerHTML`; the app does not use string `<Head>` children, and the dialog exists only in development. Spike 0(a) confirms that no Trusted Types error remains; if one does, a narrow policy is added and named here.
+- `form-action 'self'`, because Inertia forms post to the app.
+- `<origins>` does not depend on the person's scopes: the origin of the issuer in `login-config`, the origins of every issuer the app sees in the tenant's `login-config` and in the vault the person unlocked (sent with the owner route's answer), and `CACHE_EXTRA_CONNECT_SRC`. A visit that changes tenant is a full page load (`inertia::location`), so the policy follows.
+- The static check fails when the owner worker's bundle imports a package or uses `innerHTML`, `eval`, `document.cookie` or storage, and when the rendered root view has a script without the nonce. The main bundle is held at run time: the browser fixture fails a test on any CSP or Trusted Types violation, on every page.
+
+### Hosted features
+
+Registered only when `HOSTED=true`.
+
+| Feature | What it does | Laravel parts |
+| --- | --- | --- |
+| Accounts | Sign-up with email and password or Google, GitHub, Microsoft; email verification; password reset. Laravel's one session guard. | authentication, verification, passwords, social login |
+| Organizations | An organization owns one tenant. Roles: owner, billing, admin, member. Invitations by email. A person in several organizations picks one; routes carry it (`/orgs/{org}/…`), and each organization has its own cache session in the person's session. | models, policies, mail |
+| Provisioning | A queued, idempotent job: `POST /admin/v1/tenants` (name = organization id), `PUT …/quota` from the plan. | queues |
+| IdP setup | A wizard for the organization's owner. The owner names the IdP's issuer and the client id of the app registration made there (the wizard shows the redirect address and the web origin; for Entra ID, a single-page-application platform so the browser may redeem the code, and app roles as the claim for access policies, since Entra's `groups` holds object ids and overflows above 200 groups). The browser signs the owner in to that IdP with the [Sign-in](#sign-in) flow. The app posts `{issuer, id_token, set_sign_in: true}` to `POST /admin/v1/tenants/{t}/admins`; the server checks the issuer and the token and makes the owner the tenant's administrator. From there the owner manages access policies on the sign-in settings page, as any tenant admin. The wizard reports a missing `nonce` or groups claim. Access policies never grant admin scopes, so co-admins are added the same way. Decision D1. | |
+| Billing | Stripe Checkout for plans, the Stripe customer portal, and signed webhooks (`checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`), each stored by event id so a replay does nothing. See [Billing rules](#billing-rules). | HTTP client (no Cashier in Laravel for Rust), queues, mail |
+| Usage | A daily job reads `GET /admin/v1/usage?month=` and keeps it per organization; the billing page shows it. | scheduling (`on_one_runner`) |
+| Notices | `POST /hooks/cache` receives the server's event sink: outside the CSRF middleware, HMAC over the raw body, event id deduplicated. Mail through Resend: pending join requests, tokens expiring in 14 and 3 days, quota at 80% and full, payment failed, suspension. Each person can turn each kind off. | notifications, mail, queues |
+| Teardown | Deleting an organization cancels the subscription, suspends the tenant, and sets `delete_after` to 30 days later. A daily scheduled sweep calls `DELETE /admin/v1/tenants/{t}` for every organization past `delete_after`. No long workflow sleep: on Cloud's queue that would wake a worker every 15 minutes. | scheduling |
+| Audit log | Every admin, billing and console action, with actor and time. | models |
+
+**Billing rules.**
+
+- A plan sets `hard_bytes`, `egress_bytes`, `rate` and `burst`.
+- Payment failed: a 7-day grace period starts. `invoice.paid` within it cancels the suspension. After it, `PATCH /admin/v1/tenants/{t}` to `suspended`. `invoice.paid` later sets `active` again.
+- `customer.subscription.deleted`: suspended at the end of the paid period, then teardown after 30 days unless a new subscription starts.
+- Downgrade below current usage: the new quota applies; writes fail with `quota_exceeded` until usage drops (the server already enforces this); the billing page says so before the person confirms.
+- A suspended organization keeps its account pages (billing, members, delete): they use the account guard, not a cache session, which the server refuses for a suspended tenant (`session.rs:64-67`).
+
+### Operator console
+
+Registered only when `OPERATOR_CONSOLE=true` (hosted or self-hosted). Tenants with status, quota and usage; suspend and resume; set a quota; server health. It does not mint or revoke operator tokens: that stays in `oxabl-cache-admin`, and the app's own token has no `tokens` scope.
+
+Who may use it: in hosted mode, accounts with the operator role. In a self-hosted install, people who sign in through the member sign-in of a tenant named in `OPERATOR_TENANT` and hold a `tenant:admin` grant there. That reuses the server's own token check, so the app needs no OIDC verifier of its own.
+
+### Data the app keeps
+
+`users`, `social_accounts`, `organizations` (tenant id, plan, Stripe customer id, status, `delete_after`), `memberships`, `invitations`, `subscriptions`, `stripe_events`, `cache_events`, `notice_preferences`, `audit_log`, `sessions`, `cache`, `jobs`, `failed_jobs`. The member's cache token sits only in the encrypted session. The cache server's metadata keeps everything about caches; the app never copies roster, token or member data.
+
+## Hosting the hosted service
+
+Both parts run on Laravel Cloud, as two applications from the same repository. Fly.io stays the fallback for the server, as it hosts it today.
+
+| Part | Cloud application | Notes |
+| --- | --- | --- |
+| Cache server | root directory `/` (the workspace), the Rust deploy guide, start command `oxabl-cache-server serve` | Flex 1 GiB, one replica always on (no scale to zero: garbage collection runs in-process), `admin_on_public`, secrets through `*_env`, Neon Postgres by its direct string, a Cloud bucket (R2; `AWS_*` mapped through `*_env`). The config file without secrets is committed under `deploy/cloud/`; `OXABL_CACHED_*` overrides the rest. Bytes go between clients and R2 directly, so the server's own traffic is small JSON. |
+| App | root directory `app/` | Flex 1 GiB, scheduler on, the database queue (or a managed queue with the `sqs` feature), its own Neon Postgres, Resend for mail. |
+
+What Cloud does not give, and what replaces it:
+
+| Missing on Cloud | Instead |
+| --- | --- |
+| A private network between two applications (only Private Cloud has one) | The app calls the server's public address with a scoped operator token. The same holds for Fly with the app on Cloud. |
+| More than one published port | `admin_on_public` and a token-protected `/metrics`. |
+| Secret files | `*_env`. |
+| A persistent disk | Postgres and the bucket; SQLite is for the other shapes. |
+| Prometheus scraping | Cloud's own CPU and memory charts, the JSON logs, and `/metrics` read by an outside scraper with its token. |
+
+**Fallback: the server on Fly.io.** If spike 0(c) finds a blocker (for example no direct Neon string, or an edge limit that breaks a protocol route), the server runs on Fly as it does today (`deploy/fly/`), and only the app is on Cloud. Fly maps secrets to files, so D3 is then not needed for it; `admin_on_public` still is, because the app reaches Fly over the internet. Today's Fly shape is one machine with SQLite on a volume; a second machine needs Postgres.
+
+**Cost, one region, prototype** (Cloud rates from its pricing page; check against the live page before milestone 7): plan 5 to 20 USD; server compute about 13 USD (Flex 1 GiB always on); app compute 0 to 13 USD (scale to zero allowed); two Neon databases about 18 USD each when always on, less when they may sleep; bucket storage 0.02 USD per GB-month and operations, no egress fee. About 55-85 USD a month, mostly fixed. provider-analysis.md puts the variable cost of R2 near 0.20 USD per tenant-month at 500 tenants.
+
+## Security changes
+
+| Today | After | Held by |
+| --- | --- | --- |
+| No cookie, no CSRF; session token in `sessionStorage` | Session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), CSRF on every form and app POST; the cache token stays on the server, encrypted | feature tests: CSRF refused, the token in no page, prop or response |
+| No runtime npm dependency | React, React DOM, Inertia and ui-sdk in the main bundle; the owner worker has none | exact pins; the static check on the worker bundle |
+| `script-src 'self'`, `style-src 'self'` | nonces, `'strict-dynamic'` | the run-time CSP and Trusted Types fixture on every page |
+| `form-action 'none'` | `'self'` | as above |
+| The server serves the page that can hold an owner key | The app does | security.md's trust note, now naming the app |
+| The admin API never leaves the private network | Hosted: on the public listener with scoped operator tokens only; the app's token cannot mint or revoke tokens | server tests: off by default; on, an unscoped or missing token is refused before routing; a token without the scope gets 403 |
+| No outbound call to a customer URL from the server | Webhooks | the egress guard; tests with a private address, a redirect, and a non-https URL |
+| The app holds no credential | A scoped operator token and client certificate, Stripe keys, the session key | environment only; the console checks its own role first |
+
+## Tests
+
+- **App feature tests** (in process, rolled-back database): every handler, with `client::fake()` for the cache server and Stripe. The fakes use responses recorded from the real server, which the contract test checks.
+- **Contract test** (`app/tests/full_stack/`): starts a real `oxabl-cache-server` built from the workspace, the fake IdP of `tests/e2e/src/idp`, and the app; runs sign-in, the caches page, a cache page and one approval. It fails when the app and the server disagree on a route or a field.
+- **Browser tests**: the Playwright suites of `web/tests/` against the app, the real server and the fake IdPs. Kept word for word: wrong `state` and `nonce`, the callback works once, no passphrase or identity in any request, a forged or rebound join request rejected, a swapped roster refused, a stale roster retried once, no ID token in the page, CSP and Trusted Types clean, Back after sign-out shows nothing. The look tests (CLS, fonts, usage bar pixels, style laws, theme) port with decision D6.
+- **Server tests**: the admins route with an `id_token` (a token for another tenant, another issuer or a bad signature is refused) and `set_sign_in`, `GET /admin/v1/tenants/{t}`, scoped operator tokens, `admin_on_public`, `*_env` and `url_env` (a secret never appears in a log or an error), the per-tenant client id (a token for another tenant's client id is refused), the event sink (signed body, retry, survives a restart, deduplicated thresholds, refuses a private address and a redirect), customer webhooks. Each broken once to see it go red.
+- **CLI tests**: each new `tenant`, `join-requests`, `cache-toml` and `webhook` command against a real server.
+- **Billing**: signature checked over the raw body, a replayed event ignored, payment failed suspends after the grace period, paid within it cancels, paid later reactivates, subscription deleted leads to teardown.
+- **Hosted**: provisioning is idempotent; the IdP wizard ends with a member who can sign in; a person in two organizations never uses one's cache session for the other.
+
+## Docs
+
+| Page | Change |
+| --- | --- |
+| `docs/dashboard.md` | Rewritten: the app's dashboard, build and serving, sign-in, pages, owner key, lock-down, tests. |
+| `docs/hosted.md` (new) | Accounts, organizations, provisioning, the IdP wizard, billing rules, notices, teardown, the operator console. |
+| `docs/operations.md` | The two editions; `[notify]`; `admin_on_public`; `*_env`; the sign-in client id; scoped operator tokens; `[dashboard]` gone; the IdP redirect address. |
+| `docs/security.md` | Sessions and CSRF, the new CSP, runtime dependencies, the admin API on the public listener, secrets in the environment, webhooks and the egress guard, the app's credentials. |
+| `docs/protocol.md` | Webhooks, the event sink, `set_sign_in`, `GET /admin/v1/tenants/{t}`, operator token scopes. |
+| `docs/architecture.md` (lines 110, 130), `docs/hosting/deploy-container.md` (18-19), `deploy-kubernetes.md` (108), `docs/start/owner.md` (130) | `web/` and `/app/` references. |
+| `docs/hosting/deploy-cloud.md` (new) | Both applications on Cloud, step by step; deploy-fly.md gains the Postgres variant. |
+| `docs/start/operator.md` | Headless first; "add the full product" as the last step. |
+| ADRs | The next free numbers after the onboarding plan's 0008 (warm rotation): the app is a client of the server; sessions and CSP in the app; the admin API on the public listener with scoped tokens; secrets from the environment. |
+| `README.md`, `app/README.md`, `CONTRIBUTING.md`, `RELEASING.md`, `docs/README.md` | The two editions. |
+
+## Milestones
+
+Each milestone is one local integration branch, one pull request and one CI run. Sizes: S under a day of agent work, M one to two, L three or more.
+
+| # | Milestone | Tasks | Ships |
+| --- | --- | --- | --- |
+| 0 | Spikes | (a) the evaluation slice's stack (Inertia, React, ui-sdk) plus a Vite-built module worker loading the WebAssembly, under the CSP above in Chromium: list every violation and fix (S-M); (b) the app's Rust build as static musl, and as a Cloud monorepo build with `app/` as root within the build time limit (S); (c) the server on Cloud with the server changes of milestone 3 taken early: Neon's direct string, the bucket, one port, the edge's body and timeout limits against every protocol route (M). (b) and (c) deploy only with approval | findings, folded into this page |
+| 1 | Dashboard parity in the app | remove the slice's core link and `/v1` (S); typed client, `cache.toml`, recorded fakes (M); sign-in and `MemberSession` (M); caches and cache pages (L); sign-in settings (M); owner worker, wasm build and approvals (L); chrome: theme, menu, fonts, look (M); CSP middleware and checks (S); browser tests port (L); contract test (M); app image, `image.yml`, CI, release-please (M) | the app reaches parity; `web/` still exists |
+| 2 | Headless clean-up | drop `web/` and the server's dashboard (M); CLI parity commands (M); server image, Helm, CI, docs (M) | headless edition final |
+| 3 | Server additions | admins route with `id_token` and `set_sign_in`, `GET` tenant, scoped operator tokens, per-tenant client id (M); `admin_on_public`, `*_env`, `url_env`, `PORT` (M); egress crate, event sink and outbox in both meta stores (L); customer webhooks (M) | the server the hosted service needs |
+| 4 | Accounts, organizations, provisioning | accounts and social login (M); organizations, roles, invitations, the org-scoped cache session (M); provisioning (S); IdP wizard (M) | sign-up to a working cache |
+| 5 | Billing and notices | Stripe and billing rules (L); usage job (S); notices and preferences (M); teardown sweep (S) | paid plans |
+| 6 | Operator console | console pages and role checks (M) | |
+| 7 | Hosted deploy | two Cloud applications, Neon, the bucket, domains, secrets, a restore drill, `deploy/cloud/` (M); every Cloud change needs approval | the hosted service |
+
+Milestones 1 and 3 can run at the same time; 2 waits for 1; 4 waits for 1 and 3.
+
+## Decisions for the person
+
+- **D1. Cache sign-in for hosted customers.** Taken: **bring your own IdP at launch**, through the wizard, for any OpenID Connect provider (Entra ID, Okta, Google Workspace, Auth0, Keycloak), which the per-tenant client id makes possible. An issuer in the app (A) or a managed IdP (B) can follow if teams without an IdP ask for it.
+- **D2. Hosting.** Taken: **both on Laravel Cloud**, as two applications; the server on Fly.io if spike 0(c) finds a blocker.
+- **D3. Secrets from the environment in the server.** Taken, as a consequence of D2: `*_env` and `url_env`, files stay the default.
+- **D4. The admin API across the internet.** Taken: **`admin_on_public` with scoped operator tokens**. Cloud's edge ends TLS, so mTLS cannot work there, and Cloud's egress addresses may change, so an address allowlist is not a boundary. The app's token may manage tenants and read usage, nothing else; it is rotated by `oxabl-cache-admin` and lives only in the app's environment.
+- **D5. Billing.** Recommendation: **flat tiers by stored-bytes quota**, see [Pricing](#pricing). Not by cache count, not by egress.
+- **D6. Look.** Taken: **ui-sdk for the components**, themed with the oxabl.org look (tokens, the four faces, square corners, no shadow). New parts are built from ui-sdk parts, not by hand. The look tests port.
+- **D7. `[dashboard]` removal.** Taken: removed outright in milestone 2.
+
+## Pricing
+
+What costs us money on this stack (provider-analysis.md, section 3):
+
+- **Fixed:** the two Cloud applications, the two databases and the plan: about 55-85 USD a month for the prototype, rising in steps with replicas and database size.
+- **Stored bytes:** 0.02 USD per GB-month on a Cloud bucket. The largest variable cost.
+- **Operations:** writes 5 USD and reads 0.50 USD per million. With packed segments this is cents per tenant.
+- **Egress: free** on R2. A tenant that reads a lot costs reads, not bytes.
+- **Number of caches:** nothing measurable; a cache is a few metadata rows.
+
+So a price per cache or per GB of egress would track no cost, and would push customers to share one cache or to avoid reading it, which works against the product. Stored bytes track the real variable cost and also how much the customer uses the cache. Flat tiers by stored-bytes quota cover the costs: at the base case of 5 GB stored per tenant, the variable cost is about 0.10-0.20 USD a month against any price we would charge. `egress_bytes` stays as a fair-use limit against abuse, not a price. Seats (people who sign in) are a value metric we could add later; they do not track cost either. The tier prices themselves are a business decision and live in the deployment's configuration.
+
+## Risks
+
+- **Laravel for Rust is beta (0.1.2).** Pinned exactly. The app stays thin over `src/cache/`, so a framework change touches handlers, not logic. Its published crate lacks the docs its skills point to; report upstream.
+- **ui-sdk is beta**, and the pnpm release-age rule holds new versions back 48 hours. Pinned exactly.
+- **Two services must agree.** The contract test holds it.
+- **The CSP may need more than the plan says.** Spike 0(a) answers it before milestone 1.
+- **Bundle weight.** About 131 kB gzip of JavaScript on every page (measured on the slice), against under 15 kB today.
+
+## Review record
+
+One review (an independent model, read-only) found 5 blockers, 7 major, 1 minor and 1 nit. All were taken. After the review the person set D2 back to Cloud (with Fly.io as the fallback) and took D3, so the server gains `admin_on_public`, `*_env` and `url_env`; mTLS was dropped because Cloud's edge ends TLS. The per-tenant client id was added after checking that the audience is hard-coded, which would have limited BYO IdP to Keycloak-like providers. The blockers were: the CSP against the real bundles, the sign-in flow's discovery and verifier custody, the single session guard, provisioning that left tenants unable to sign in, and the server's fit on Cloud.
