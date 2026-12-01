@@ -35,7 +35,7 @@ command line. Releases attach a Linux build.
 ## Web app
 
 [`app/`](app/README.md) is the web application for the hosted service, on Laravel for Rust with an
-Inertia and React frontend. It is a blank starter for now.
+Inertia and React frontend. It is an evaluation slice for now: `GET /v1/me` and one caches page.
 
 ## Deploy
 

@@ -1,14 +1,19 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
+use crate::http::envelope;
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
 use crate::routes;
+use crate::services::caches::{self, CacheConfig};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_services(|app| {
+            app.singleton(async |app| caches::open(app.config().section::<CacheConfig>(), &app.config().app.url));
+        })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
@@ -16,6 +21,7 @@ pub fn configure() -> ApplicationBuilder {
             routing
                 .web(routes::web::routes)
                 .api(routes::api::routes)
+                .api_prefix("/v1")
                 .channels(routes::channels::routes)
                 .health("/up");
         })
@@ -23,6 +29,11 @@ pub fn configure() -> ApplicationBuilder {
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
+            });
+        })
+        .with_errors(|errors, _| {
+            errors.render(|error: &oxabl_cache_core::Error, request, _status| {
+                request.path().starts_with("/v1/").then(|| envelope::render(error))
             });
         })
 }
