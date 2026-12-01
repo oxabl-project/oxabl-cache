@@ -135,6 +135,55 @@ jobs:
       - name: Every scene renders
         run: nix develop --command bash -c 'cargo build --manifest-path desktop/Cargo.toml --locked && desktop/scripts/previews.sh'
 
+  app:
+    name: Web app
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    env:
+      # The tests run on Postgres, the production database; local work uses SQLite.
+      DB_CONNECTION: postgres
+      DATABASE_URL: postgres://postgres@127.0.0.1:5432/app
+      # Overrides .cargo/config.toml's shared local build-dir so the cache below holds it.
+      CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.rustup/toolchains
+            app/target
+          key: app-${{ runner.os }}-${{ hashFiles('app/Cargo.lock', 'app/rust-toolchain.toml', 'flake.lock') }}
+          restore-keys: app-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: app-pnpm-${{ runner.os }}-${{ hashFiles('app/pnpm-lock.yaml', 'flake.lock') }}
+          restore-keys: app-pnpm-${{ runner.os }}-
+      - name: Install the pinned toolchain
+        run: nix develop --command rustup toolchain install
+      - name: Start Postgres
+        run: |
+          nix develop --command initdb -D "$RUNNER_TEMP/pg" -U postgres --auth=trust
+          nix develop --command pg_ctl -D "$RUNNER_TEMP/pg" -o "-p 5432 -k $RUNNER_TEMP -c listen_addresses=127.0.0.1" -l "$RUNNER_TEMP/pg.log" start
+          nix develop --command createdb -h 127.0.0.1 -U postgres app
+      - name: Install
+        run: nix develop --command pnpm install --frozen-lockfile
+      - name: Format
+        run: nix develop --command cargo fmt --check
+      - name: Clippy
+        run: nix develop --command cargo clippy --all-targets --locked -- -D warnings
+      - name: Frontend lint, format and types
+        run: nix develop --command pnpm run check
+      - name: Build the frontend
+        run: nix develop --command pnpm run build
+      - name: Test
+        run: nix develop --command cargo test --locked
+
   deploy-artifacts:
     name: Deploy artifacts
     runs-on: ubuntu-latest

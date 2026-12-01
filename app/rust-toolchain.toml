@@ -1,0 +1,5 @@
+# Same channel as ../rust-toolchain.toml. Laravel Cloud builds from this directory, so the pin lives here too.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

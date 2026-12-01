@@ -32,6 +32,11 @@ Then [data handling](docs/data-handling.md) (what the server can and cannot see)
 and hit rate for the team and for your computer, and joining a cache in three steps without a
 command line. Releases attach a Linux build.
 
+## Web app
+
+[`app/`](app/README.md) is the web application for the hosted service, on Laravel for Rust with an
+Inertia and React frontend. It is a blank starter for now.
+
 ## Deploy
 
 One image, one Helm chart, one systemd unit and one OpenTofu module run every shape in

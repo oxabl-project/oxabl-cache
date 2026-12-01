@@ -1,0 +1,9 @@
+@layer ui-sdk;
+@import 'tailwindcss';
+@import '@ui-sdk/core/web.css' layer(components);
+
+@source '../js';
+
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
