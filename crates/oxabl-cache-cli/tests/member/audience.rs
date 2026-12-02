@@ -286,3 +286,38 @@ async fn after_the_client_id_changes_approve_refuses_until_the_owner_re_pins_fro
     let status = bob.cli(&["status"]).ok().json();
     assert_eq!(status["principal"]["role"], "reader", "{status}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn approve_refuses_while_cache_toml_pins_a_client_id_the_server_does_not_name() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let set = env
+        .world
+        .server
+        .api(
+            &env.world.tenant_admin,
+            "PUT",
+            "/v1/tenant/sign-in",
+            Some(&json!({"issuer": env.issuer})),
+        )
+        .await;
+    assert_eq!(set.status, 204, "{}", set.body);
+    env.pin(Some(GUID));
+    let (_alice, filed) = env.join("alice", "/oxabl-readers").await;
+    assert_eq!(filed.status, 201, "{}", filed.body);
+
+    let refused = env.approve().exits(1);
+    assert!(
+        refused.stderr.contains("owner vault") && refused.stderr.contains(GUID),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(env.pending().await, 1, "nothing was decided");
+
+    env.pin(None);
+    env.owner.cli(&["owner", "vault"]).ok();
+    let pass = env.approve().ok().json();
+    assert_eq!(pass["requests"][0]["decision"], "approved", "{pass}");
+}
