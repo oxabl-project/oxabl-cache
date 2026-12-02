@@ -325,3 +325,161 @@ async fn the_admins_route_binds_by_id_token_for_an_unscoped_token_only() {
     let session = env.exchange(&person).await;
     assert_eq!(session.status, 200, "{}", session.body);
 }
+
+/// The `admin_bound` audit lines of the server log.
+fn audit_lines(env: &Env) -> Vec<Value> {
+    env.server
+        .log()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["event"] == "admin_bound")
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_operator_route_that_binds_an_administrator_writes_one_audit_line() {
+    if !netns::enter(&ADDRESSES) {
+        return;
+    }
+    let env = Env::with_environment(
+        "",
+        &[(
+            "OXABL_CACHED_SERVER_ADMIN_ON_PUBLIC".to_owned(),
+            "true".to_owned(),
+        )],
+    )
+    .await;
+    let signing = key(Alg::Es256, "people-1");
+    env.idp.publish("/people", vec![signing.clone()]);
+    let made = env
+        .server
+        .operator(
+            "POST",
+            "/admin/v1/operator-tokens",
+            Some(&json!({"name": "app", "scopes": ["tenants:read", "tenants:write"]})),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let app = made.json()["token"].as_str().expect("token").to_owned();
+    let app_id = made.json()["id"].as_str().expect("id").to_owned();
+
+    let good = proof(&signing, PEOPLE, CLIENT_ID);
+    let created = env
+        .server
+        .api(
+            &app,
+            "POST",
+            "/admin/v1/tenants",
+            Some(&body("globex", CLIENT_ID, &good)),
+        )
+        .await;
+    assert_eq!(
+        created.status, 201,
+        "the app creates a tenant on the public listener: {}",
+        created.body
+    );
+    let globex = created.json()["id"].as_str().expect("id").to_owned();
+    let retried = env
+        .server
+        .api(
+            &app,
+            "POST",
+            "/admin/v1/tenants",
+            Some(&body("globex", CLIENT_ID, &good)),
+        )
+        .await;
+    assert_eq!(retried.status, 200, "{}", retried.body);
+    let lines = audit_lines(&env);
+    assert_eq!(
+        lines.len(),
+        1,
+        "one line for the new tenant, none for the retry"
+    );
+    assert_eq!(lines[0]["tenant"], globex.as_str());
+    assert_eq!(lines[0]["via"], "tenant_creation");
+    assert_eq!(lines[0]["operator"], app_id.as_str());
+
+    let acme = env.tenant.id.clone();
+    let admins = format!("/admin/v1/tenants/{acme}/admins");
+    let by_proof =
+        |id_token: String| json!({"issuer": PEOPLE, "client_id": "0oa-acme", "id_token": id_token});
+    for (what, token) in [
+        ("the unscoped token", env.server.operator.clone()),
+        ("the app's token", app.clone()),
+    ] {
+        let refused = env
+            .server
+            .api(
+                &token,
+                "POST",
+                &admins,
+                Some(&by_proof(proof(&signing, PEOPLE, "0oa-acme"))),
+            )
+            .await;
+        assert_eq!(
+            refused.status, 403,
+            "{what} binds no admin on the public listener: {}",
+            refused.body
+        );
+    }
+    let bound = env
+        .server
+        .operator(
+            "POST",
+            &admins,
+            Some(&by_proof(proof(&signing, PEOPLE, "0oa-acme"))),
+        )
+        .await;
+    assert_eq!(bound.status, 201, "{}", bound.body);
+    let again = env
+        .server
+        .operator(
+            "POST",
+            &admins,
+            Some(&by_proof(proof(&signing, PEOPLE, "0oa-acme"))),
+        )
+        .await;
+    assert_eq!(again.status, 200, "the same subject again: {}", again.body);
+    let by_subject = env
+        .server
+        .operator(
+            "POST",
+            &admins,
+            Some(&json!({"issuer": PEOPLE, "subject": "second-person"})),
+        )
+        .await;
+    assert_eq!(by_subject.status, 201, "{}", by_subject.body);
+
+    let unscoped_id = env
+        .server
+        .operator("GET", "/admin/v1/operator-tokens", None)
+        .await
+        .json()["operator_tokens"]
+        .as_array()
+        .expect("tokens")
+        .iter()
+        .find(|token| token["scopes"].is_null())
+        .expect("the unscoped token")["id"]
+        .clone();
+    let lines = audit_lines(&env);
+    let by_operator: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["via"] == "operator")
+        .collect();
+    assert_eq!(
+        by_operator.len(),
+        2,
+        "one line per new administrator, none for the repeated subject: {lines:?}"
+    );
+    let principals = [bound.json()["id"].clone(), by_subject.json()["id"].clone()];
+    for (line, principal) in by_operator.iter().zip(&principals) {
+        assert_eq!(line["tenant"], acme.as_str());
+        assert_eq!(&line["principal"], principal);
+        assert_eq!(line["operator"], unscoped_id);
+    }
+    let log = env.server.log();
+    for secret in [&app, &env.server.operator, &good] {
+        let tail = secret.rsplit(['_', '.']).next().expect("secret part");
+        assert!(!log.contains(tail), "a credential reached the log");
+    }
+}
