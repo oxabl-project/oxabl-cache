@@ -15,6 +15,9 @@
         "check": "vp check",
         "check:fix": "vp check --fix",
         "check:csp": "node --experimental-strip-types scripts/check-csp.ts",
+        "test:scripts": "node --experimental-strip-types --test scripts/*.test.ts",
+        "check:fixtures": "sh scripts/check-server-fixtures.sh",
+        "test:full-stack": "sh scripts/full-stack.sh",
         "test:browser": "cargo build --locked --bins && sh scripts/build-browser-world.sh && sh scripts/in-netns.sh playwright test"
     },
     "dependencies": {
