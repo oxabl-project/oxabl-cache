@@ -11,6 +11,7 @@ use url::Url;
 
 use super::Owner;
 use super::error::OwnerError;
+use crate::login::fetch_server_login;
 
 /// Largest discovery or key document read.
 const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -82,19 +83,16 @@ fn now() -> i64 {
 impl Owner {
     /// Verifies every pending join request by itself (the issuer's keys, the signature, the
     /// issuer, the audience, the sign-in's age and the nonce that binds the device) and adds
-    /// the verified devices a rule admits, in one roster version. The issuer is the `[login]`
-    /// issuer the repository pins; the server names nothing that is trusted. A request whose
-    /// proof fails is rejected; a verified one no rule admits waits.
+    /// the verified devices a rule admits, in one roster version. The issuer and the audience
+    /// (the client id) are the `[login]` pins of the repository, the client id defaulting to
+    /// `oxabl-cache:<tenant>`; the server names nothing that is trusted. When the server says
+    /// that people now sign in with another client id, the pass fails with
+    /// [`OwnerError::ClientIdChanged`] and decides nothing. A request whose proof fails is
+    /// rejected; a verified one no rule admits waits.
     pub async fn approve_joins(&self, rules: &[ApprovalRule]) -> Result<ApprovalPass, OwnerError> {
         let inner = &self.cache.inner;
-        let issuer = inner
-            .pins
-            .login
-            .as_ref()
-            .map(|login| login.issuer.as_str().trim_end_matches('/').to_owned())
-            .ok_or(OwnerError::Invalid(
-                "approving joins needs the [login] issuer in .oxabl/cache.toml",
-            ))?;
+        let (issuer, client_id) =
+            self.pinned_sign_in("approving joins needs the [login] issuer in .oxabl/cache.toml")?;
         let mut rows = inner
             .api
             .pending_join_requests()
@@ -107,6 +105,13 @@ impl Owner {
                 roster_version: None,
             });
         }
+        let hint = fetch_server_login(&self.http, inner.api.server(), &inner.pins.tenant).await;
+        if let Some(server) = hint.filter(|s| s.is_for(&issuer) && s.client_id != client_id) {
+            return Err(OwnerError::ClientIdChanged {
+                pinned: client_id,
+                server: server.client_id,
+            });
+        }
         let keys = issuer_keys(&self.http, &issuer).await?;
         let requests: Vec<JoinRequest> = rows
             .into_iter()
@@ -117,11 +122,10 @@ impl Owner {
                 id_token: row.id_token,
             })
             .collect();
-        let tenant = inner.pins.tenant.to_text();
         let scope = JoinScope {
             keys: &keys,
             issuer: &issuer,
-            tenant: &tenant,
+            audience: &client_id,
             cache: &inner.pins.cache,
             now: now(),
         };

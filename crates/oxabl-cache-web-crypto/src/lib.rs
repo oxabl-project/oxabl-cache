@@ -89,6 +89,13 @@ impl OwnerVault {
             .map_err(js)
     }
 
+    /// Pins `issuer` and `client_id` (an `https://` URL and a printable id the owner supplies,
+    /// never the server's answer) and returns the vault sealed again under the same
+    /// passphrase, with the owner keys and the high-water mark kept.
+    pub fn repin(&mut self, issuer: &str, client_id: &str) -> Result<Vec<u8>, JsError> {
+        self.0.repin(issuer, client_id).map_err(js)
+    }
+
     /// Raises the high-water mark after the server accepted roster `version`, and returns the
     /// vault sealed again.
     pub fn advance(&mut self, version: u64) -> Result<Vec<u8>, JsError> {
@@ -127,15 +134,17 @@ impl NewOwnerJs {
     }
 }
 
-/// Makes an owner for a new cache: its vault, passphrase and first roster.
+/// Makes an owner for a new cache: its vault, passphrase and first roster. Without a
+/// `client_id` the vault pins `oxabl-cache:<tenant>`.
 #[wasm_bindgen(js_name = createOwner)]
 pub fn create_owner_js(
     tenant: &str,
     cache: &str,
     issuer: &str,
     label: &str,
+    client_id: Option<String>,
 ) -> Result<NewOwnerJs, JsError> {
-    create_owner(tenant, cache, issuer, label)
+    create_owner(tenant, cache, issuer, label, client_id.as_deref())
         .map(NewOwnerJs)
         .map_err(js)
 }

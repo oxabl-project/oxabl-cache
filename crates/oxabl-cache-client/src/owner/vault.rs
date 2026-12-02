@@ -1,4 +1,4 @@
-use oxabl_cache_crypto::vault::{VaultContents, generate_passphrase, seal_vault};
+use oxabl_cache_crypto::vault::{VaultContents, client_id_valid, generate_passphrase, seal_vault};
 use oxabl_cache_crypto::{ExposeSecret, Identity, SecretString};
 
 use super::Owner;
@@ -10,24 +10,26 @@ pub struct StoredVault {
     pub version: u64,
     /// The new passphrase. It exists nowhere else: the caller shows it once.
     pub passphrase: SecretString,
+    /// The sign-in issuer the vault pins.
+    pub issuer: String,
+    /// The client id the vault pins: the audience the dashboard accepts for join requests.
+    pub client_id: String,
 }
 
 impl Owner {
     /// Seals this owner identity with the pins of the repository (owner keys, the `[login]`
-    /// issuer and the roster high-water mark) under a new generated passphrase, and stores it
+    /// issuer and client id, and the roster high-water mark) under a new generated passphrase, and stores it
     /// on the server as the next version of this principal's vault. The dashboard opens it with
     /// the passphrase to approve joins. An earlier vault's passphrase no longer opens the
-    /// stored one.
+    /// stored one. This is also how an owner re-pins after the tenant changed its client id:
+    /// the pins come from `.oxabl/cache.toml`, never from the server.
     pub async fn store_vault(&self) -> Result<StoredVault, OwnerError> {
         let inner = &self.cache.inner;
-        let issuer = inner
-            .pins
-            .login
-            .as_ref()
-            .map(|login| login.issuer.as_str().trim_end_matches('/').to_owned())
-            .ok_or(OwnerError::Invalid(
-                "an owner vault needs the [login] issuer in .oxabl/cache.toml",
-            ))?;
+        let (issuer, client_id) =
+            self.pinned_sign_in("an owner vault needs the [login] issuer in .oxabl/cache.toml")?;
+        if !client_id_valid(&client_id) {
+            return Err(OwnerError::Invalid("[login] client_id is not a client id"));
+        }
         let high_water = inner
             .high_water
             .read()
@@ -40,7 +42,8 @@ impl Owner {
             cache: inner.pins.cache,
             owner_keys: inner.pins.owner_keys.clone(),
             high_water,
-            issuer: Some(issuer),
+            issuer: Some(issuer.clone()),
+            client_id: client_id.clone(),
         };
         let passphrase = generate_passphrase()?;
         let sealed = seal_vault(&contents, &passphrase)?;
@@ -59,6 +62,8 @@ impl Owner {
         Ok(StoredVault {
             version,
             passphrase,
+            issuer,
+            client_id,
         })
     }
 }

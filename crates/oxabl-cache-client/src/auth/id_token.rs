@@ -5,9 +5,38 @@ use oxabl_cache_format::TenantId;
 
 use crate::error::IdTokenError;
 
-/// The audience every ID token must carry, derived from the committed tenant.
+/// The audience of a workload token and of a sign-in at a tenant that sets no client id:
+/// `oxabl-cache:<tenant>`.
 pub(crate) fn audience(tenant: &TenantId) -> String {
-    format!("oxabl-cache:{}", tenant.to_text())
+    oxabl_cache_crypto::vault::default_client_id(tenant)
+}
+
+/// The audiences an ID token may carry: the tenant's default, which workload issuers mint for,
+/// and the client id the repository pins for people's sign-ins.
+#[derive(Debug, Clone)]
+pub(crate) struct Audiences {
+    workload: String,
+    client_id: Option<String>,
+}
+
+impl Audiences {
+    pub fn new(tenant: &TenantId, client_id: Option<&str>) -> Self {
+        Self {
+            workload: audience(tenant),
+            client_id: client_id.map(str::to_owned),
+        }
+    }
+
+    /// The audience a CI system is asked to mint for.
+    pub fn workload(&self) -> &str {
+        &self.workload
+    }
+
+    /// Refuses a token minted for any other audience.
+    pub fn check(&self, token: &SecretString) -> Result<(), IdTokenError> {
+        let accepted = std::iter::once(self.workload.as_str()).chain(self.client_id.as_deref());
+        check_audience(token, &accepted.collect::<Vec<_>>())
+    }
 }
 
 fn payload(token: &SecretString) -> Result<serde_json::Value, IdTokenError> {
@@ -34,12 +63,13 @@ pub(crate) fn string_claim(
         .map(str::to_owned))
 }
 
-/// Refuses an ID token unless its `aud` is exactly `expected`. The signature is the server's
-/// to check; this only keeps a token minted for another audience from leaving the process.
-pub(crate) fn check_audience(token: &SecretString, expected: &str) -> Result<(), IdTokenError> {
+/// Refuses an ID token unless its `aud` is exactly one of `expected`. The signature is the
+/// server's to check; this only keeps a token minted for another audience from leaving the
+/// process.
+pub(crate) fn check_audience(token: &SecretString, expected: &[&str]) -> Result<(), IdTokenError> {
     let claims = payload(token)?;
     match claims.get("aud").and_then(serde_json::Value::as_str) {
-        Some(aud) if aud == expected => Ok(()),
+        Some(aud) if expected.contains(&aud) => Ok(()),
         _ => Err(IdTokenError::AudienceMismatch),
     }
 }

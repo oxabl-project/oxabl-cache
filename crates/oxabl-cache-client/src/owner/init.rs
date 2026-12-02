@@ -24,6 +24,7 @@ pub struct InitRequest {
     label: String,
     identity: Identity,
     credentials: Credentials,
+    client_id: Option<String>,
     state_dir: Option<PathBuf>,
     ca_file: Option<PathBuf>,
 }
@@ -38,9 +39,17 @@ impl InitRequest {
             label: label.to_owned(),
             identity,
             credentials: Credentials::Auto,
+            client_id: None,
             state_dir: None,
             ca_file: None,
         }
+    }
+
+    /// The client id of the person's sign-in, when the credential is an ID token minted for it
+    /// rather than for `oxabl-cache:<tenant>`.
+    pub fn with_client_id(mut self, client_id: &str) -> Self {
+        self.client_id = Some(client_id.to_owned());
+        self
     }
 
     pub fn with_credentials(mut self, credentials: Credentials) -> Self {
@@ -86,9 +95,16 @@ pub async fn init(request: InitRequest) -> Result<InitReport, OwnerError> {
     let http = http_client(32, &roots).map_err(|_| OwnerError::Unreachable)?;
     let state = StateDirs::new(request.state_dir.as_deref());
     let server = request.server.as_str().trim_end_matches('/').to_owned();
-    let auth = Authenticator::establish(&request.credentials, &http, &server, tenant, &state)
-        .await
-        .map_err(OwnerError::Open)?;
+    let auth = Authenticator::establish(
+        &request.credentials,
+        &http,
+        &server,
+        tenant,
+        request.client_id.as_deref(),
+        &state,
+    )
+    .await
+    .map_err(OwnerError::Open)?;
     let api = Api::new(
         http,
         &server,

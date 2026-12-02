@@ -42,11 +42,20 @@ pub async fn run(context: &Context, command: OwnerCommand) -> Result<(), Failure
             let stored = owner.store_vault().await?;
             let passphrase = stored.passphrase.expose_secret();
             if context.json {
-                print_json(&json!({ "version": stored.version, "passphrase": passphrase }));
+                print_json(&json!({
+                    "version": stored.version,
+                    "passphrase": passphrase,
+                    "issuer": stored.issuer,
+                    "client_id": stored.client_id,
+                }));
             } else {
                 println!(
                     "owner vault v{} is on the server. Its passphrase, shown only now:",
                     stored.version
+                );
+                println!(
+                    "It pins the sign-in issuer {} and the client id {}.",
+                    stored.issuer, stored.client_id
                 );
                 println!();
                 println!("  {passphrase}");

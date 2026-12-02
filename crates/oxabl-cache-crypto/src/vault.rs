@@ -20,7 +20,10 @@ pub const MAX_VAULT_BYTES: usize = 64 * 1024;
 /// Words of a generated passphrase: about 77 bits from the 7776-word list.
 pub const PASSPHRASE_WORDS: usize = 6;
 const MAX_OWNER_KEYS: usize = 16;
-const FORMAT_VERSION: u64 = 1;
+/// Longest client id a vault pins, in bytes.
+pub const MAX_CLIENT_ID_BYTES: usize = 256;
+const FORMAT_VERSION: u64 = 2;
+const FIRST_FORMAT_VERSION: u64 = 1;
 const WORDS_COUNT: u16 = 7776;
 const WORDS: &str = include_str!("eff_large_wordlist.txt");
 
@@ -35,6 +38,21 @@ pub struct VaultContents {
     pub high_water: u64,
     /// The issuer join requests must have signed in at, as `[login] issuer` pins it.
     pub issuer: Option<String>,
+    /// The audience join requests must carry: the client id at the issuer, as `[login]
+    /// client_id` pins it. A version 1 vault means [`default_client_id`].
+    pub client_id: String,
+}
+
+/// The client id of a tenant that sets none: `oxabl-cache:<tenant>`.
+pub fn default_client_id(tenant: &TenantId) -> String {
+    format!("oxabl-cache:{}", tenant.to_text())
+}
+
+/// Whether `client_id` can be pinned: 1 to [`MAX_CLIENT_ID_BYTES`] printable ASCII characters.
+pub fn client_id_valid(client_id: &str) -> bool {
+    !client_id.is_empty()
+        && client_id.len() <= MAX_CLIENT_ID_BYTES
+        && client_id.bytes().all(|b| b.is_ascii_graphic())
 }
 
 impl std::fmt::Debug for VaultContents {
@@ -92,6 +110,9 @@ pub fn seal_vault(contents: &VaultContents, passphrase: &SecretString) -> Result
     if contents.owner_keys.is_empty() || contents.owner_keys.len() > MAX_OWNER_KEYS {
         return Err(Error::Limit("a vault pins 1 to 16 owner keys"));
     }
+    if !client_id_valid(&contents.client_id) {
+        return Err(Error::Identity("not a client id"));
+    }
     let identity = contents.identity.to_secret_string()?;
     let secret = identity.expose_secret();
     if !secret
@@ -107,6 +128,7 @@ pub fn seal_vault(contents: &VaultContents, passphrase: &SecretString) -> Result
         "owner_keys": contents.owner_keys.iter().map(|key| hex(key)).collect::<Vec<_>>(),
         "high_water": contents.high_water,
         "issuer": contents.issuer,
+        "client_id": contents.client_id,
     })
     .to_string();
     let rest = public
@@ -140,7 +162,8 @@ pub fn open_vault(bytes: &[u8], passphrase: &SecretString) -> Result<VaultConten
         Some(Value::String(text)) => Zeroizing::new(text),
         _ => return Err(invalid),
     };
-    if document.get("version").and_then(Value::as_u64) != Some(FORMAT_VERSION) {
+    let version = document.get("version").and_then(Value::as_u64);
+    if !matches!(version, Some(FIRST_FORMAT_VERSION | FORMAT_VERSION)) {
         return Err(invalid);
     }
     let text = |name: &str| document.get(name).and_then(Value::as_str);
@@ -168,6 +191,11 @@ pub fn open_vault(bytes: &[u8], passphrase: &SecretString) -> Result<VaultConten
         Some(Value::String(issuer)) if issuer.starts_with("https://") => Some(issuer.clone()),
         Some(_) => return Err(invalid),
     };
+    let client_id = match (version, document.get("client_id")) {
+        (Some(FIRST_FORMAT_VERSION), None) => default_client_id(&tenant),
+        (Some(FORMAT_VERSION), Some(Value::String(id))) if client_id_valid(id) => id.clone(),
+        _ => return Err(invalid),
+    };
     Ok(VaultContents {
         identity,
         tenant,
@@ -175,5 +203,6 @@ pub fn open_vault(bytes: &[u8], passphrase: &SecretString) -> Result<VaultConten
         owner_keys,
         high_water,
         issuer,
+        client_id,
     })
 }
