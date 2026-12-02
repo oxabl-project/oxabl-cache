@@ -366,7 +366,8 @@ async fn a_dedicated_issuer_works_without_a_required_claim_and_may_take_and_drop
     assert_eq!(restricted.status, 204, "{}", restricted.body);
     assert_eq!(
         listed(&env, DEDICATED).await["required_claim"],
-        json!({"claim": "hd"})
+        json!({"claim": "hd"}),
+        "the sign-in PUT stores the claim"
     );
     let refused = env.exchange(&proof(json!({}))).await;
     assert_eq!(
@@ -381,7 +382,11 @@ async fn a_dedicated_issuer_works_without_a_required_claim_and_may_take_and_drop
         "a dedicated issuer may drop its claim: {}",
         dropped.body
     );
-    assert_eq!(listed(&env, DEDICATED).await["required_claim"], Value::Null);
+    assert_eq!(
+        listed(&env, DEDICATED).await["required_claim"],
+        Value::Null,
+        "the null PUT removes it"
+    );
     let again = env.exchange(&proof(json!({}))).await;
     assert_eq!(again.status, 200, "{}", again.body);
 }

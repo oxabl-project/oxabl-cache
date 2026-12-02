@@ -257,6 +257,7 @@ async fn a_refused_redemption_leaves_the_invitation_unused() {
     let last = tampered.pop().expect("a character");
     tampered.push(if last == '0' { '1' } else { '0' });
     let globex = env.server.tenant("globex").await;
+    let other_pair = globex_sign_in(&invites, &globex.admin).await;
     let unpublished = key(Alg::Es256, "people-1");
     let other_issuer = {
         let other = key(Alg::Es256, "other-1");
@@ -303,7 +304,7 @@ async fn a_refused_redemption_leaves_the_invitation_unused() {
             "another tenant",
             globex.id.clone(),
             text.clone(),
-            invites.person("nora", 0),
+            other_pair,
         ),
         (
             "a token for another client id",
@@ -384,6 +385,28 @@ async fn a_refused_redemption_leaves_the_invitation_unused() {
         "a revoked invitation: {}",
         refused.body
     );
+}
+
+/// Gives a second tenant its own sign-in pair at `PEOPLE`, and returns a fresh token for
+/// it: only the tenant of the invitation then tells the two apart.
+async fn globex_sign_in(invites: &Invites, admin: &str) -> String {
+    let server = &invites.env.server;
+    let registered = server
+        .api(
+            admin,
+            "POST",
+            "/v1/tenant/oidc/issuers",
+            Some(&json!({"issuer": PEOPLE, "shape": "custom", "id_claims": ["sub"]})),
+        )
+        .await;
+    assert_eq!(registered.status, 201, "{}", registered.body);
+    let proof = invites.token("setup", "0oa-globex", json!({}), 0);
+    let body = json!({"issuer": PEOPLE, "client_id": "0oa-globex", "id_token": proof});
+    let set = server
+        .api(admin, "PUT", "/v1/tenant/sign-in", Some(&body))
+        .await;
+    assert_eq!(set.status, 204, "{}", set.body);
+    invites.token("nora", "0oa-globex", json!({}), 0)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
