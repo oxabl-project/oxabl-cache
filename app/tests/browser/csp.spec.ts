@@ -53,7 +53,7 @@ policyTest('every page carries the headers and the one nonce of its request', as
         expect(body).toContain(`<script type="module" src="/build/assets/app-`);
         expect(body).not.toMatch(new RegExp(`<script(?![^>]*nonce="${nonce}")[^>]*src=`));
         // Inertia's page data is an `application/json` data block, which the browser never runs.
-        const inlineScripts = (body.match(/<script\\b[^>]*>/g) ?? []).filter(
+        const inlineScripts = (body.match(/<script\b[^>]*>/g) ?? []).filter(
             (script) => !/\bsrc\s*=/.test(script) && !/\btype\s*=\s*["']?application\/json\b/i.test(script),
         );
         for (const script of inlineScripts) {
