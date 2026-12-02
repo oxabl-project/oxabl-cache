@@ -133,7 +133,10 @@ People can join with no hand-off when your identity provider puts them in a grou
    ```toml
    [login]
    issuer = "https://sso.example.com/realms/dev"
+   client_id = "<the client id at the issuer>"   # only when it is not oxabl-cache:<tenant>
    ```
+
+   An identity provider that generates client ids (Entra ID gives a GUID) needs the `client_id` line: the approver accepts only that audience. When the tenant changes its client id, `approve` stops and says so; update the line, commit it, and run `oxabl-cache owner vault` to re-pin the owner vault from the file.
 
 3. Run the approver with your owner identity, on a machine that stays on, or now and then:
 
