@@ -1,5 +1,6 @@
 //! Deleting caches and tenants: a tombstone at once, removal in batches by the GC leader.
 
+use crate::domain::oidc::{AudiencePair, default_audience};
 use crate::domain::principal::Caller;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
@@ -45,15 +46,25 @@ where
     /// Deletes a tenant and every cache of it (an operator action). Its credentials
     /// stop working and its caches are `NotFound` at once; the garbage collector
     /// removes bytes and rows after the grace. A tenant already deleted is `NotFound`.
+    /// The client ids its issuers accepted stay reserved, for no tenant.
     pub async fn delete_tenant(&self, tenant: TenantId) -> Result<()> {
         let now = self.now();
         self.meta
             .transact(move |tx| {
-                if tx.tombstone_tenant(&tenant, now)? {
-                    Ok(())
-                } else {
-                    Err(Error::NotFound)
+                if !tx.tombstone_tenant(&tenant, now)? {
+                    return Err(Error::NotFound);
                 }
+                let default = default_audience(&tenant);
+                for issuer in tx.issuers_of(&tenant)? {
+                    for audience in issuer.audiences.into_iter().filter(|a| *a != default) {
+                        let pair = AudiencePair {
+                            issuer: issuer.url.clone(),
+                            audience,
+                        };
+                        tx.release_audience(&tenant, &pair, None, now)?;
+                    }
+                }
+                Ok(())
             })
             .await
     }

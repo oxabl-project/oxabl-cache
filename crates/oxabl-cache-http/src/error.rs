@@ -93,11 +93,15 @@ impl From<Error> for ApiError {
                     Conflict::PackChanged => "pack_changed",
                     Conflict::PackIncomplete => "pack_incomplete",
                     Conflict::LastOperatorToken => "last_operator_token",
+                    Conflict::AudienceHeld => "audience_held",
                     Conflict::VaultVersion { .. } => "vault_version",
                 };
                 let message = match kind {
                     Conflict::VaultVersion { current } => {
                         format!("the vault is at version {current}")
+                    }
+                    Conflict::AudienceHeld => {
+                        "another tenant holds or has reserved the issuer and client id".to_owned()
                     }
                     _ => reason.to_owned(),
                 };

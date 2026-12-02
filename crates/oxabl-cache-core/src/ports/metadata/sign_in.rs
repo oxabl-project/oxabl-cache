@@ -1,6 +1,6 @@
 //! How people sign in: access policies and the tenant's sign-in issuer.
 
-use crate::domain::oidc::AccessPolicy;
+use crate::domain::oidc::{AccessPolicy, SignIn};
 use crate::error::Result;
 use crate::ids::TenantId;
 
@@ -14,8 +14,9 @@ pub trait SignInTx {
     fn access_policies_of(&self, tenant: &TenantId) -> Result<Vec<AccessPolicy>>;
     /// Deletes an access policy; `false` if it does not exist.
     fn delete_access_policy(&mut self, tenant: &TenantId, name: &str) -> Result<bool>;
-    /// Sets or clears the issuer people of the tenant sign in with.
-    fn set_sign_in_issuer(&mut self, tenant: &TenantId, issuer: Option<&str>) -> Result<()>;
-    /// The issuer people of the tenant sign in with.
-    fn sign_in_issuer(&self, tenant: &TenantId) -> Result<Option<String>>;
+    /// Sets or clears the issuer and client id people of the tenant sign in with.
+    fn set_sign_in(&mut self, tenant: &TenantId, sign_in: Option<&SignIn>) -> Result<()>;
+    /// The issuer and client id people of the tenant sign in with. A sign-in a release
+    /// before client ids wrote has the tenant's default audience as its client id.
+    fn sign_in(&self, tenant: &TenantId) -> Result<Option<SignIn>>;
 }

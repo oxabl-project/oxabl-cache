@@ -2,7 +2,7 @@
 
 use super::SqliteTx;
 use crate::db::{DbResult, RowExt};
-use oxabl_cache_core::domain::oidc::{AccessPolicy, ClaimCondition};
+use oxabl_cache_core::domain::oidc::{AccessPolicy, ClaimCondition, SignIn, default_audience};
 use oxabl_cache_core::domain::scope::{Grant, ScopeSet};
 use oxabl_cache_core::ids::{CacheId, TenantId};
 use oxabl_cache_core::ports::metadata::SignInTx;
@@ -145,15 +145,16 @@ impl SignInTx for SqliteTx<'_> {
         Ok(changed == 1)
     }
 
-    fn set_sign_in_issuer(&mut self, tenant: &TenantId, issuer: Option<&str>) -> Result<()> {
+    fn set_sign_in(&mut self, tenant: &TenantId, sign_in: Option<&SignIn>) -> Result<()> {
         let tenant = tenant.as_bytes().as_slice();
-        match issuer {
-            Some(issuer) => self
+        match sign_in {
+            Some(sign_in) => self
                 .conn
                 .execute(
-                    "INSERT INTO tenant_sign_in (tenant_id, issuer) VALUES (?1, ?2)
-                     ON CONFLICT (tenant_id) DO UPDATE SET issuer = excluded.issuer",
-                    params![tenant, issuer],
+                    "INSERT INTO tenant_sign_in (tenant_id, issuer, client_id) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (tenant_id) DO UPDATE
+                     SET issuer = excluded.issuer, client_id = excluded.client_id",
+                    params![tenant, sign_in.issuer, sign_in.client_id],
                 )
                 .db()?,
             None => self
@@ -164,12 +165,19 @@ impl SignInTx for SqliteTx<'_> {
         Ok(())
     }
 
-    fn sign_in_issuer(&self, tenant: &TenantId) -> Result<Option<String>> {
-        self.conn
-            .prepare_cached("SELECT issuer FROM tenant_sign_in WHERE tenant_id = ?1")
+    fn sign_in(&self, tenant: &TenantId) -> Result<Option<SignIn>> {
+        let found: Option<(String, Option<String>)> = self
+            .conn
+            .prepare_cached("SELECT issuer, client_id FROM tenant_sign_in WHERE tenant_id = ?1")
             .db()?
-            .query_row([tenant.as_bytes().as_slice()], |row| row.get(0))
+            .query_row([tenant.as_bytes().as_slice()], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .optional()
-            .db()
+            .db()?;
+        Ok(found.map(|(issuer, client_id)| SignIn {
+            issuer,
+            client_id: client_id.unwrap_or_else(|| default_audience(tenant)),
+        }))
     }
 }

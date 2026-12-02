@@ -2,12 +2,13 @@
 //! administrators, named by the IdP.
 
 use crate::config::AdminRule;
-use crate::domain::oidc::{Issuer, IssuerShape};
+use crate::domain::oidc::{Issuer, IssuerShape, SignIn, default_audience};
 use crate::domain::tenant::{Tenant, TenantStatus};
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::ids::TenantId;
 use crate::ports::{Clock, MetadataStore, ObjectStore, PackAssembler, VerifiedIdentity};
+use crate::usecases::oidc_rules::check_issuer_url;
 
 /// Requests per second and burst of the single tenant.
 const RATE: u32 = 200;
@@ -28,6 +29,9 @@ where
         let Some(single) = self.config.single_tenant.clone() else {
             return Ok(None);
         };
+        if let Some(rule) = &single.admin {
+            check_issuer_url(&rule.issuer)?;
+        }
         let now = self.now();
         let id = self
             .meta
@@ -62,11 +66,16 @@ where
                             url: rule.issuer.clone(),
                             shape: IssuerShape::Custom,
                             id_claims: vec!["sub".to_owned()],
+                            audiences: vec![default_audience(&id)],
                             created_at: now,
                         })?;
                     }
-                    if tx.sign_in_issuer(&id)?.is_none() {
-                        tx.set_sign_in_issuer(&id, Some(&rule.issuer))?;
+                    if tx.sign_in(&id)?.is_none() {
+                        let sign_in = SignIn {
+                            issuer: rule.issuer.clone(),
+                            client_id: default_audience(&id),
+                        };
+                        tx.set_sign_in(&id, Some(&sign_in))?;
                     }
                 }
                 Ok(id)

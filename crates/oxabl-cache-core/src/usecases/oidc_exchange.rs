@@ -59,8 +59,7 @@ where
         if issuers.is_empty() {
             return Err(Error::Unauthenticated);
         }
-        let urls: Vec<String> = issuers.into_iter().map(|issuer| issuer.url).collect();
-        let identity = verifier.verify(&tenant, &urls, id_token).await?;
+        let identity = verifier.verify(&issuers, id_token).await?;
         let key = self.config.claim_key.clone();
         let admin = self.admin_rule_matches(tenant, &identity);
         let label = identity.label().to_owned();
