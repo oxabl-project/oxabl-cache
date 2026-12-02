@@ -2407,6 +2407,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxabl-cache-app-browser-world"
+version = "0.0.1"
+dependencies = [
+ "age",
+ "base64 0.22.1",
+ "oxabl-cache-crypto",
+ "oxabl-cache-e2e",
+ "oxabl-cache-format",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "oxabl-cache-cli"
 version = "0.3.0"
 dependencies = [
