@@ -1,9 +1,6 @@
 //! The audience across the CLI: people sign in, join and are approved with a client id that
 //! is not `oxabl-cache:<tenant>` (an identity provider that generates GUID client ids), and the
 //! owner re-pins when the tenant changes it.
-//!
-//! The tests that set a client id on the server need the server's per-issuer audiences (a
-//! `PUT /v1/tenant/sign-in` that takes `client_id` and a proving `id_token`).
 
 use std::fs;
 
@@ -152,7 +149,6 @@ async fn a_client_id_that_cannot_be_pinned_is_refused_at_once() {
     assert_eq!(got.status, 404, "nothing was stored");
 }
 
-/// Needs the server's per-issuer audiences.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn people_sign_in_and_join_with_a_guid_client_id_and_the_owner_approves_them() {
     if !netns::enter(&[ADDRESS]) {
@@ -234,7 +230,6 @@ async fn people_sign_in_and_join_with_a_guid_client_id_and_the_owner_approves_th
     assert_eq!(status["principal"]["role"], "reader", "{status}");
 }
 
-/// Needs the server's per-issuer audiences.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn after_the_client_id_changes_approve_refuses_until_the_owner_re_pins_from_cache_toml() {
     if !netns::enter(&[ADDRESS]) {
@@ -292,18 +287,9 @@ async fn approve_refuses_while_cache_toml_pins_a_client_id_the_server_does_not_n
     if !netns::enter(&[ADDRESS]) {
         return;
     }
-    let env = Joining::start().await;
-    let set = env
-        .world
-        .server
-        .api(
-            &env.world.tenant_admin,
-            "PUT",
-            "/v1/tenant/sign-in",
-            Some(&json!({"issuer": env.issuer})),
-        )
-        .await;
-    assert_eq!(set.status, 204, "{}", set.body);
+    let mut env = Joining::start().await;
+    let default = env.audience();
+    env.set_client_id(&default).await;
     env.pin(Some(GUID));
     let (_alice, filed) = env.join("alice", "/oxabl-readers").await;
     assert_eq!(filed.status, 201, "{}", filed.body);
