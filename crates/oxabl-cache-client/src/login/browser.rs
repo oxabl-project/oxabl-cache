@@ -149,7 +149,7 @@ pub(super) async fn sign_in(
         ])
         .send()
         .await
-        .map_err(|_| LoginError::Unreachable)?;
+        .map_err(|e| LoginError::unreachable(&e))?;
     if !response.status().is_success() {
         return Err(LoginError::Protocol("the issuer refused the code"));
     }

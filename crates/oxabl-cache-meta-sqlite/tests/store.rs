@@ -2,6 +2,7 @@
 
 use oxabl_cache_core::Error;
 use oxabl_cache_core::domain::cache::Cache;
+use oxabl_cache_core::domain::oidc::SignIn;
 use oxabl_cache_core::domain::pack::{Pack, PackState};
 use oxabl_cache_core::domain::segment::{Segment, SegmentKind};
 use oxabl_cache_core::domain::tenant::{Tenant, TenantStatus};
@@ -222,4 +223,73 @@ async fn the_database_runs_in_wal_mode() {
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .expect("mode");
     assert_eq!(mode, "wal");
+}
+
+/// The schema of the release before per-issuer audiences.
+const BEFORE_AUDIENCES: [&str; 7] = [
+    include_str!("../schema/0001_init.sql"),
+    include_str!("../schema/0002_operator_tokens.sql"),
+    include_str!("../schema/0003_oidc.sql"),
+    include_str!("../schema/0004_gc_leader.sql"),
+    include_str!("../schema/0005_tombstones.sql"),
+    include_str!("../schema/0006_telemetry.sql"),
+    include_str!("../schema/0007_sign_in.sql"),
+];
+
+#[tokio::test]
+async fn an_upgrade_stores_the_default_audience_of_every_issuer_and_sign_in() {
+    let dir = Scratch::new();
+    let tenant = TenantId::random();
+    let issuer = "https://sso.example.com/realms/dev";
+    let raw = rusqlite::Connection::open(dir.db()).expect("raw");
+    raw.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+    )
+    .expect("migrations table");
+    for (index, sql) in BEFORE_AUDIENCES.iter().enumerate() {
+        raw.execute_batch(sql).expect("old schema");
+        raw.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
+            [index as i64 + 1],
+        )
+        .expect("old version");
+    }
+    let id = tenant.as_bytes().as_slice();
+    raw.execute(
+        "INSERT INTO tenants (tenant_id, name, status, rate, burst, created_at)
+         VALUES (?1, 'acme', 0, 50, 200, 1)",
+        [id],
+    )
+    .expect("tenant");
+    raw.execute(
+        "INSERT INTO oidc_issuers (tenant_id, issuer, shape, created_at) VALUES (?1, ?2, 2, 1)",
+        rusqlite::params![id, issuer],
+    )
+    .expect("issuer");
+    raw.execute(
+        "INSERT INTO tenant_sign_in (tenant_id, issuer) VALUES (?1, ?2)",
+        rusqlite::params![id, issuer],
+    )
+    .expect("sign-in");
+    drop(raw);
+
+    let store = SqliteStore::open(&dir.db()).expect("upgrade");
+    let (found, sign_in) = store
+        .read(move |tx| Ok((tx.issuer(&tenant, issuer)?, tx.sign_in(&tenant)?)))
+        .await
+        .expect("read");
+    let default = format!("oxabl-cache:{tenant}");
+    assert_eq!(
+        found.expect("the issuer survives").audiences,
+        vec![default.clone()],
+        "the issuer accepts the default audience, stored"
+    );
+    assert_eq!(
+        sign_in,
+        Some(SignIn {
+            issuer: issuer.to_owned(),
+            client_id: default
+        }),
+        "the sign-in's client id is the audience it required before"
+    );
 }

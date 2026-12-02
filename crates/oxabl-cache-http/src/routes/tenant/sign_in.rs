@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use oxabl_cache_core::domain::oidc::AccessPolicy;
 use oxabl_cache_core::domain::scope::Grant;
-use oxabl_cache_core::usecases::AccessPolicySpec;
+use oxabl_cache_core::usecases::{AccessPolicySpec, SignInSpec};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -43,6 +43,8 @@ struct PolicyName {
 #[serde(deny_unknown_fields)]
 struct SignInBody {
     issuer: String,
+    client_id: String,
+    id_token: String,
 }
 
 fn access_policy_json(policy: &AccessPolicy) -> Value {
@@ -142,14 +144,22 @@ pub(crate) async fn get_sign_in<B: Backend>(
     ))
 }
 
+/// Sets the sign-in issuer and client id; `id_token` is a fresh ID token of the issuer
+/// for that client id, which proves the tenant owns the registration.
 pub(crate) async fn put_sign_in<B: Backend>(
     State(app): State<Arc<App<B>>>,
     auth: Authed,
     body: Body,
 ) -> Result<Response, ApiError> {
+    auth.caller.require_tenant_admin()?;
     let body: SignInBody = read_json(body).await?;
+    let spec = SignInSpec {
+        issuer: body.issuer,
+        client_id: body.client_id,
+        id_token: body.id_token,
+    };
     app.engine
-        .set_sign_in_issuer(&auth.caller, Some(body.issuer))
+        .set_sign_in(&auth.caller, &app.verifier, spec)
         .await?;
     Ok(empty(StatusCode::NO_CONTENT))
 }
@@ -158,6 +168,6 @@ pub(crate) async fn delete_sign_in<B: Backend>(
     State(app): State<Arc<App<B>>>,
     auth: Authed,
 ) -> Result<Response, ApiError> {
-    app.engine.set_sign_in_issuer(&auth.caller, None).await?;
+    app.engine.clear_sign_in(&auth.caller).await?;
     Ok(empty(StatusCode::NO_CONTENT))
 }

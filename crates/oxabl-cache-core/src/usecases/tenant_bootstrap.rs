@@ -1,6 +1,6 @@
 //! The first human administrator of a tenant, named by an operator.
 
-use crate::domain::oidc::{Issuer, IssuerShape};
+use crate::domain::oidc::{Issuer, IssuerShape, default_audience};
 use crate::domain::scope::{Grant, Scope, ScopeSet};
 use crate::domain::tenant::TenantStatus;
 use crate::engine::Engine;
@@ -9,6 +9,7 @@ use crate::ids::{PrincipalId, TenantId};
 use crate::ports::TxScope;
 use crate::ports::metadata::User;
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler};
+use crate::usecases::oidc_rules::check_issuer_url;
 
 const SUBJECT_CLAIM: &str = "sub";
 
@@ -35,12 +36,7 @@ where
                 "a subject is 1 to 512 printable characters",
             ));
         }
-        if issuer.is_empty() || issuer.len() > 2048 || !issuer.bytes().all(|b| b.is_ascii_graphic())
-        {
-            return Err(Error::bad_request(
-                "the issuer is a URL of printable characters",
-            ));
-        }
+        check_issuer_url(&issuer)?;
         let (url, known) = (issuer.clone(), tenant);
         let registered = self
             .meta
@@ -65,6 +61,7 @@ where
                         url: issuer.clone(),
                         shape: IssuerShape::Custom,
                         id_claims: vec![SUBJECT_CLAIM.to_owned()],
+                        audiences: vec![default_audience(&tenant)],
                         created_at: now,
                     })?;
                 }

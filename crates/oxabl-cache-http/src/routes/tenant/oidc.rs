@@ -60,6 +60,7 @@ fn issuer_json(issuer: &Issuer) -> Value {
         "issuer": issuer.url,
         "shape": issuer.shape.name(),
         "id_claims": issuer.id_claim_sets(),
+        "audiences": issuer.audiences,
         "created_at": issuer.created_at,
     })
 }

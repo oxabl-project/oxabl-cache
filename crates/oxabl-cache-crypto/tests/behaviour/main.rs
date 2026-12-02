@@ -15,3 +15,4 @@ mod segments;
 mod support;
 mod telemetry;
 mod trust;
+mod vaults;

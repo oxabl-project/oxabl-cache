@@ -17,6 +17,7 @@ fn login_failure(error: oxabl_cache_client::LoginError) -> Failure {
 pub async fn run(context: &Context, args: LoginArgs) -> Result<(), Failure> {
     let config = context.session_config()?;
     let login = DeviceLogin::for_repo(&config, args.issuer.as_deref(), args.client_id.as_deref())
+        .await
         .map_err(login_failure)?;
     let challenge = login.begin().await.map_err(login_failure)?;
     eprintln!(

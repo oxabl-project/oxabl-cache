@@ -121,6 +121,13 @@ impl RepoFile {
             login: raw
                 .login
                 .map(|login| {
+                    if login
+                        .client_id
+                        .as_deref()
+                        .is_some_and(|id| !oxabl_cache_crypto::vault::client_id_valid(id))
+                    {
+                        return Err(ConfigError::Invalid("login.client_id"));
+                    }
                     Ok::<_, ConfigError>(LoginPins {
                         issuer: Url::parse(&login.issuer)
                             .map_err(|_| ConfigError::Invalid("login.issuer"))?,

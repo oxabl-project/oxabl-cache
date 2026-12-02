@@ -61,6 +61,7 @@ impl World {
             owner_keys: vec![self.owner.signing_public()],
             high_water: 0,
             issuer: issuer.map(str::to_owned),
+            client_id: format!("oxabl-cache:{}", self.tenant.to_text()),
         };
         seal_vault(&contents, &SecretString::from(PASSPHRASE.to_owned())).expect("sealed")
     }
@@ -158,6 +159,10 @@ fn a_vault_opens_only_with_its_passphrase_and_its_summary_holds_no_secret() {
     let summary: Value = serde_json::from_str(&summary).expect("json");
     assert_eq!(summary["cache"], world.cache.to_text());
     assert_eq!(summary["issuer"], ISSUER);
+    assert_eq!(
+        summary["client_id"],
+        format!("oxabl-cache:{}", world.tenant.to_text())
+    );
     assert_eq!(summary["high_water"], 0);
 }
 
@@ -454,6 +459,7 @@ fn a_vault_document_this_version_does_not_know_opens_nothing() {
         open(sealed_document(&world, |_| {})),
         "the well-formed document opens"
     );
+    assert!(!open(sealed_document(&world, |d| d["version"] = json!(3))));
     assert!(!open(sealed_document(&world, |d| d["version"] = json!(2))));
     assert!(!open(
         sealed_document(&world, |d| d["issuer"] = json!("http://sso.example.test"))
@@ -474,6 +480,7 @@ fn a_new_owner_opens_its_vault_and_its_first_roster_verifies() {
         &world.cache.to_text(),
         ISSUER,
         "founder",
+        None,
     )
     .expect("created");
     let vault = Vault::open(&created.vault, created.passphrase.clone()).expect("opens");
@@ -487,4 +494,123 @@ fn a_new_owner_opens_its_vault_and_its_first_roster_verifies() {
     assert_eq!(roster["members"][0]["role"], "owner");
     assert_eq!(roster["members"][0]["label"], "founder");
     assert!(Vault::open(&created.vault, PASSPHRASE.to_owned()).is_err());
+}
+
+const GUID: &str = "3f2c1d4e-8a7b-4c6d-9e0f-1a2b3c4d5e6f";
+const OTHER_GUID: &str = "7b1e9a20-55c3-4d8e-a1f4-0c9d8e7f6a5b";
+
+fn first_decision(vault: &Vault, world: &World, audience: &str) -> (String, Option<String>) {
+    let requests =
+        json!([world.request("j_1", "dave", &world.idp, |c| c["aud"] = json!(audience))])
+            .to_string();
+    let approval = vault
+        .approve(
+            &world.roster,
+            &world.jwks(),
+            &requests,
+            &rule("reader"),
+            "[]",
+            NOW,
+        )
+        .expect("runs");
+    let (_, decision, reason) = decisions(&approval.outcomes).remove(0);
+    (decision, reason)
+}
+
+#[test]
+fn a_version_1_vault_approves_the_default_audience_and_refuses_a_guid() {
+    let world = World::new();
+    let sealed = sealed_document(&world, |d| d["version"] = json!(1));
+    let vault = Vault::open(&sealed, PASSPHRASE.to_owned()).expect("a version 1 vault opens");
+    let default = format!("oxabl-cache:{}", world.tenant.to_text());
+    let summary: Value = serde_json::from_str(&vault.summary()).expect("json");
+    assert_eq!(summary["client_id"], default);
+    assert_eq!(first_decision(&vault, &world, &default).0, "approved");
+    assert_eq!(first_decision(&vault, &world, GUID).0, "rejected");
+}
+
+#[test]
+fn a_repinned_vault_approves_the_new_client_id_and_keeps_its_owner_keys_and_high_water_mark() {
+    let world = World::new();
+    let mut vault = world.vault();
+    vault.advance(1).expect("advances");
+    let default = format!("oxabl-cache:{}", world.tenant.to_text());
+    assert_eq!(first_decision(&vault, &world, GUID).0, "rejected");
+
+    let sealed = vault.repin(&format!("{ISSUER}/"), GUID).expect("repins");
+    let reopened = Vault::open(&sealed, PASSPHRASE.to_owned()).expect("same passphrase");
+    for open in [&vault, &reopened] {
+        let summary: Value = serde_json::from_str(&open.summary()).expect("json");
+        assert_eq!(summary["client_id"], GUID);
+        assert_eq!(summary["issuer"], ISSUER, "a trailing slash is dropped");
+        assert_eq!(summary["high_water"], 1);
+        assert_eq!(
+            summary["owner_keys"],
+            json!([hex(&world.owner.signing_public())])
+        );
+        assert_eq!(summary["signing_key"], hex(&world.owner.signing_public()));
+        assert_eq!(first_decision(open, &world, GUID).0, "approved");
+        assert_eq!(first_decision(open, &world, OTHER_GUID).0, "rejected");
+        assert_eq!(first_decision(open, &world, &default).0, "rejected");
+    }
+    assert!(
+        reopened.verify_roster(&world.roster).is_ok(),
+        "the owner keys still pin the roster"
+    );
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn a_repin_with_a_bad_issuer_or_client_id_changes_nothing() {
+    let world = World::new();
+    let mut vault = world.vault();
+    let default = format!("oxabl-cache:{}", world.tenant.to_text());
+    let long = "a".repeat(257);
+    let attempts = [
+        ("http://sso.example.test", GUID),
+        ("sso.example.test", GUID),
+        ("https://", GUID),
+        (ISSUER, ""),
+        (ISSUER, "has space"),
+        (ISSUER, "new\nline"),
+        (ISSUER, long.as_str()),
+    ];
+    for (issuer, client_id) in attempts {
+        assert!(
+            vault.repin(issuer, client_id).is_err(),
+            "{issuer} {client_id:?}"
+        );
+    }
+    let summary: Value = serde_json::from_str(&vault.summary()).expect("json");
+    assert_eq!(summary["client_id"], default);
+    assert_eq!(summary["issuer"], ISSUER);
+}
+
+#[test]
+fn a_new_owner_can_pin_a_client_id_from_the_start() {
+    let world = World::new();
+    let created = oxabl_cache_web_crypto::create_owner(
+        &world.tenant.to_text(),
+        &world.cache.to_text(),
+        ISSUER,
+        "founder",
+        Some(GUID),
+    )
+    .expect("created");
+    let vault = Vault::open(&created.vault, created.passphrase.clone()).expect("opens");
+    let summary: Value = serde_json::from_str(&vault.summary()).expect("json");
+    assert_eq!(summary["client_id"], GUID);
+    assert!(
+        oxabl_cache_web_crypto::create_owner(
+            &world.tenant.to_text(),
+            &world.cache.to_text(),
+            ISSUER,
+            "founder",
+            Some("has space"),
+        )
+        .is_err()
+    );
 }

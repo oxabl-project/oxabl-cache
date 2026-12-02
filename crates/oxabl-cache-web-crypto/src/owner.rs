@@ -4,7 +4,9 @@ use oxabl_cache_crypto::id_token::KeySet;
 use oxabl_cache_crypto::join::{
     ApprovalRule, JoinDecision, JoinRequest, JoinScope, MAX_PER_PASS, plan_admissions,
 };
-use oxabl_cache_crypto::vault::{VaultContents, generate_passphrase, open_vault, seal_vault};
+use oxabl_cache_crypto::vault::{
+    VaultContents, client_id_valid, default_client_id, generate_passphrase, open_vault, seal_vault,
+};
 use oxabl_cache_crypto::{
     ExposeSecret, Identity, MemberEntry, RosterDraft, RosterPins, SecretString, VerifiedRoster,
 };
@@ -14,6 +16,7 @@ use serde_json::{Value, json};
 /// Largest request list or rule list read, in bytes.
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
 const MAX_RULES: usize = 64;
+const MAX_ISSUER_BYTES: usize = 512;
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -89,7 +92,8 @@ impl Vault {
     }
 
     /// The public part as JSON: tenant, cache, pinned owner keys (hex), the owner's own signing
-    /// key, the issuer and the high-water mark.
+    /// key, the issuer, the client id (the audience join requests must carry) and the
+    /// high-water mark.
     pub fn summary(&self) -> String {
         json!({
             "tenant": self.contents.tenant.to_text(),
@@ -97,6 +101,7 @@ impl Vault {
             "owner_keys": self.contents.owner_keys.iter().map(|k| hex(k)).collect::<Vec<_>>(),
             "signing_key": hex(&self.contents.identity.signing_public()),
             "issuer": self.contents.issuer,
+            "client_id": self.contents.client_id,
             "high_water": self.contents.high_water,
         })
         .to_string()
@@ -154,11 +159,10 @@ impl Vault {
         let requests = parse_requests(requests)?;
         let rules = parse_rules(rules)?;
         let chosen = parse_chosen(chosen)?;
-        let tenant = self.contents.tenant.to_text();
         let scope = JoinScope {
             keys: &keys,
             issuer: issuer.trim_end_matches('/'),
-            tenant: &tenant,
+            audience: &self.contents.client_id,
             cache: &self.contents.cache,
             now,
         };
@@ -187,6 +191,24 @@ impl Vault {
         })
     }
 
+    /// Pins another sign-in issuer and client id, and returns the vault sealed again under the
+    /// same passphrase, with the owner keys and the high-water mark kept. `issuer` is an
+    /// `https://` URL and `client_id` printable; the caller takes both from the owner (a
+    /// `cache.toml` or the IdP console), never from the server. A refused issuer or client id
+    /// changes nothing.
+    pub fn repin(&mut self, issuer: &str, client_id: &str) -> Result<Vec<u8>, String> {
+        let issuer = issuer.trim_end_matches('/');
+        if !issuer_valid(issuer) {
+            return Err("the issuer is an https URL".to_owned());
+        }
+        if !client_id_valid(client_id) {
+            return Err("the client id is 1 to 256 printable characters".to_owned());
+        }
+        self.contents.issuer = Some(issuer.to_owned());
+        self.contents.client_id = client_id.to_owned();
+        seal_vault(&self.contents, &self.passphrase).map_err(|e| e.to_string())
+    }
+
     /// Raises the high-water mark to `version` once the server accepted that roster, and
     /// returns the vault sealed again under the same passphrase. A lower version is refused.
     pub fn advance(&mut self, version: u64) -> Result<Vec<u8>, String> {
@@ -196,6 +218,13 @@ impl Vault {
         self.contents.high_water = version;
         seal_vault(&self.contents, &self.passphrase).map_err(|e| e.to_string())
     }
+}
+
+fn issuer_valid(issuer: &str) -> bool {
+    issuer.starts_with("https://")
+        && issuer.len() > "https://".len()
+        && issuer.len() <= MAX_ISSUER_BYTES
+        && issuer.bytes().all(|b| b.is_ascii_graphic())
 }
 
 fn parse_requests(text: &str) -> Result<Vec<JoinRequest>, String> {
@@ -280,18 +309,23 @@ impl std::fmt::Debug for NewOwner {
 }
 
 /// Makes an owner identity for the cache, signs roster version 1 with it as the only member
-/// (label `label`), and seals it in a vault under a new passphrase that pins its own key and
-/// `issuer`.
+/// (label `label`), and seals it in a vault under a new passphrase that pins its own key,
+/// `issuer` and `client_id` (default `oxabl-cache:<tenant>`).
 pub fn create_owner(
     tenant: &str,
     cache: &str,
     issuer: &str,
     label: &str,
+    client_id: Option<&str>,
 ) -> Result<NewOwner, String> {
     let tenant = TenantId::from_text(tenant).map_err(|e| e.to_string())?;
     let cache = CacheId::from_text(cache).map_err(|e| e.to_string())?;
-    if !issuer.starts_with("https://") {
+    if !issuer_valid(issuer.trim_end_matches('/')) {
         return Err("the issuer is an https URL".to_owned());
+    }
+    let client_id = client_id.map_or_else(|| default_client_id(&tenant), str::to_owned);
+    if !client_id_valid(&client_id) {
+        return Err("the client id is 1 to 256 printable characters".to_owned());
     }
     let identity = Identity::generate().map_err(|e| e.to_string())?;
     let descriptor = identity.descriptor().map_err(|e| e.to_string())?;
@@ -308,6 +342,7 @@ pub fn create_owner(
         cache,
         high_water: 1,
         issuer: Some(issuer.trim_end_matches('/').to_owned()),
+        client_id,
     };
     let passphrase = generate_passphrase().map_err(|e| e.to_string())?;
     let vault = seal_vault(&contents, &passphrase).map_err(|e| e.to_string())?;

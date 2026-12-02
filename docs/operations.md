@@ -47,6 +47,9 @@ publish.
   keeps working during the rollout. Destructive schema steps ship one release later. A server
   refuses a database that a newer release wrote ("database schema version N is newer than this
   release knows"), so roll back the binary together with a database backup, never alone.
+  The release that brings per-issuer audiences stores the audiences of every issuer; register
+  issuers and change the sign-in only once every node runs it, because a node of the previous
+  release registers an issuer without its stored default audience.
 
 ## Configuration
 
@@ -149,7 +152,7 @@ format = "json"
 it, creating a workload policy answers 501 `not_configured`, while the OIDC exchange
 still opens human sessions.
 
-`[tenancy] mode = "single"` is for a self-hosted installation with one tenant. `init` and every start create the tenant named `name` when it does not exist, and, with `admin_issuer` and `admin_value`, register that issuer for the tenant and make it the sign-in issuer when none is set; running them again changes nothing. The sign-in and `GET /v1/auth/login-config` then need no tenant id. A person whose token from `admin_issuer` carries `admin_value` in `admin_claim` (a scalar claim, or a member of an array claim such as `groups`) is registered at first sign-in and gets `tenant:admin` for that sign-in; out of the group, the next sign-in gets no administration. No tenant admin token is minted. `name` and `admin_*` are refused in multi-tenant mode, and `admin_issuer` and `admin_value` go together.
+`[tenancy] mode = "single"` is for a self-hosted installation with one tenant. `init` and every start create the tenant named `name` when it does not exist, and, with `admin_issuer` and `admin_value`, register that issuer for the tenant and make it the sign-in issuer when none is set, with the tenant's default audience `oxabl-cache:<tenant id>` as its client id; running them again changes nothing. An IdP that generates its own client ids (Entra ID, Okta, Auth0) needs the tenant's client id set afterwards with `PUT /v1/tenant/sign-in` (protocol.md), which takes a fresh ID token for it. The Entra ID `common` and `organizations` issuers are refused as `admin_issuer`, as everywhere: name the issuer of your Entra tenant, `https://login.microsoftonline.com/<tenant id>/v2.0`. The sign-in and `GET /v1/auth/login-config` then need no tenant id. A person whose token from `admin_issuer` carries `admin_value` in `admin_claim` (a scalar claim, or a member of an array claim such as `groups`) is registered at first sign-in and gets `tenant:admin` for that sign-in; out of the group, the next sign-in gets no administration. No tenant admin token is minted. `name` and `admin_*` are refused in multi-tenant mode, and `admin_issuer` and `admin_value` go together.
 
 `[dashboard]` serves the web dashboard under `/app/` on the public listener. The server reads every file of `dir` once at start and refuses to start when `dir` has no `index.html`, holds a symbolic link, a file of an unknown type, more than 4,096 files or more than 64 MiB, or nests deeper than 8 levels. Every answer under `/app/` carries `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' <connect_src>; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'`, with `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin` and HSTS. `connect_src` lists the https origins (no path) of the issuers people sign in with, because the page exchanges its authorization code at the issuer's token endpoint. An owner who unlocks the owner key in the dashboard also needs the origin of the issuer's key set (`jwks_uri` in its discovery document) in the list when it differs from the issuer's origin, because the page reads the keys itself to check each join request. Files under `_astro/` have content-hashed names and are cached for a year; everything else is `no-cache`.
 
@@ -648,6 +651,7 @@ fetch.
 | `the cache server refused the credentials` | The token is wrong, expired or revoked, or the session ended. | Renew it ("Renewing tokens"), or run `login` again. |
 | `the cache does not exist or is not granted` | The cache id in `.oxabl/cache.toml` is wrong, or the token holds no grant on that cache. | Check the id. Make a token that names the cache. |
 | `the cache server is unreachable` | The server is down, the `server` URL is wrong, or the network or TLS failed. | `curl -i <server>/v1/health` answers 204 when it is up. For a private CA, pass `--ca-file`. |
+| `the identity provider is unreachable: <reason>` | `login` or `join` could not reach the issuer (or, for `join`, the cache server). The reason names the URL and the transport error. A `tunnel error` means the request went through the proxy in `HTTPS_PROXY` or `ALL_PROXY`, and the proxy failed. | Check the issuer URL. For a private CA, pass `--ca-file`. If the proxy cannot reach the issuer, add the issuer's host to `NO_PROXY`. |
 | `the server URL must be https, or http on a loopback address` | `server` is plain `http` for a non-loopback host. | Use `https`. |
 
 ### The repository's pins and the roster

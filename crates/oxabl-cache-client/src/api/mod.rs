@@ -105,6 +105,11 @@ impl Api {
         }
     }
 
+    /// The server's base URL, without a trailing slash.
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
     fn url(&self, suffix: &str) -> String {
         format!("{}{suffix}", self.base)
     }

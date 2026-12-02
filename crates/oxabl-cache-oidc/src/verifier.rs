@@ -4,9 +4,9 @@ use crate::fetch::Fetcher;
 use crate::jwk::Jwk;
 use crate::keyset::{KeySets, fetch_keys};
 use crate::settings::OidcSettings;
-use crate::token::{self, claims_hold, member_claims, scalar_claims};
-use oxabl_cache_core::ids::TenantId;
-use oxabl_cache_core::ports::{IdentityVerifier, VerifiedIdentity};
+use crate::token::{self, audience_in, claims_hold, issued_at, member_claims, scalar_claims};
+use oxabl_cache_core::domain::oidc::Issuer;
+use oxabl_cache_core::ports::{IdentityVerifier, IssuerOrigins, VerifiedIdentity};
 use oxabl_cache_core::{Error, Result};
 use serde_json::Value;
 use std::sync::Arc;
@@ -64,32 +64,30 @@ fn signed_by(keys: &[Jwk], parsed: &token::Parsed<'_>) -> bool {
 }
 
 impl IdentityVerifier for OidcVerifier {
-    async fn verify(
-        &self,
-        tenant: &TenantId,
-        issuers: &[String],
-        id_token: &str,
-    ) -> Result<VerifiedIdentity> {
+    async fn verify(&self, issuers: &[Issuer], id_token: &str) -> Result<VerifiedIdentity> {
         let parsed = token::parse(id_token).ok_or(Error::Unauthenticated)?;
-        let issuer = parsed
+        let trusted = parsed
             .claims
             .get("iss")
             .and_then(Value::as_str)
-            .filter(|iss| issuers.iter().any(|known| known == iss) && self.allowed(iss))
-            .ok_or(Error::Unauthenticated)?
-            .to_owned();
-        let keys = self
+            .and_then(|iss| issuers.iter().find(|known| known.url == iss))
+            .filter(|known| self.allowed(&known.url))
+            .ok_or(Error::Unauthenticated)?;
+        let discovered = self
             .keys
-            .keys(&issuer, parsed.kid.as_deref())
+            .discovered(&trusted.url, parsed.kid.as_deref())
             .await
             .map_err(|_| Error::unavailable("issuer keys are unavailable"))?;
-        if !signed_by(&keys, &parsed) {
+        if !signed_by(&discovered.keys, &parsed) {
             return Err(Error::Unauthenticated);
         }
-        let audience = format!("oxabl-cache:{tenant}");
-        if !claims_hold(&parsed.claims, &issuer, &audience, now()) {
+        if !claims_hold(&parsed.claims, &trusted.url, now()) {
             return Err(Error::Unauthenticated);
         }
+        let audience = audience_in(&parsed.claims, &trusted.audiences)
+            .ok_or(Error::Unauthenticated)?
+            .to_owned();
+        let issued_at = issued_at(&parsed.claims).ok_or(Error::Unauthenticated)?;
         let subject = parsed
             .claims
             .get("sub")
@@ -98,11 +96,21 @@ impl IdentityVerifier for OidcVerifier {
             .ok_or(Error::Unauthenticated)?
             .to_owned();
         Ok(VerifiedIdentity {
-            issuer,
+            issuer: trusted.url.clone(),
             subject,
+            audience,
+            issued_at,
             claims: scalar_claims(&parsed.claims),
             members: member_claims(&parsed.claims),
         })
+    }
+
+    async fn issuer_origins(&self, issuer: &str) -> Option<IssuerOrigins> {
+        if !self.allowed(issuer) {
+            return None;
+        }
+        let discovered = self.keys.discovered(issuer, None).await.ok()?;
+        Some(discovered.origins.clone())
     }
 
     async fn probe_issuer(&self, issuer: &str) -> Result<()> {
