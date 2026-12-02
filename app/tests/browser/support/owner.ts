@@ -53,7 +53,14 @@ export async function makeOwner(page: Page, app: RunningApp, cache: string): Pro
     const shown = page.getByTestId('new-passphrase');
     await expect(shown).toBeVisible({ timeout: 30_000 });
     const passphrase = (await shown.textContent()) ?? '';
-    expect(passphrase.split('-'), 'a passphrase of six words').toHaveLength(6);
+    // Six words joined by hyphens; a few list words carry a hyphen of their own (felt-tip, t-shirt).
+    const pieces = passphrase.split('-');
+    expect(
+        pieces.every((piece) => /^[a-z]+$/.test(piece)),
+        'a passphrase of lowercase words',
+    ).toBe(true);
+    expect(pieces.length, 'a passphrase of six words').toBeGreaterThanOrEqual(6);
+    expect(pieces.length, 'a passphrase of six words').toBeLessThanOrEqual(12);
     await page.getByRole('button', { name: 'I have kept the passphrase' }).click();
     await expect(ownerPanel(page).locator('[data-state=unlocked]')).toBeVisible();
     return passphrase;

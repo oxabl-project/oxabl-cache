@@ -145,8 +145,6 @@ jobs:
       # The tests run on Postgres, the production database; local work uses SQLite.
       DB_CONNECTION: postgres
       DATABASE_URL: postgres://postgres@127.0.0.1:5432/app
-      # Overrides .cargo/config.toml's shared local build-dir so the cache below holds it.
-      CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
