@@ -4,7 +4,7 @@
 use crate::app::{App, Backend};
 use crate::auth::Operator;
 use crate::error::ApiError;
-use crate::json::{empty, json_response, read_json};
+use crate::json::{RequiredClaimBody, empty, json_response, read_json};
 use crate::path::tenant_id;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -36,6 +36,7 @@ struct FirstAdmin {
     issuer: String,
     client_id: String,
     id_token: String,
+    required_claim: Option<RequiredClaimBody>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +123,7 @@ pub(crate) async fn create<B: Backend>(
         issuer: admin.issuer,
         client_id: admin.client_id,
         id_token: admin.id_token,
+        required_claim: admin.required_claim.map(Into::into),
     };
     let (tenant, created) = app
         .engine

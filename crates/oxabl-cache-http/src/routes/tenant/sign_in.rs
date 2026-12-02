@@ -3,7 +3,10 @@
 use crate::app::{App, Backend};
 use crate::auth::Authed;
 use crate::error::ApiError;
-use crate::json::{empty, json_response, parse_scopes, read_json, scope_names};
+use crate::json::{
+    RequiredClaimBody, empty, json_response, parse_scopes, present, read_json,
+    required_claim_change, scope_names,
+};
 use crate::path::cache_id;
 use axum::body::Body;
 use axum::extract::State;
@@ -45,6 +48,8 @@ struct SignInBody {
     issuer: String,
     client_id: String,
     id_token: String,
+    #[serde(default, deserialize_with = "present")]
+    required_claim: Option<Option<RequiredClaimBody>>,
 }
 
 fn access_policy_json(policy: &AccessPolicy) -> Value {
@@ -145,7 +150,9 @@ pub(crate) async fn get_sign_in<B: Backend>(
 }
 
 /// Sets the sign-in issuer and client id; `id_token` is a fresh ID token of the issuer
-/// for that client id, which proves the tenant owns the registration.
+/// for that client id, which proves the tenant owns the registration. `required_claim`
+/// sets the issuer's required claim, `null` clears it, and without it the stored one
+/// stays; the token must carry the claim that results.
 pub(crate) async fn put_sign_in<B: Backend>(
     State(app): State<Arc<App<B>>>,
     auth: Authed,
@@ -157,6 +164,7 @@ pub(crate) async fn put_sign_in<B: Backend>(
         issuer: body.issuer,
         client_id: body.client_id,
         id_token: body.id_token,
+        required_claim: required_claim_change(body.required_claim),
     };
     app.engine
         .set_sign_in(&auth.caller, &app.verifier, spec)

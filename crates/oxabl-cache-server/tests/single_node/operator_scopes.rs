@@ -249,7 +249,12 @@ fn bare_tenant_creation_and_the_admins_route_need_an_unscoped_token() {
             "issuer": "http://idp.invalid", "client_id": "app", "id_token": "x",
             "required_claim": {"claim": "hd", "value": "example.com"}}})),
     );
-    assert_eq!(claim.status, 400, "{}", body_text(&claim));
+    assert_eq!(
+        (claim.status, claim.error_code().as_str()),
+        (501, "not_configured"),
+        "a required claim needs the claim hash key: {}",
+        body_text(&claim)
+    );
 
     let created = server.admin_call("POST", "/admin/v1/tenants", Some(&json!({"name": "bare"})));
     assert_eq!(

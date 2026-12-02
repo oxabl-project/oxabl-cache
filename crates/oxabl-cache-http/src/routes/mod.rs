@@ -1,6 +1,7 @@
 //! The routers of the three listeners.
 
 mod admin;
+mod admin_invite;
 mod app_files;
 mod cache_info;
 mod commit;
@@ -56,6 +57,7 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
         .route("/v1/auth/oidc", post(session::oidc::<B>))
         .route("/v1/auth/session", delete(session::revoke::<B>))
         .route("/v1/auth/login-config", get(login_config::get::<B>))
+        .route("/v1/auth/admin-invite", post(admin_invite::redeem::<B>))
         .route("/v1/me", get(me::get::<B>))
         .route("/v1/caches/{cache}", get(cache_info::get::<B>))
         .route(
@@ -126,6 +128,14 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
         .route(
             "/v1/tenant/grants",
             get(tenant::grants::list::<B>).put(tenant::grants::put::<B>),
+        )
+        .route(
+            "/v1/tenant/admin-invites",
+            get(tenant::admin_invites::list::<B>).post(tenant::admin_invites::create::<B>),
+        )
+        .route(
+            "/v1/tenant/admin-invites/{id}",
+            delete(tenant::admin_invites::revoke::<B>),
         )
         .route(
             "/v1/tenant/oidc/issuers",

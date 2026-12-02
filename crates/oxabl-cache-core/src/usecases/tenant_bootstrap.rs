@@ -13,6 +13,7 @@ use crate::ports::TxScope;
 use crate::ports::metadata::{MetaTx, User};
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler};
 use crate::usecases::oidc_rules::{check_client_id, check_issuer_url};
+use crate::usecases::required_claim::{RequiredClaim, RequiredClaimChange};
 use crate::usecases::sign_in::{claim, release};
 
 const SUBJECT_CLAIM: &str = "sub";
@@ -27,6 +28,9 @@ pub struct AdminProof {
     /// A fresh ID token of the issuer for the client id, not used before. Its subject
     /// becomes the administrator.
     pub id_token: String,
+    /// The claim every token of the issuer must carry for the tenant, the proof
+    /// included; it replaces a stored one. A shared issuer needs one.
+    pub required_claim: Option<RequiredClaim>,
 }
 
 impl<M, S, A, C> Engine<M, S, A, C>
@@ -37,8 +41,9 @@ where
     C: Clock,
 {
     /// Binds a human `tenant:admin` principal to an issuer and subject, registering the
-    /// issuer for the tenant when it is not yet (after the verifier vetted it), and returns
-    /// the principal and whether it is new. Doing it again for the same subject returns the
+    /// issuer for the tenant when it is not yet (after the verifier vetted it; a shared
+    /// issuer is refused, as it needs a required claim), and returns the principal and
+    /// whether it is new. Doing it again for the same subject returns the
     /// same principal. For operators; the caller authenticated as one.
     pub async fn bootstrap_tenant_admin<V: IdentityVerifier>(
         &self,
@@ -54,6 +59,7 @@ where
         }
         check_issuer_url(&issuer)?;
         if self.active_tenant_issuer(tenant, &issuer).await?.is_none() {
+            self.require_claim_if_shared(&issuer, None)?;
             verifier.probe_issuer(&issuer).await?;
         }
         let now = self.now();
@@ -69,7 +75,8 @@ where
 
     /// Binds the subject of `proof.id_token` as a `tenant:admin` principal and makes the
     /// proven (issuer, client id) pair the tenant's sign-in, registering the issuer when
-    /// it is not yet. A pair another tenant holds or reserved is a conflict. Returns the
+    /// it is not yet. The token must carry the issuer's required claim, `proof`'s when it
+    /// names one. A pair another tenant holds or reserved is a conflict. Returns the
     /// principal and whether it is new. For operators; the caller authenticated as one.
     pub async fn bootstrap_tenant_admin_with_proof<V: IdentityVerifier>(
         &self,
@@ -80,11 +87,23 @@ where
         check_issuer_url(&proof.issuer)?;
         check_client_id(&tenant, &proof.client_id)?;
         let now = self.now();
+        let change = match proof.required_claim {
+            Some(wanted) => RequiredClaimChange::Set(wanted),
+            None => RequiredClaimChange::Keep,
+        };
         let issuer = match self.active_tenant_issuer(tenant, &proof.issuer).await? {
-            Some(registered) => registered,
+            Some(registered) => Issuer {
+                required_claim: self.changed_condition(&registered, &change)?,
+                ..registered
+            },
             None => {
+                let fresh = admin_issuer(tenant, proof.issuer.clone(), now);
+                let required_claim = self.changed_condition(&fresh, &change)?;
                 verifier.probe_issuer(&proof.issuer).await?;
-                admin_issuer(tenant, proof.issuer.clone(), now)
+                Issuer {
+                    required_claim,
+                    ..fresh
+                }
             }
         };
         let proven = self
@@ -99,6 +118,8 @@ where
                 require_active(tx, &tenant)?;
                 if tx.issuer(&tenant, &wanted.issuer)?.is_none() {
                     tx.insert_issuer(&issuer)?;
+                } else {
+                    tx.set_required_claim(&tenant, &issuer.url, issuer.required_claim.as_ref())?;
                 }
                 proven.consume(tx, &tenant, now)?;
                 let current = tx.sign_in(&tenant)?;
@@ -144,6 +165,7 @@ pub(crate) fn admin_issuer(tenant: TenantId, url: String, now: i64) -> Issuer {
         shape: IssuerShape::Custom,
         id_claims: vec![SUBJECT_CLAIM.to_owned()],
         audiences: vec![default_audience(&tenant)],
+        required_claim: None,
         created_at: now,
     }
 }

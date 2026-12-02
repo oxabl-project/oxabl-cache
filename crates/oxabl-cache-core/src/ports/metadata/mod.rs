@@ -1,6 +1,7 @@
 //! The transactional metadata port.
 
 mod admin;
+mod admin_invites;
 mod audiences;
 mod caches;
 mod credentials;
@@ -25,6 +26,7 @@ mod users;
 mod vaults;
 
 pub use admin::AdminTx;
+pub use admin_invites::AdminInvitesTx;
 pub use audiences::{AudienceRelease, AudiencesTx};
 pub use caches::CachesTx;
 pub use credentials::CredentialsTx;
@@ -60,6 +62,7 @@ pub trait MetaTx:
     + GrantsTx
     + CredentialsTx
     + AdminTx
+    + AdminInvitesTx
     + OperatorTokensTx
     + OidcTx
     + SignInTx
@@ -87,6 +90,7 @@ impl<T> MetaTx for T where
         + GrantsTx
         + CredentialsTx
         + AdminTx
+        + AdminInvitesTx
         + OperatorTokensTx
         + OidcTx
         + SignInTx

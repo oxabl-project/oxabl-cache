@@ -107,6 +107,8 @@ pub(crate) struct Oidc {
     #[serde(default)]
     pub dns_servers: Vec<String>,
     pub extra_ca_file: Option<String>,
+    #[serde(default)]
+    pub shared_issuers: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]

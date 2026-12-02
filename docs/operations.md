@@ -49,7 +49,9 @@ publish.
   release knows"), so roll back the binary together with a database backup, never alone.
   The release that brings per-issuer audiences stores the audiences of every issuer; register
   issuers and change the sign-in only once every node runs it, because a node of the previous
-  release registers an issuer without its stored default audience.
+  release registers an issuer without its stored default audience. Likewise, a node of the
+  release before required claims and administrator invitations ignores both: set a required
+  claim and send invitations only once every node runs that release.
 
 ## Configuration
 
@@ -114,6 +116,9 @@ allowed_private_ranges = []
 # Resolvers and extra CA bundle for issuer fetches; defaults: system resolver, system roots.
 dns_servers = []
 extra_ca_file = ""
+# Issuers shared by many organizations, besides the built-in ones; a tenant registers
+# them only with a required claim.
+shared_issuers = []
 
 [tenancy]                                     # optional; default mode = "multi"
 mode = "single"                               # one tenant; nobody types its id
@@ -149,8 +154,9 @@ format = "json"
   (architecture.md, "The port and its transactions").
 
 `[keys] claim_hash_key_file` holds 64 hex characters, and `init` creates it. Without
-it, creating a workload policy answers 501 `not_configured`, while the OIDC exchange
-still opens human sessions.
+it, creating a workload policy or an access policy, or naming a `required_claim`, answers
+501 `not_configured`, while the OIDC exchange still opens human sessions. An issuer that
+holds a required claim accepts no token while the key is missing.
 
 `[tenancy] mode = "single"` is for a self-hosted installation with one tenant. `init` and every start create the tenant named `name` when it does not exist, and, with `admin_issuer` and `admin_value`, register that issuer for the tenant and make it the sign-in issuer when none is set, with the tenant's default audience `oxabl-cache:<tenant id>` as its client id; running them again changes nothing. An IdP that generates its own client ids (Entra ID, Okta, Auth0) needs the tenant's client id set afterwards with `PUT /v1/tenant/sign-in` (protocol.md), which takes a fresh ID token for it. The Entra ID `common` and `organizations` issuers are refused as `admin_issuer`, as everywhere: name the issuer of your Entra tenant, `https://login.microsoftonline.com/<tenant id>/v2.0`. The sign-in and `GET /v1/auth/login-config` then need no tenant id. A person whose token from `admin_issuer` carries `admin_value` in `admin_claim` (a scalar claim, or a member of an array claim such as `groups`) is registered at first sign-in and gets `tenant:admin` for that sign-in; out of the group, the next sign-in gets no administration. No tenant admin token is minted. `name` and `admin_*` are refused in multi-tenant mode, and `admin_issuer` and `admin_value` go together.
 
@@ -161,6 +167,13 @@ still opens human sessions.
   truncated answers are refused.
 - `extra_ca_file` is a PEM bundle added to the system roots, read at start.
 - `allowed_private_ranges` takes CIDR blocks or single addresses.
+- `shared_issuers` lists issuer URLs that many organizations share, besides the
+  built-in ones (`https://accounts.google.com`, `https://gitlab.com`,
+  `https://token.actions.githubusercontent.com` and the Entra ID consumer tenant
+  `9188040d-6c67-4c5b-b112-36a304b66dad`). A tenant registers a shared issuer, makes it
+  its sign-in or is created on it only with a `required_claim` (protocol.md,
+  `/v1/tenant/oidc/issuers`), and cannot remove it. Name a self-hosted IdP here when
+  several customers' people sign in at it. Case and a trailing slash do not matter.
 
 The URL key may list two keys during rotation; both are accepted and the first signs.
 The server warns at start (`<file> is readable by other users; chmod 600 it`) for each secret file it reads that
@@ -496,6 +509,15 @@ token). Fields: `ts` (unix ms), `level`, `event`, `request_id`, `method`, `route
 tokens, session ids, JWTs, OIDC claims, URL query strings, lookup ids, segment ids,
 record or roster bytes. A canary test enforces this (testing.md).
 
+Audit lines are log lines at `warn` that name who changed what, so that an operator can
+trace them. `audience_released` is written by the dispute route (`request_id`,
+`operator_token`, `tenant`, `issuer`, `audience`, `skip_reservation`). `admin_bound` is
+written each time a principal becomes a tenant administrator through the tenant API
+(`request_id`, `tenant`, `principal`, `via`): `via` is `invite` with the `invite` id and
+`invited_by`, after `POST /v1/auth/admin-invite`, or `promotion` with `by`, after a
+`PUT /v1/tenant/grants` that grants `tenant:admin` to a principal that did not hold it.
+Ship them to storage the tenant cannot change.
+
 ## Tenant administration
 
 `oxabl-cache-admin` talks to one deployment's admin listener with an operator token.
@@ -559,9 +581,18 @@ Settings and conventions:
   the upgrade.
 - A disputed client id is released with `POST /admin/v1/audiences/release` and a token
   with `audiences:write`, after suspending the tenant that holds it (protocol.md).
+- An issuer on the shared list needs a required claim (`[oidc] shared_issuers`). One
+  registered before this release has none and keeps working; give the sign-in issuer
+  one with `PUT /v1/tenant/sign-in` and a `required_claim`, or remove and register
+  any other shared issuer again with one. `tenant bootstrap-admin --subject` does not
+  register a shared issuer; use the tenant's issuer route first. The single-tenant
+  `admin_issuer` is registered without a required claim: name a dedicated issuer there.
 
 Customers then manage their own caches, tokens, users, grants and OIDC policies
-through the tenant API (protocol.md) or the `oxabl-cache` CLI.
+through the tenant API (protocol.md) or the `oxabl-cache` CLI. A tenant administrator
+adds another administrator by promoting a user who has signed in (`PUT
+/v1/tenant/grants`) or by an invitation for a person who has not
+(`/v1/tenant/admin-invites`, redeemed at `POST /v1/auth/admin-invite`).
 
 ## Usage and quotas
 

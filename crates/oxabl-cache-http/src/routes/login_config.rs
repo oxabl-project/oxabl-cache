@@ -7,7 +7,6 @@ use crate::path::tenant_id;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use oxabl_cache_core::Error;
 use oxabl_cache_core::ports::IdentityVerifier;
 use serde::Deserialize;
 use serde_json::json;
@@ -23,7 +22,8 @@ pub(crate) struct LoginQuery {
 }
 
 /// Needs no credential. An unknown tenant and one without sign-in both answer 404.
-/// Without `tenant`, a single-tenant installation answers for its tenant. The origins of
+/// Without `tenant`, a single-tenant installation answers for its tenant and a
+/// multi-tenant one with 400. The origins of
 /// the issuer's token endpoint and key set come from its discovery document, through the
 /// verifier's guarded and cached fetch, and are `null` when it cannot be had.
 pub(crate) async fn get<B: Backend>(
@@ -32,7 +32,10 @@ pub(crate) async fn get<B: Backend>(
 ) -> Result<Response, ApiError> {
     let tenant = match &query.tenant {
         Some(text) => tenant_id(text)?,
-        None => app.engine.single_tenant().ok_or(Error::NotFound)?,
+        None => app
+            .engine
+            .single_tenant()
+            .ok_or_else(|| ApiError::bad_request("tenant is required"))?,
     };
     let config = app.engine.sign_in_config(tenant).await?;
     let origins = app.verifier.issuer_origins(&config.issuer).await;

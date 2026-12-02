@@ -1,7 +1,7 @@
 //! People sign in through access policies: a claim of the IdP, such as a group, admits
 //! them and decides what they may do, with no administrator call per person.
 
-use crate::support::{ADDRESSES, Env, key, proof, token_of};
+use crate::support::{ADDRESSES, Env, error_code, key, proof, token_of};
 use oxabl_cache_e2e::idp::keys::{Alg, SigningKey};
 use oxabl_cache_e2e::idp::tokens;
 use oxabl_cache_e2e::netns;
@@ -441,7 +441,17 @@ async fn a_multi_tenant_server_needs_the_tenant_id() {
         .server
         .api("", "GET", "/v1/auth/login-config", None)
         .await;
-    assert_eq!(config.status, 404, "{}", config.body);
+    assert_eq!(
+        (config.status, error_code(&config).as_str()),
+        (400, "bad_request"),
+        "login-config without a tenant: {}",
+        config.body
+    );
+    assert!(
+        config.body.contains("tenant is required"),
+        "{}",
+        config.body
+    );
     let exchange = env
         .server
         .api(

@@ -2,7 +2,7 @@
 
 use crate::error::ApiError;
 use oxabl_cache_core::encoding::hex_decode;
-use oxabl_cache_core::ids::{CacheId, CredentialId, PackId, PrincipalId, TenantId};
+use oxabl_cache_core::ids::{CacheId, CredentialId, InviteId, PackId, PrincipalId, TenantId};
 
 pub(crate) fn cache_id(text: &str) -> Result<CacheId, ApiError> {
     text.parse().map_err(|_| ApiError::not_found())
@@ -17,6 +17,10 @@ pub(crate) fn tenant_id(text: &str) -> Result<TenantId, ApiError> {
 }
 
 pub(crate) fn credential_id(text: &str) -> Result<CredentialId, ApiError> {
+    text.parse().map_err(|_| ApiError::not_found())
+}
+
+pub(crate) fn invite_id(text: &str) -> Result<InviteId, ApiError> {
     text.parse().map_err(|_| ApiError::not_found())
 }
 

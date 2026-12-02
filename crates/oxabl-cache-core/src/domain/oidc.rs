@@ -46,9 +46,22 @@ pub struct Issuer {
     /// The audiences its tokens may carry, ordered: always [`default_audience`], and the
     /// client id of the tenant's sign-in when this issuer is the sign-in issuer.
     pub audiences: Vec<String>,
+    /// A claim every token of the issuer must carry for this tenant, such as the
+    /// organization of a shared issuer; only a keyed hash of the value is kept.
+    pub required_claim: Option<ClaimCondition>,
     /// Registration time, unix seconds.
     pub created_at: i64,
 }
+
+/// Issuers whose accounts belong to many organizations: a tenant registers them only with
+/// a required claim. The operator adds more with `[oidc] shared_issuers`.
+pub const SHARED_ISSUERS: [&str; 5] = [
+    "https://accounts.google.com",
+    "https://gitlab.com",
+    "https://token.actions.githubusercontent.com",
+    "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+    "https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/",
+];
 
 /// The prefix of every default audience. Only a tenant's own default carries it.
 pub const AUDIENCE_PREFIX: &str = "oxabl-cache:";

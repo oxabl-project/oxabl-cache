@@ -36,7 +36,8 @@ where
 {
     /// Verifies an identity token for a tenant and opens a session: a workload
     /// session when trust policies match, a user session when the token's issuer and
-    /// subject name a registered user. Anything else is `Unauthenticated`.
+    /// subject name a registered user. A token without its issuer's required claim, and
+    /// anything else, is `Unauthenticated`.
     pub async fn exchange_identity<V: IdentityVerifier>(
         &self,
         verifier: &V,
@@ -60,6 +61,13 @@ where
             return Err(Error::Unauthenticated);
         }
         let identity = verifier.verify(&issuers, id_token).await?;
+        let issuer = issuers
+            .iter()
+            .find(|issuer| issuer.url == identity.issuer)
+            .ok_or(Error::Unauthenticated)?;
+        if !self.carries_required_claim(issuer, &identity)? {
+            return Err(Error::Unauthenticated);
+        }
         let key = self.config.claim_key.clone();
         let admin = self.admin_rule_matches(tenant, &identity);
         let label = identity.label().to_owned();
