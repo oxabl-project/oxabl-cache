@@ -1,4 +1,4 @@
-import { Form, router } from '@inertiajs/react';
+import { Form } from '@inertiajs/react';
 import { Button } from '@ui-sdk/react/button';
 import { Field, FieldError, FieldLabel } from '@ui-sdk/react/field';
 import { Meter, MeterLabel, MeterTrack, MeterIndicator, MeterValue } from '@ui-sdk/react/meter';
@@ -35,14 +35,11 @@ interface Props {
 
 export default function Caches({ me }: Props) {
     return (
-        <main className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-12">
-            <header className="flex items-baseline justify-between">
-                <h1 className="text-2xl font-medium">Caches</h1>
-                {me && <Button onClick={() => router.delete('/session')}>Sign out</Button>}
-            </header>
+        <div className="flex max-w-3xl flex-col gap-8">
+            <h1>Caches</h1>
             {me ? <CacheList me={me} /> : <SignIn />}
             {me && <OwnerPanel />}
-        </main>
+        </div>
     );
 }
 
@@ -78,10 +75,10 @@ function CacheList({ me }: { me: Me }) {
             {me.caches.map((cache) => (
                 <li key={cache.id} className="flex flex-col gap-2 border-b pb-6">
                     <div className="flex items-baseline justify-between gap-4">
-                        <h2 className="text-lg font-medium">{cache.display_name}</h2>
-                        <code className="text-sm">{cache.id}</code>
+                        <h2 className="text-body font-medium">{cache.display_name}</h2>
+                        <code>{cache.id}</code>
                     </div>
-                    <p className="text-sm">{cache.scopes.length > 0 ? cache.scopes.join(', ') : 'tenant admin'}</p>
+                    <p className="text-code">{cache.scopes.length > 0 ? cache.scopes.join(', ') : 'tenant admin'}</p>
                     {cache.quota.hard_bytes > 0 && (
                         <Meter
                             value={cache.quota.live_bytes + cache.quota.pending_bytes}

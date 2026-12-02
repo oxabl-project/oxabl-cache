@@ -27,6 +27,17 @@ export default defineConfig({
         tailwindcss(),
     ]),
     worker: { format: 'es' },
+    build: {
+        rollupOptions: {
+            output: {
+                // The root view preloads the faces by address, so a font keeps its name: no hash.
+                assetFileNames: (asset) =>
+                    asset.names.some((name) => name.endsWith('.woff2'))
+                        ? 'fonts/[name][extname]'
+                        : 'assets/[name]-[hash][extname]',
+            },
+        },
+    },
     server: {
         host: 'localhost',
         // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.
