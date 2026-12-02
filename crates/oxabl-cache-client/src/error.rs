@@ -11,7 +11,7 @@ use crate::config::ConfigError;
 pub enum IdTokenError {
     /// The token is not a JWT with a JSON payload.
     Malformed,
-    /// The audience is not exactly `oxabl-cache:<tenant>`.
+    /// The audience is neither `oxabl-cache:<tenant>` nor the repository's `[login]` client id.
     AudienceMismatch,
     /// The CI system's token endpoint did not answer with a token.
     IssuerUnavailable,
@@ -21,7 +21,7 @@ impl fmt::Display for IdTokenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Malformed => "the ID token is malformed",
-            Self::AudienceMismatch => "the ID token's audience is not oxabl-cache:<tenant>",
+            Self::AudienceMismatch => "the ID token's audience is not the one this repository pins (oxabl-cache:<tenant> or its [login] client_id)",
             Self::IssuerUnavailable => "the CI system gave no ID token",
         })
     }

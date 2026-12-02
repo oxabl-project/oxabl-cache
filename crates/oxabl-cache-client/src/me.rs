@@ -50,6 +50,11 @@ pub async fn me(config: &Config) -> Result<Me, OpenError> {
         &http,
         &server,
         config.pins.tenant,
+        config
+            .pins
+            .login
+            .as_ref()
+            .and_then(|l| l.client_id.as_deref()),
         &state,
     )
     .await?;

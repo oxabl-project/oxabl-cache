@@ -201,3 +201,23 @@ async fn the_server_may_be_overridden_and_the_mode_defaults_from_ci() {
         "Ci"
     );
 }
+
+#[test]
+fn a_login_client_id_is_one_printable_token_or_the_file_is_refused() {
+    let login = |client_id: &str| {
+        valid(&format!(
+            "[login]\nissuer = \"https://sso.example.com\"\nclient_id = \"{client_id}\"\n"
+        ))
+    };
+    for good in ["3f2c1d4e-8a7b-4c6d-9e0f-1a2b3c4d5e6f", "oxabl-cache:t_x"] {
+        Config::from_repo(repo_with(&login(good)).path()).expect(good);
+    }
+    let long = "a".repeat(257);
+    for bad in ["", "has space", "tab\\t", long.as_str()] {
+        assert_eq!(
+            Config::from_repo(repo_with(&login(bad)).path()).unwrap_err(),
+            ConfigError::Invalid("login.client_id"),
+            "{bad:?}"
+        );
+    }
+}

@@ -21,7 +21,7 @@ pub fn join_nonce(cache: &CacheId, descriptor: &str) -> String {
 }
 
 /// Checks a join request without trusting the server that relayed it: the descriptor parses,
-/// the ID token verifies against `keys` for `issuer` and the audience `oxabl-cache:<tenant>`,
+/// the ID token verifies against `keys` for `issuer` and the `audience` the owner pinned,
 /// the sign-in is at most [`MAX_SIGN_IN_AGE_SECS`] old, and its `nonce` binds this descriptor
 /// to this cache. Every refusal is a short reason.
 pub fn check_join_request(
@@ -29,15 +29,14 @@ pub fn check_join_request(
     descriptor: &str,
     keys: &KeySet,
     issuer: &str,
-    tenant: &str,
+    audience: &str,
     cache: &CacheId,
     now: i64,
 ) -> Result<SignedIn, &'static str> {
     if identity_string::parse_descriptor(descriptor).is_err() {
         return Err("not a member descriptor");
     }
-    let audience = format!("oxabl-cache:{tenant}");
-    let person = id_token::verify(id_token, keys, issuer, &audience, now, MAX_SIGN_IN_AGE_SECS)?;
+    let person = id_token::verify(id_token, keys, issuer, audience, now, MAX_SIGN_IN_AGE_SECS)?;
     if person.claim("nonce") == Some(join_nonce(cache, descriptor).as_str()) {
         Ok(person)
     } else {
@@ -94,12 +93,13 @@ pub struct Admissions {
     pub added: Vec<MemberEntry>,
 }
 
-/// Where the requests must have signed in, and the cache they ask to join.
+/// Where the requests must have signed in (the issuer and the audience the owner pinned), and
+/// the cache they ask to join.
 #[derive(Debug, Clone, Copy)]
 pub struct JoinScope<'a> {
     pub keys: &'a KeySet,
     pub issuer: &'a str,
-    pub tenant: &'a str,
+    pub audience: &'a str,
     pub cache: &'a CacheId,
     pub now: i64,
 }
@@ -166,7 +166,7 @@ fn decide(
         &request.descriptor,
         scope.keys,
         scope.issuer,
-        scope.tenant,
+        scope.audience,
         scope.cache,
         scope.now,
     ) {

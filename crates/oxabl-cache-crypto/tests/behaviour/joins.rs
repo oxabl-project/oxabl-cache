@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::support::world::member;
 
 const ISSUER: &str = "https://sso.example.test";
-const TENANT: &str = "t_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+const AUDIENCE: &str = "oxabl-cache:t_aaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NOW: i64 = 1_800_000_000;
 const CACHE: CacheId = CacheId([9; 16]);
 
@@ -28,7 +28,7 @@ fn idp() -> (SigningKey, KeySet) {
 fn request(id: &str, label: &str, device: &Identity, key: &SigningKey) -> JoinRequest {
     let descriptor = device.descriptor_string().expect("descriptor");
     let claims = json!({
-        "iss": ISSUER, "sub": id, "aud": format!("oxabl-cache:{TENANT}"), "iat": NOW,
+        "iss": ISSUER, "sub": id, "aud": AUDIENCE, "iat": NOW,
         "nonce": join_nonce(&CACHE, &descriptor), "groups": ["/staff"],
     });
     let signed = format!(
@@ -63,7 +63,7 @@ fn a_rule_or_a_choice_for_owner_or_ci_admits_no_one() {
     let scope = JoinScope {
         keys: &keys,
         issuer: ISSUER,
-        tenant: TENANT,
+        audience: AUDIENCE,
         cache: &CACHE,
         now: NOW,
     };
@@ -116,7 +116,7 @@ fn a_device_already_in_the_roster_or_asked_twice_is_added_once() {
     let scope = JoinScope {
         keys: &keys,
         issuer: ISSUER,
-        tenant: TENANT,
+        audience: AUDIENCE,
         cache: &CACHE,
         now: NOW,
     };
