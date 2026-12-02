@@ -70,6 +70,15 @@ policyTest('a guest sees the sign-in form without the owner module', async ({ pa
     await expect(page.getByRole('status')).toHaveCount(0);
 });
 
+policyTest('the owner worker and its WebAssembly use the fixed static policy', async ({ page, app }) => {
+    await page.goto(`${app.origin}/caches`);
+    await page.getByRole('textbox', { name: 'Token' }).fill(app.seeded.reader);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+
+    // The fixture checks the worker response and every .wasm response it made.
+    await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
+});
+
 policyTest('a member signs in, sees the quota meter and signs out', async ({ page, app }) => {
     await page.goto(`${app.origin}/caches`);
     await page.getByRole('textbox', { name: 'Token' }).fill(app.seeded.reader);
