@@ -94,6 +94,15 @@ impl CacheServer {
 
     /// Starts a server on `metadata` whose `[oidc]` section is `oidc`.
     pub async fn start_on(metadata: Metadata, oidc: &str) -> Self {
+        Self::start_with(metadata, oidc, &[]).await
+    }
+
+    /// [`Self::start_on`], with `environment` added to the server's own (not to `init`'s).
+    pub async fn start_with(
+        metadata: Metadata,
+        oidc: &str,
+        environment: &[(String, String)],
+    ) -> Self {
         let dir = TestDir::new("srv").expect("test dir");
         let root = dir.path().display();
         let mut postgres_url = None;
@@ -141,6 +150,7 @@ impl CacheServer {
             .to_owned();
         let mut command = Command::new(&binary);
         command.arg("-c").arg(&config).arg("serve");
+        command.envs(environment.iter().map(|(name, value)| (name, value)));
         let mut process = Supervised::spawn("server", command, dir.path()).expect("spawn server");
         let log = dir.path().join("server.log");
         let ready = wait::until(Duration::from_secs(20), || {

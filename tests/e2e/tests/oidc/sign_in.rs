@@ -1,7 +1,7 @@
 //! People sign in through access policies: a claim of the IdP, such as a group, admits
 //! them and decides what they may do, with no administrator call per person.
 
-use crate::support::{ADDRESSES, Env, key, token_of};
+use crate::support::{ADDRESSES, Env, key, proof, token_of};
 use oxabl_cache_e2e::idp::keys::{Alg, SigningKey};
 use oxabl_cache_e2e::idp::tokens;
 use oxabl_cache_e2e::netns;
@@ -269,23 +269,29 @@ async fn the_login_config_names_the_sign_in_issuer_once_it_is_set() {
     let before = env.server.api("", "GET", &route, None).await;
     assert_eq!(before.status, 404, "no sign-in yet: {}", before.body);
 
+    let audience = env.tenant.audience();
+    let signing = key(Alg::Es256, "people-1");
+    env.idp.publish("/people", vec![signing.clone()]);
     let unregistered = env
-        .admin(
-            "PUT",
-            "/v1/tenant/sign-in",
-            Some(&json!({"issuer": ISSUER})),
+        .set_sign_in(
+            &env.tenant.admin,
+            ISSUER,
+            &audience,
+            &proof(&signing, ISSUER, &audience),
         )
         .await;
     assert_eq!(
         unregistered.status, 400,
         "the issuer must be registered first"
     );
-    people(&env).await;
+    let registered = env.register(ISSUER, "custom", &["sub"]).await;
+    assert_eq!(registered.status, 201, "{}", registered.body);
     let set = env
-        .admin(
-            "PUT",
-            "/v1/tenant/sign-in",
-            Some(&json!({"issuer": ISSUER})),
+        .set_sign_in(
+            &env.tenant.admin,
+            ISSUER,
+            &audience,
+            &proof(&signing, ISSUER, &audience),
         )
         .await;
     assert_eq!(set.status, 204, "{}", set.body);
@@ -297,9 +303,12 @@ async fn the_login_config_names_the_sign_in_issuer_once_it_is_set() {
         json!({
             "tenant": env.tenant.id,
             "issuer": ISSUER,
-            "client_id": env.tenant.audience(),
+            "client_id": audience,
             "scopes": ["openid", "profile", "email"],
-        })
+            "token_endpoint_origin": null,
+            "jwks_uri_origin": "https://idp.test",
+        }),
+        "without a client id of its own the tenant's default is the client id"
     );
     let unknown = env
         .server
