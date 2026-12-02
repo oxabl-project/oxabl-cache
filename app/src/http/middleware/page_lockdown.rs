@@ -13,6 +13,12 @@ pub struct PageLockdown {
     pub extra_connect_src: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ViteDevServer {
+    http: String,
+    websocket: String,
+}
+
 /// Reads `CACHE_EXTRA_CONNECT_SRC`, keeping only `https://host[:port]` origins.
 fn extra_connect_src_from_env(env: &Env) -> Option<Vec<String>> {
     let raw = env.get::<String>("CACHE_EXTRA_CONNECT_SRC")?;
@@ -48,6 +54,27 @@ fn https_origin(entry: &str) -> Option<String> {
 /// Accepts an http(s) origin, for the Vite dev server address in `public/hot`.
 fn http_origin(entry: &str) -> Option<String> {
     origin_with_scheme(entry, "https").or_else(|| origin_with_scheme(entry, "http"))
+}
+
+impl ViteDevServer {
+    fn from_hot_file(entry: &str) -> Option<Self> {
+        let http = http_origin(entry)?;
+        let websocket = websocket_origin(&http)?;
+
+        Some(Self { http, websocket })
+    }
+}
+
+/// CSP upgrades http to https, but not http to ws or https to wss.
+fn websocket_origin(http_origin: &str) -> Option<String> {
+    if let Some(authority) = http_origin.strip_prefix("http://") {
+        return Some(format!("ws://{authority}"));
+    }
+    if let Some(authority) = http_origin.strip_prefix("https://") {
+        return Some(format!("wss://{authority}"));
+    }
+
+    None
 }
 
 fn origin_with_scheme(entry: &str, scheme: &str) -> Option<String> {
@@ -106,11 +133,11 @@ pub async fn content_security_policy(request: Request, next: Next) -> Response {
 
     let config = laravel::config();
     let extra = config.section::<PageLockdown>().extra_connect_src.clone();
-    let vite = vite_dev_origin(&config);
+    let vite = vite_dev_server(&config);
     let response = next.run(request).await;
 
     response
-        .with_header("content-security-policy", policy(&nonce, &extra, vite.as_deref()))
+        .with_header("content-security-policy", policy(&nonce, &extra, vite.as_ref()))
         .with_header("cross-origin-opener-policy", "same-origin")
         .with_header("referrer-policy", "no-referrer")
 }
@@ -129,31 +156,40 @@ pub async fn static_content_security_policy(request: Request, next: Next) -> Res
     }
 }
 
-/// The Vite dev server's origin, only while the application itself runs in a development mode.
+/// The Vite dev server's origins, only while the application itself runs in a development mode.
 /// `vp dev` writes its address to `public/hot`; a production response never trusts that file.
-fn vite_dev_origin(config: &laravel::config::Config) -> Option<String> {
+fn vite_dev_server(config: &laravel::config::Config) -> Option<ViteDevServer> {
     let development = config.app.env.is_local() || config.app.env.as_str() == "development";
     if !development {
         return None;
     }
 
     let hot = std::fs::read_to_string(config.app.public_path("hot")).ok()?;
-    http_origin(hot.trim())
+    ViteDevServer::from_hot_file(hot.trim())
 }
 
-fn policy(nonce: &str, extra_connect_src: &[String], vite: Option<&str>) -> String {
+fn policy(nonce: &str, extra_connect_src: &[String], vite: Option<&ViteDevServer>) -> String {
     let mut connect = vec!["'self'"];
-    connect.extend(vite);
+    if let Some(vite) = vite {
+        connect.push(&vite.http);
+        connect.push(&vite.websocket);
+    }
     connect.extend(extra_connect_src.iter().map(String::as_str));
     let connect = connect.join(" ");
-    let vite = vite.map(|origin| format!(" {origin}")).unwrap_or_default();
+    let vite_origin = vite.map(|vite| format!(" {}", vite.http)).unwrap_or_default();
+    // Vite injects CSS in style elements and cannot read the nonce. CSP ignores 'unsafe-inline' when
+    // a nonce is present, so the development policy replaces the nonce instead.
+    let style_src = match vite {
+        Some(_) => "'self' 'unsafe-inline'".to_string(),
+        None => format!("'self' 'nonce-{nonce}'"),
+    };
 
     format!(
         "default-src 'none'; \
-         script-src 'nonce-{nonce}' 'strict-dynamic' 'wasm-unsafe-eval'{vite}; \
-         style-src 'self' 'nonce-{nonce}'; \
+         script-src 'nonce-{nonce}' 'strict-dynamic' 'wasm-unsafe-eval'{vite_origin}; \
+         style-src {style_src}; \
          img-src 'self' data:; \
-         font-src 'self'; \
+         font-src 'self'{vite_origin}; \
          connect-src {connect}; \
          worker-src 'self'; \
          frame-ancestors 'none'; \

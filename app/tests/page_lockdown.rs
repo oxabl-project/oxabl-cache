@@ -60,6 +60,22 @@ fn nonce_in(body: &str) -> &str {
     rest.split_once('"').expect("the nonce attribute ends").0
 }
 
+fn directive<'a>(policy: &'a str, name: &str) -> &'a str {
+    let prefix = format!("{name} ");
+    policy
+        .split("; ")
+        .find_map(|part| part.strip_prefix(&prefix))
+        .unwrap_or_else(|| panic!("the policy has {name}: {policy}"))
+}
+
+fn nonce_in_policy(policy: &str) -> &str {
+    let script = directive(policy, "script-src");
+    let rest = script
+        .strip_prefix("'nonce-")
+        .expect("script-src starts with the request nonce");
+    rest.split_once('\'').expect("the nonce ends").0
+}
+
 fn app_with_extra_connect_src(value: &'static str) -> Application {
     app::testing::configure()
         .with_env("CACHE_EXTRA_CONNECT_SRC", value)
@@ -94,23 +110,49 @@ async fn build_files_have_a_fixed_policy_without_a_nonce() {
 #[laravel::test]
 async fn development_pages_allow_the_vite_dev_server() {
     for environment in ["local", "development"] {
-        let root = TestRoot::with_files(&[("public/hot", "http://localhost:5173\n")]);
-        let app = app_at(&root, environment);
+        for (hot, http, websocket) in [
+            (
+                "http://localhost:5173\n",
+                "http://localhost:5173",
+                "ws://localhost:5173",
+            ),
+            (
+                "https://localhost:5173\n",
+                "https://localhost:5173",
+                "wss://localhost:5173",
+            ),
+        ] {
+            let root = TestRoot::with_files(&[("public/hot", hot)]);
+            let app = app_at(&root, environment);
 
-        let response = app.get("/lockdown-probe").await;
-        response.assert_ok();
-        let policy = response
-            .header("content-security-policy")
-            .expect("the page carries its policy");
+            let response = app.get("/lockdown-probe").await;
+            response.assert_ok();
+            let policy = response
+                .header("content-security-policy")
+                .expect("the page carries its policy");
 
-        assert!(
-            policy.contains("script-src 'nonce-") && policy.contains("'wasm-unsafe-eval' http://localhost:5173;"),
-            "{environment}: {policy}"
-        );
-        assert!(
-            policy.contains("connect-src 'self' http://localhost:5173;"),
-            "{environment}: {policy}"
-        );
+            assert!(
+                directive(policy, "script-src").starts_with("'nonce-")
+                    && directive(policy, "script-src")
+                        .ends_with(&format!("'strict-dynamic' 'wasm-unsafe-eval' {http}")),
+                "{environment}: {policy}"
+            );
+            assert_eq!(
+                directive(policy, "connect-src"),
+                format!("'self' {http} {websocket}"),
+                "{environment}: {policy}"
+            );
+            assert_eq!(
+                directive(policy, "style-src"),
+                "'self' 'unsafe-inline'",
+                "{environment}: {policy}"
+            );
+            assert_eq!(
+                directive(policy, "font-src"),
+                format!("'self' {http}"),
+                "{environment}: {policy}"
+            );
+        }
     }
 }
 
@@ -127,6 +169,38 @@ async fn production_never_allows_the_vite_dev_server() {
 
     assert!(!policy.contains("localhost:5173"), "{policy}");
     assert!(!policy.contains("http://"), "{policy}");
+    assert!(!policy.contains("ws://"), "{policy}");
+    assert!(!policy.contains("wss://"), "{policy}");
+    for name in ["script-src", "connect-src", "style-src", "font-src"] {
+        let value = directive(policy, name);
+        assert!(!value.contains("localhost:5173"), "{name}: {value}");
+        assert!(!value.contains("http://"), "{name}: {value}");
+    }
+    assert_eq!(directive(policy, "connect-src"), "'self'", "{policy}");
+    assert!(directive(policy, "style-src").starts_with("'self' 'nonce-"), "{policy}");
+    assert_eq!(directive(policy, "font-src"), "'self'", "{policy}");
+    assert!(!policy.contains("style-src-elem"), "{policy}");
+    assert!(!policy.contains("'unsafe-inline'"), "{policy}");
+
+    let nonce = nonce_in_policy(policy);
+    assert_eq!(
+        policy,
+        format!(
+            "default-src 'none'; \
+             script-src 'nonce-{nonce}' 'strict-dynamic' 'wasm-unsafe-eval'; \
+             style-src 'self' 'nonce-{nonce}'; \
+             img-src 'self' data:; \
+             font-src 'self'; \
+             connect-src 'self'; \
+             worker-src 'self'; \
+             frame-ancestors 'none'; \
+             base-uri 'none'; \
+             form-action 'self'; \
+             require-trusted-types-for 'script'; \
+             trusted-types oxabl-worker"
+        ),
+        "the production policy stays byte for byte"
+    );
 }
 
 #[laravel::test]
