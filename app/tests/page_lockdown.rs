@@ -1,4 +1,59 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use laravel::testing::prelude::*;
+
+const STATIC_POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
+
+struct TestRoot(PathBuf);
+
+impl TestRoot {
+    fn with_files(files: &[(&str, &str)]) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let path = std::env::temp_dir().join(format!(
+            "oxabl-app-csp-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        for (name, contents) in files {
+            let file = path.join(name);
+            std::fs::create_dir_all(file.parent().expect("a test file has a parent"))
+                .expect("the test directory is created");
+            std::fs::write(file, contents).expect("the test file is written");
+        }
+
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn app_at(root: &TestRoot, environment: &str) -> Application {
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("APP_ENV", environment)
+        .with_env("APP_BASE_PATH", root.path().to_string_lossy())
+        .with_env(
+            "DATABASE_URL",
+            format!("sqlite://{}?mode=rwc", root.path().join("app.sqlite").display()),
+        )
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/lockdown-probe", || async { "ok" });
+            });
+        })
+        .create()
+}
 
 fn nonce_in(body: &str) -> &str {
     let (_, rest) = body.split_once(" nonce=\"").expect("a tag in the page carries a nonce");
@@ -17,6 +72,61 @@ fn app_with_valid_extra_connect_src() -> Application {
 
 fn app_with_invalid_extra_connect_src() -> Application {
     app_with_extra_connect_src("https://a.example; script-src * * 'unsafe-inline' http://a.example")
+}
+
+#[laravel::test]
+async fn build_files_have_a_fixed_policy_without_a_nonce() {
+    let root = TestRoot::with_files(&[("public/build/assets/probe.js", "export {};\n")]);
+    let app = app_at(&root, "production");
+
+    let response = app.get("/build/assets/probe.js").await;
+    response
+        .assert_ok()
+        .assert_header("content-security-policy", STATIC_POLICY);
+
+    let policy = response
+        .header("content-security-policy")
+        .expect("the static file carries its policy");
+    assert!(!policy.contains("nonce-"), "{policy}");
+    assert!(!policy.contains("require-trusted-types-for"), "{policy}");
+}
+
+#[laravel::test]
+async fn development_pages_allow_the_vite_dev_server() {
+    for environment in ["local", "development"] {
+        let root = TestRoot::with_files(&[("public/hot", "http://localhost:5173\n")]);
+        let app = app_at(&root, environment);
+
+        let response = app.get("/lockdown-probe").await;
+        response.assert_ok();
+        let policy = response
+            .header("content-security-policy")
+            .expect("the page carries its policy");
+
+        assert!(
+            policy.contains("script-src 'nonce-") && policy.contains("'wasm-unsafe-eval' http://localhost:5173;"),
+            "{environment}: {policy}"
+        );
+        assert!(
+            policy.contains("connect-src 'self' http://localhost:5173;"),
+            "{environment}: {policy}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn production_never_allows_the_vite_dev_server() {
+    let root = TestRoot::with_files(&[("public/hot", "http://localhost:5173\n")]);
+    let app = app_at(&root, "production");
+
+    let response = app.get("/lockdown-probe").await;
+    response.assert_ok();
+    let policy = response
+        .header("content-security-policy")
+        .expect("the page carries its policy");
+
+    assert!(!policy.contains("localhost:5173"), "{policy}");
+    assert!(!policy.contains("http://"), "{policy}");
 }
 
 #[laravel::test]

@@ -3,6 +3,9 @@ use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 use laravel::view;
 
+/// The fixed policy of the files under `/build/`. It has no nonce, so the files stay cacheable.
+pub const STATIC_ASSET_POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
+
 #[derive(Debug, Clone, Section)]
 pub struct PageLockdown {
     /// Extra origins the page may connect to, separated by spaces.
@@ -39,14 +42,23 @@ fn parse_extra_connect_src(raw: &str) -> (Vec<String>, Vec<&str>) {
 
 /// Accepts `https://host[:port]` with an optional trailing `/`, and nothing else.
 fn https_origin(entry: &str) -> Option<String> {
-    let rest = entry.strip_prefix("https://")?;
+    origin_with_scheme(entry, "https")
+}
+
+/// Accepts an http(s) origin, for the Vite dev server address in `public/hot`.
+fn http_origin(entry: &str) -> Option<String> {
+    origin_with_scheme(entry, "https").or_else(|| origin_with_scheme(entry, "http"))
+}
+
+fn origin_with_scheme(entry: &str, scheme: &str) -> Option<String> {
+    let rest = entry.strip_prefix(&format!("{scheme}://"))?;
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, path) = rest.split_at(authority_end);
     if !matches!(path, "" | "/") || !valid_authority(authority) {
         return None;
     }
 
-    Some(format!("https://{authority}"))
+    Some(format!("{scheme}://{authority}"))
 }
 
 fn valid_authority(authority: &str) -> bool {
@@ -92,24 +104,53 @@ pub async fn content_security_policy(request: Request, next: Next) -> Response {
     let nonce = laravel::str::random(32);
     view::use_csp_nonce(&nonce);
 
-    let extra = laravel::config().section::<PageLockdown>().extra_connect_src.clone();
+    let config = laravel::config();
+    let extra = config.section::<PageLockdown>().extra_connect_src.clone();
+    let vite = vite_dev_origin(&config);
     let response = next.run(request).await;
 
     response
-        .with_header("content-security-policy", policy(&nonce, &extra))
+        .with_header("content-security-policy", policy(&nonce, &extra, vite.as_deref()))
         .with_header("cross-origin-opener-policy", "same-origin")
         .with_header("referrer-policy", "no-referrer")
 }
 
-fn policy(nonce: &str, extra_connect_src: &[String]) -> String {
-    let connect = match extra_connect_src {
-        [] => "'self'".to_owned(),
-        origins => format!("'self' {}", origins.join(" ")),
-    };
+/// Adds the fixed policy to every response from `public/build/`, including files and the owner
+/// worker. Global middleware wraps the static file fallback, so no route is needed.
+#[middleware]
+pub async fn static_content_security_policy(request: Request, next: Next) -> Response {
+    let is_build = request.path() == "/build" || request.path().starts_with("/build/");
+    let response = next.run(request).await;
+
+    if is_build {
+        response.with_header("content-security-policy", STATIC_ASSET_POLICY)
+    } else {
+        response
+    }
+}
+
+/// The Vite dev server's origin, only while the application itself runs in a development mode.
+/// `vp dev` writes its address to `public/hot`; a production response never trusts that file.
+fn vite_dev_origin(config: &laravel::config::Config) -> Option<String> {
+    let development = config.app.env.is_local() || config.app.env.as_str() == "development";
+    if !development {
+        return None;
+    }
+
+    let hot = std::fs::read_to_string(config.app.public_path("hot")).ok()?;
+    http_origin(hot.trim())
+}
+
+fn policy(nonce: &str, extra_connect_src: &[String], vite: Option<&str>) -> String {
+    let mut connect = vec!["'self'"];
+    connect.extend(vite);
+    connect.extend(extra_connect_src.iter().map(String::as_str));
+    let connect = connect.join(" ");
+    let vite = vite.map(|origin| format!(" {origin}")).unwrap_or_default();
 
     format!(
         "default-src 'none'; \
-         script-src 'nonce-{nonce}' 'strict-dynamic' 'wasm-unsafe-eval'; \
+         script-src 'nonce-{nonce}' 'strict-dynamic' 'wasm-unsafe-eval'{vite}; \
          style-src 'self' 'nonce-{nonce}'; \
          img-src 'self' data:; \
          font-src 'self'; \
