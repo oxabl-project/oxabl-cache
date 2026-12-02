@@ -17,6 +17,8 @@ mod support;
 mod commit_retry;
 #[path = "../single_node/dictionary_and_reports.rs"]
 mod dictionary_and_reports;
+#[path = "../single_node/env_secrets.rs"]
+mod env_secrets;
 #[path = "../single_node/first_write_wins.rs"]
 mod first_write_wins;
 #[path = "../single_node/gc.rs"]

@@ -1,6 +1,6 @@
 //! Size limits enforced while streaming, quotas and the per-tenant rate.
 
-use crate::support::fixture::World;
+use crate::support::fixture::{World, create_cache, owner_key, token};
 use crate::support::frames::{self, Entry};
 use crate::support::http::{connect, head_text, read_response, request};
 use crate::support::server::Options;
@@ -243,5 +243,109 @@ fn fetch_lookups_are_refused_over_the_monthly_egress_quota_and_plan_lookups_keep
             .hits
             .len(),
         1
+    );
+}
+
+#[test]
+fn a_cache_quota_is_bounded_by_the_tenants() {
+    let world = World::build(
+        "cache-quota-cap",
+        Options::default(),
+        json!({"hard_bytes": 1_000_000}),
+        json!({}),
+    );
+    assert_eq!(
+        world.info(&world.ci)["quota"]["hard_bytes"],
+        1_000_000,
+        "a cache without its own quota gets the tenant's, not the 20 GiB default"
+    );
+    let above = world.admin.json(
+        "POST",
+        "/v1/tenant/caches",
+        Some(
+            &json!({"display_name": "large", "owner_keys": [owner_key()],
+                     "hard_bytes": 1_000_001}),
+        ),
+    );
+    assert_eq!(
+        (above.status, above.error_code().as_str()),
+        (400, "bad_request"),
+        "a cache's quota above the tenant's"
+    );
+    assert!(
+        String::from_utf8_lossy(&above.body).contains("1000000"),
+        "the refusal names the tenant's quota"
+    );
+    create_cache(&world.admin, "equal", json!({"hard_bytes": 1_000_000}));
+    create_cache(&world.admin, "smaller", json!({"hard_bytes": 10}));
+}
+
+#[test]
+fn a_tenant_holds_at_most_the_configured_number_of_caches() {
+    let world = World::start(
+        "cache-count",
+        Options {
+            extra: "[defaults]\nmax_caches = 3\n",
+            ..Options::default()
+        },
+    );
+    let second = create_cache(&world.admin, "second", json!({}));
+    create_cache(&world.admin, "third", json!({}));
+    let fourth = world.admin.json(
+        "POST",
+        "/v1/tenant/caches",
+        Some(&json!({"display_name": "fourth", "owner_keys": [owner_key()]})),
+    );
+    assert_eq!(
+        (fourth.status, fourth.error_code().as_str()),
+        (403, "quota_exceeded"),
+        "the fourth cache"
+    );
+    let again = world.admin.json(
+        "POST",
+        "/v1/tenant/caches",
+        Some(&json!({"display_name": "third", "owner_keys": [owner_key()]})),
+    );
+    assert_eq!(again.status, 200, "the same cache again is not a new one");
+    let deleted = world
+        .admin
+        .json("DELETE", &format!("/v1/tenant/caches/{second}"), None);
+    assert_eq!(deleted.status, 202);
+    create_cache(&world.admin, "fourth", json!({}));
+}
+
+#[test]
+fn admission_stops_at_the_tenants_stored_ceiling_deleted_caches_included() {
+    let world = World::build(
+        "tenant-ceiling",
+        Options::default(),
+        json!({"hard_bytes": 100_000}),
+        json!({}),
+    );
+    for name in ["gone-1", "gone-2", "gone-3"] {
+        let cache = create_cache(&world.admin, name, json!({}));
+        let created = token(&world.admin, name, &["read", "write:trusted"], &[&cache]);
+        let writer = world
+            .admin
+            .with_token(created["token"].as_str().expect("token"));
+        let reserved = world.reserve_bytes_in(&writer, &cache, "trusted", &vec![1; 90_000]);
+        assert_eq!(reserved.json()["packs"][0]["status"], "ok", "{name}");
+        let deleted = world
+            .admin
+            .json("DELETE", &format!("/v1/tenant/caches/{cache}"), None);
+        assert_eq!(deleted.status, 202);
+    }
+    let over = world.reserve(&world.ci, "trusted", 90_000);
+    assert_eq!(
+        over.json()["packs"][0]["status"],
+        "quota_exceeded",
+        "270,000 stored bytes of deleted caches and 90,000 more pass three times the \
+         tenant's 100,000"
+    );
+    let under = world.reserve(&world.ci, "trusted", 20_000);
+    assert_eq!(
+        under.json()["packs"][0]["status"],
+        "ok",
+        "290,000 stay within the ceiling"
     );
 }

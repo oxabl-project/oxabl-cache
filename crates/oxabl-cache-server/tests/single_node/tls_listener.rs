@@ -122,3 +122,34 @@ fn the_listeners_speak_tls_1_3_only_and_object_urls_are_https() {
         "plaintext HTTP gets no HTTP answer from a TLS listener"
     );
 }
+
+#[test]
+fn a_private_key_from_the_environment_serves_tls_1_3() {
+    let server = Server::start(
+        "tls-key-env",
+        Options {
+            tls: true,
+            secrets_from_env: true,
+            ..Options::default()
+        },
+    );
+    assert!(
+        !server.dir.join("tls.key").exists(),
+        "the key is not on disk: the server read it from the environment"
+    );
+    let tenants = call(
+        &server,
+        &server.admin,
+        &server.operator,
+        "GET",
+        "/admin/v1/tenants",
+        None,
+    );
+    assert_eq!(tenants.status, 200);
+    let key = server.env_value("OXT_TLS_KEY").expect("key");
+    let body = key
+        .lines()
+        .find(|line| !line.starts_with("-----"))
+        .expect("key body");
+    assert!(!server.stderr().contains(body), "the key reached the log");
+}
