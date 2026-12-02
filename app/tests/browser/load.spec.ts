@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
 import { expect, policyTest, test } from './support/fixtures';
 import type { RunningApp } from './support/app';
-import { signIn } from './support/flows';
+import type { World } from './support/world';
+import { signIn, signInUrl } from './support/flows';
 import { cumulative, describeShifts, readShifts, recordShifts, slowNetwork } from './support/load';
 
 /**
@@ -19,7 +20,7 @@ const VIEWPORTS = [
 interface Scenario {
     readonly name: string;
     /** Sets the tab up, on a fast network, and returns the address to load slowly. */
-    readonly prepare: (page: Page, app: RunningApp) => Promise<string> | string;
+    readonly prepare: (page: Page, app: RunningApp, world: World) => Promise<string> | string;
     /** What shows once the page is done. */
     readonly ready: (page: Page) => Promise<void>;
 }
@@ -32,13 +33,13 @@ const SCENARIOS: readonly Scenario[] = [
     },
     {
         name: 'sign-in',
-        prepare: (_page, app) => `${app.origin}/caches`,
+        prepare: (_page, app, world) => signInUrl(app, world),
         ready: async (page) => expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible(),
     },
     {
         name: 'caches, signed in',
-        prepare: async (page, app) => {
-            await signIn(page, app);
+        prepare: async (page, app, world) => {
+            await signIn(page, app, world);
             return `${app.origin}/caches`;
         },
         ready: async (page) => expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible(),
@@ -54,10 +55,10 @@ for (const viewport of VIEWPORTS) {
     for (const scenario of SCENARIOS) {
         policyTest(
             `the ${scenario.name} page does not move while it loads at ${viewport.name}`,
-            async ({ page, app }) => {
+            async ({ page, app, world }) => {
                 await page.setViewportSize({ width: viewport.width, height: viewport.height });
                 await recordShifts(page);
-                const address = await scenario.prepare(page, app);
+                const address = await scenario.prepare(page, app, world);
                 await slowNetwork(page);
                 await page.goto(address);
                 await scenario.ready(page);

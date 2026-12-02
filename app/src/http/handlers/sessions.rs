@@ -1,39 +1,29 @@
+//! `DELETE /session`: sign-out.
+
+use laravel::inertia::{self, HttpResponse};
 use laravel::prelude::*;
-use laravel::validation::invalid;
-use oxabl_cache_core::Error;
 
-use crate::http::handlers::caches;
-use crate::services::caches::CacheEngine;
+use crate::cache::{CacheClient, Error};
+use crate::http::member::Member;
 
-/// The session key of the cache credential the page signs in with.
-pub const TOKEN: &str = "oxabl_token";
-
-#[laravel::input]
-#[validate(anyone)]
-pub struct NewSession {
-    #[validate(required)]
-    pub token: String,
-}
-
-pub async fn store(
+/// Revokes the session on the server, forgets everything the app kept, and clears Inertia's
+/// history so Back shows nothing of it. A server that refuses still leaves the member signed out.
+pub async fn destroy(
+    Authenticated(member): Authenticated<Member>,
     session: Session,
-    caches: Inject<CacheEngine>,
-    Valid(input): Valid<NewSession>,
-) -> laravel::Result<Redirect> {
-    match caches.authenticate(&input.token).await {
-        Ok(_) => {}
-        Err(Error::Unauthenticated) => invalid!(token => "This token is not valid."),
-        Err(error) => return Err(error.into()),
+    client: Inject<CacheClient>,
+) -> laravel::Result<HttpResponse> {
+    match client.sign_out(&member.token).await {
+        Ok(()) | Err(Error::Unauthenticated) => {}
+        Err(error) => tracing::warn!(%error, "the cache server did not revoke a session at sign-out"),
     }
-
-    session.regenerate()?;
-    session.put(TOKEN, input.token);
-
-    Ok(redirect!(caches::index))
-}
-
-pub async fn destroy(session: Session) -> laravel::Result<Redirect> {
     session.invalidate()?;
+    inertia::clear_history()?;
 
-    Ok(redirect!(caches::index))
+    let tenant = member
+        .tenant_in_address
+        .map(|tenant| format!("tenant={tenant}&"))
+        .unwrap_or_default();
+
+    inertia::location(format!("/sign-in?{tenant}reason=signedout"))
 }

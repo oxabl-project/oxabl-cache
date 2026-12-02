@@ -1,15 +1,13 @@
 # oxabl-cache app
 
-The web application for the hosted oxabl-cache service, on [Laravel for Rust](https://laravel.com/rust/docs) with an Inertia, React and [ui-sdk](https://ui-sdk.dev) frontend. It is an evaluation slice for now:
+The web application for the hosted oxabl-cache service, on [Laravel for Rust](https://laravel.com/rust/docs) with an Inertia, React and [ui-sdk](https://ui-sdk.dev) frontend. It is a client of the cache server: it calls the server's `/v1` API with the signed-in member's session token, links no crate of the server, and serves no `/v1` route.
 
-- `GET /v1/me` of [the protocol](../docs/protocol.md), with the bearer token checked by `oxabl-cache-core` and errors in the protocol's envelope (no `request_id` yet).
-- `/caches`: one Inertia page that signs a member in with a cache token, kept in the session, and lists the caches it can see with their quota.
-
-The use cases come from `oxabl-cache-core` by path. Its metadata stays in its own SQLite file (`OXABL_META_PATH`, default `storage/app/meta.sqlite`), apart from the app's database. Compaction is not wired: it stays in `oxabl-cache-server`.
+- `/sign-in`: a member signs in through the tenant's identity provider. The browser reads the provider's discovery document and keeps the PKCE verifier (`resources/js/sign-in/`); the app keeps `state` and `nonce` in a single-use pending sign-in in its session, checks them on `POST /sign-in/callback`, and exchanges the ID token at `POST /v1/auth/oidc` (`src/http/handlers/sign_in*.rs`). The server's session token stays in the app's session (`MemberSession`, `src/http/member.rs`) and never reaches a page. A 401 from the server drops it and sends the member back to `/sign-in?reason=expired`. `DELETE /session` signs out and clears Inertia's encrypted history. `SIGN_IN_ATTEMPTS_PER_MINUTE` (default 10) limits sign-in posts from one address.
+- `/caches`: the caches the member can see (`GET /v1/me`), the tenant's own view for a tenant admin (`GET /v1/tenant/caches`) and the pending join requests of the caches the member owns (at most 32 calls), fetched together and rendered once. A panel whose call failed shows the server's message.
 
 It is its own Cargo workspace and its own pnpm project, as `desktop/` and `web/` are, so the framework's dependency tree stays out of the server's lockfile and its dependency gate.
 
-Local work uses SQLite. Production and CI use Postgres.
+Local work uses SQLite. Production and CI use Postgres. The tests need no `.env`: without `DB_CONNECTION` and `DATABASE_URL` they run on SQLite in memory.
 
 ```sh
 cd app
@@ -20,7 +18,7 @@ pnpm install
 laravel dev            # the server, a queue worker and Vite; or pnpm run dev
 ```
 
-Every page response carries a strict Content-Security-Policy with a per-request nonce, `Cross-Origin-Opener-Policy` and `Referrer-Policy` (`src/http/middleware/page_lockdown.rs`). `CACHE_EXTRA_CONNECT_SRC` adds origins to `connect-src`. The owner worker (`resources/js/owner/`) loads the WebAssembly build of `oxabl-cache-web-crypto`; `pnpm run wasm` builds it into `resources/js/wasm/` and needs the nix dev shell (`nix develop`). `pnpm run test:browser` builds the binaries and runs the Playwright tests in `tests/browser/` with the nix Chromium (`OXABL_APP_CHROMIUM`). They fail on any CSP or Trusted Types violation. Run `pnpm run wasm` and `pnpm run build` first.
+Every page response carries a strict Content-Security-Policy with a per-request nonce, `Cross-Origin-Opener-Policy` and `Referrer-Policy` (`src/http/middleware/page_lockdown.rs`). `CACHE_EXTRA_CONNECT_SRC` adds origins to `connect-src`. The owner worker (`resources/js/owner/`) loads the WebAssembly build of `oxabl-cache-web-crypto`; `pnpm run wasm` builds it into `resources/js/wasm/` and needs the nix dev shell (`nix develop`). `pnpm run test:browser` builds the app, the cache server of the root workspace and `tests/browser/world` (the fake identity provider of `tests/e2e`; `scripts/build-browser-world.sh`), and runs the Playwright tests in `tests/browser/` with the nix Chromium (`OXABL_APP_CHROMIUM`) inside a network namespace of their own (`scripts/in-netns.sh`, which needs unprivileged user namespaces, as the e2e OIDC tests do). Each worker signs in against a real server and its own provider. The tests fail on any CSP or Trusted Types violation. Run `pnpm run wasm` and `pnpm run build` first.
 
 The app is a client of the cache server. `src/cache/` holds the typed client of its `/v1` API, which takes the member's session token on each call, and the `.oxabl/cache.toml` renderer. `AppMode` (`src/config/mode.rs`) reads the environment at start: `CACHE_SERVER_URL` is the address the app calls, `CACHE_SERVER_PUBLIC_URL` (default: the same) the one written into `cache.toml`, `HOSTED` and `OPERATOR_CONSOLE` default to `false`, and `OXABL_OPERATOR_TOKEN` is optional and never printed. The client's tests replay answers recorded from a real server in `tests/fixtures/server/`; `scripts/record-server-fixtures.sh` records them again (inside `nix develop`, with user namespaces, as the e2e OIDC tests need).
 

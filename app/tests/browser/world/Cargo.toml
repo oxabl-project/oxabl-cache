@@ -1,0 +1,25 @@
+# The fake identity provider of tests/e2e, started for the app's browser tests. Its own workspace:
+# it links the root workspace's test harness, which the app itself never does. Its lockfile is
+# made from the root Cargo.lock by scripts/build-browser-world.sh and is not committed, so it pins
+# no release package of the root workspace.
+[workspace]
+
+[package]
+name = "oxabl-cache-app-browser-world"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+[dependencies]
+oxabl-cache-e2e = { path = "../../../../tests/e2e" }
+base64 = "0.22"
+serde_json = "1"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

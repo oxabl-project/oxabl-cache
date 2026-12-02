@@ -97,9 +97,9 @@ policyTest('the arrow keys move the choice and the focus together', async ({ pag
     expect(await isDark(page)).toBe(true);
 });
 
-policyTest('the choice survives a visit to another page without a reload', async ({ page, app }) => {
+policyTest('the choice survives a visit to another page without a reload', async ({ page, app, world }) => {
     await page.emulateMedia({ colorScheme: 'light' });
-    await signIn(page, app);
+    await signIn(page, app, world);
     await mode(page, 'Dark').click();
 
     await page.getByRole('link', { name: 'oxabl cache home' }).click();
@@ -108,9 +108,9 @@ policyTest('the choice survives a visit to another page without a reload', async
     await expect(mode(page, 'Dark')).toBeChecked();
 });
 
-policyTest('below 640px the theme control and the links are in the menu panel', async ({ page, app }) => {
+policyTest('below 640px the theme control and the links are in the menu panel', async ({ page, app, world }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await signIn(page, app);
+    await signIn(page, app, world);
     await expect(page.getByRole('radiogroup', { name: 'Colour theme' })).toBeHidden();
     await expect(page.getByRole('dialog')).toBeHidden();
 
@@ -131,9 +131,9 @@ policyTest('below 640px the theme control and the links are in the menu panel', 
 
 policyTest(
     'the menu panel closes when the viewport grows past 640px, and a link in it closes it',
-    async ({ page, app }) => {
+    async ({ page, app, world }) => {
         await page.setViewportSize({ width: 390, height: 844 });
-        await signIn(page, app);
+        await signIn(page, app, world);
         await page.getByRole('button', { name: 'Open menu' }).click();
         await expect(page.getByRole('dialog', { name: 'Site menu' })).toBeVisible();
 
@@ -144,15 +144,15 @@ policyTest(
         await page.getByRole('button', { name: 'Open menu' }).click();
         await page.getByRole('dialog', { name: 'Site menu' }).getByRole('link', { name: 'caches' }).click();
         await expect(page.getByRole('dialog')).toBeHidden();
-        await expect(page.getByRole('heading', { name: 'Caches' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Caches', level: 1 })).toBeVisible();
     },
 );
 
-policyTest('the menu panel signs the member out', async ({ page, app }) => {
+policyTest('the menu panel signs the member out', async ({ page, app, world }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await signIn(page, app);
+    await signIn(page, app, world);
     await page.getByRole('button', { name: 'Open menu' }).click();
     await page.getByRole('dialog', { name: 'Site menu' }).getByRole('button', { name: 'sign out' }).click();
-    await expect(page.getByRole('textbox', { name: 'Token' })).toBeVisible();
+    await expect(page.getByText('You are signed out.')).toBeVisible();
     await expect(page.getByRole('dialog')).toBeHidden();
 });

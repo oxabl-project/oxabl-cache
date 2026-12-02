@@ -66,8 +66,8 @@ policyTest('the home page preloads the faces of its first paint, and fetches eac
     await expectFontsPreloadedOnce(page, requested);
 });
 
-policyTest('a signed-in page preloads the code face too, and fetches each face once', async ({ page, app }) => {
-    await signIn(page, app);
+policyTest('a signed-in page preloads the code face too, and fetches each face once', async ({ page, app, world }) => {
+    await signIn(page, app, world);
     const requested = watchFontRequests(page);
     await page.reload();
     await expect(page.locator('main code').first()).toBeVisible();
@@ -126,9 +126,10 @@ for (const width of [1280, 1920]) {
         browser,
         page,
         app,
+        world,
     }) => {
         await page.setViewportSize({ width, height: 900 });
-        await signIn(page, app);
+        await signIn(page, app, world);
         await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
         await page.evaluate(async () => document.fonts.ready);
         const real = await boxesOf(page);
@@ -195,8 +196,8 @@ const FACES: readonly (readonly [string, string, RegExp])[] = [
     ['a code element', 'main code', /IBM Plex Mono/u],
 ];
 
-test('the built pages paint the wordmark, chrome, prose and code in the four faces', async ({ page, app }) => {
-    await signIn(page, app);
+test('the built pages paint the wordmark, chrome, prose and code in the four faces', async ({ page, app, world }) => {
+    await signIn(page, app, world);
     await page.evaluate(async () => document.fonts.ready);
 
     const painted = await Promise.all(FACES.map(async ([, selector]) => paintedFonts(page, selector)));
@@ -213,8 +214,8 @@ test('the built pages paint the wordmark, chrome, prose and code in the four fac
     }
 });
 
-test('Martian Mono stays out of prose and code, and Plex Mono out of chrome', async ({ page, app }) => {
-    await signIn(page, app);
+test('Martian Mono stays out of prose and code, and Plex Mono out of chrome', async ({ page, app, world }) => {
+    await signIn(page, app, world);
 
     const prose = await familiesOf(page, PROBES.prose);
     const code = await familiesOf(page, PROBES.code);

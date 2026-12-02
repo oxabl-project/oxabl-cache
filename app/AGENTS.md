@@ -5,7 +5,8 @@ The oxabl-cache web application: a Laravel for Rust application with an Inertia 
 ## Project Layout
 
 - `src/app.rs` — Application configuration (`Application::configure()`), migrations, auth, routing, and middleware.
-- `src/routes/` — Route definitions (`web.rs`, `api.rs`, `channels.rs`).
+- `src/routes/` — Route definitions (`web.rs`, `channels.rs`). The app serves no `/v1` route: it is a client of the cache server.
+- `src/cache/` — The typed client of the cache server's API. Handlers call the server only through it, with the member's session token from `MemberSession` (`src/http/member.rs`).
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.

@@ -6,6 +6,11 @@ use laravel::view;
 /// The fixed policy of the files under `/build/`. It has no nonce, so the files stay cacheable.
 pub const STATIC_ASSET_POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
 
+/// Origins one page may connect to besides the fixed ones, such as the tenant's identity
+/// provider. A handler puts it in its response's extensions.
+#[derive(Debug, Clone)]
+pub struct PageConnectSrc(pub Vec<String>);
+
 #[derive(Debug, Clone, Section)]
 pub struct PageLockdown {
     /// Extra origins the page may connect to, separated by spaces.
@@ -105,9 +110,18 @@ pub async fn content_security_policy(request: Request, next: Next) -> Response {
     view::use_csp_nonce(&nonce);
 
     let config = laravel::config();
-    let extra = config.section::<PageLockdown>().extra_connect_src.clone();
+    let mut extra = config.section::<PageLockdown>().extra_connect_src.clone();
     let vite = vite_dev_origin(&config);
     let response = next.run(request).await;
+    if let Some(page) = response.extensions().get::<PageConnectSrc>() {
+        extra.extend(
+            page.0
+                .iter()
+                .filter(|origin| !extra.contains(origin))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+    }
 
     response
         .with_header("content-security-policy", policy(&nonce, &extra, vite.as_deref()))

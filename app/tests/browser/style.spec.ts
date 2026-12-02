@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
 import { expect, policyTest } from './support/fixtures';
 import type { RunningApp } from './support/app';
-import { signIn } from './support/flows';
+import type { World } from './support/world';
+import { signIn, signInUrl } from './support/flows';
 
 const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
 const WEIGHTS = new Set(['400', '500']);
@@ -115,7 +116,7 @@ async function lawBreaks(page: Page): Promise<Finding[]> {
     return (await measureBody(page)).flatMap((measured) => findingsOf(measured));
 }
 
-const PAGES: readonly (readonly [string, (page: Page, app: RunningApp) => Promise<void>])[] = [
+const PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: World) => Promise<void>])[] = [
     [
         'home',
         async (page, app) => {
@@ -125,15 +126,15 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp) => Promis
     ],
     [
         'sign-in',
-        async (page, app) => {
-            await page.goto(`${app.origin}/caches`);
+        async (page, app, world) => {
+            await page.goto(signInUrl(app, world));
             await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
         },
     ],
     [
         'caches',
-        async (page, app) => {
-            await signIn(page, app);
+        async (page, app, world) => {
+            await signIn(page, app, world);
             await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
         },
     ],
@@ -146,9 +147,9 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp) => Promis
     ],
     [
         'caches, menu panel open',
-        async (page, app) => {
+        async (page, app, world) => {
             await page.setViewportSize({ width: 390, height: 844 });
-            await signIn(page, app);
+            await signIn(page, app, world);
             await page.getByRole('button', { name: 'Open menu' }).click();
             await expect(page.getByRole('dialog', { name: 'Site menu' })).toBeVisible();
         },
@@ -157,10 +158,13 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp) => Promis
 
 for (const scheme of ['light', 'dark'] as const) {
     for (const [name, open] of PAGES) {
-        policyTest(`the ${name} page keeps the laws of the design in the ${scheme} theme`, async ({ page, app }) => {
-            await page.emulateMedia({ colorScheme: scheme });
-            await open(page, app);
-            expect(await lawBreaks(page)).toEqual([]);
-        });
+        policyTest(
+            `the ${name} page keeps the laws of the design in the ${scheme} theme`,
+            async ({ page, app, world }) => {
+                await page.emulateMedia({ colorScheme: scheme });
+                await open(page, app, world);
+                expect(await lawBreaks(page)).toEqual([]);
+            },
+        );
     }
 }

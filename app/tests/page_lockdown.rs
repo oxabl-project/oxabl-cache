@@ -131,7 +131,7 @@ async fn production_never_allows_the_vite_dev_server() {
 
 #[laravel::test]
 async fn a_page_is_locked_down_with_the_nonce_of_its_request(app: Application) {
-    let response = app.get("/caches").await;
+    let response = app.get("/").await;
     let body = response.text();
     let nonce = nonce_in(&body);
 
@@ -148,7 +148,7 @@ async fn a_page_is_locked_down_with_the_nonce_of_its_request(app: Application) {
         .assert_header("cross-origin-opener-policy", "same-origin")
         .assert_header("referrer-policy", "no-referrer");
 
-    let other = app.get("/caches").await;
+    let other = app.get("/").await;
     let other_body = other.text();
     assert_ne!(nonce_in(&other_body), nonce);
 }
@@ -164,7 +164,7 @@ async fn an_error_page_is_locked_down_too(app: Application) {
 
 #[laravel::test(app = app_with_valid_extra_connect_src)]
 async fn valid_extra_connect_origins_are_added_to_connect_src(app: Application) {
-    app.get("/caches").await.assert_ok().assert_header_contains(
+    app.get("/").await.assert_ok().assert_header_contains(
         "content-security-policy",
         "connect-src 'self' https://a.example https://b.example:8443;",
     );
@@ -172,7 +172,7 @@ async fn valid_extra_connect_origins_are_added_to_connect_src(app: Application) 
 
 #[laravel::test(app = app_with_invalid_extra_connect_src)]
 async fn invalid_extra_connect_origins_are_left_out_of_connect_src(app: Application) {
-    let response = app.get("/caches").await;
+    let response = app.get("/").await;
     response.assert_ok();
     let policy = response
         .header("content-security-policy")

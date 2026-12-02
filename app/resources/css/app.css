@@ -411,6 +411,50 @@
     [data-slot='meter-indicator'] {
         background: var(--ink-muted);
     }
+
+    /* A cache's usage bar: 160px wide, warn from 80% of the quota, error at the quota. */
+    [data-slot='meter'][data-usage] [data-slot='meter-track'] {
+        width: 160px;
+    }
+
+    [data-slot='meter'][data-usage][data-level='warn'] [data-slot='meter-indicator'] {
+        background: var(--warn);
+    }
+
+    [data-slot='meter'][data-usage][data-level='full'] [data-slot='meter-indicator'] {
+        background: var(--error);
+    }
+
+    /* A list of caches: rules between rows, ids and numbers in the code face. */
+    table.caches {
+        @apply text-code;
+        border-collapse: collapse;
+    }
+
+    table.caches :is(th, td) {
+        padding: 8px 16px 8px 0;
+        border-bottom: 1px solid var(--rule);
+        text-align: left;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+
+    table.caches thead th {
+        @apply font-chrome text-chrome text-ink-muted uppercase;
+        font-weight: 400;
+    }
+
+    table.caches tbody th {
+        font-weight: 500;
+    }
+
+    .badge {
+        @apply font-chrome text-chrome uppercase;
+        margin-left: 8px;
+        padding: 0 4px;
+        border: 1px solid var(--rule-strong);
+        font-weight: 400;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
