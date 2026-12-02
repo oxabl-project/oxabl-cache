@@ -43,6 +43,8 @@ export interface OwnerPanelsProps {
     /** The origins the page's policy lets it reach. */
     reachable: string[];
     now: number;
+    /** Tells the page whether an open vault's pins differ from the tenant's sign-in. */
+    onPinsDiffer: (differ: boolean) => void;
 }
 
 type Phase =
@@ -86,6 +88,14 @@ export default function OwnerPanels(props: OwnerPanelsProps) {
     const current = useRef(worker);
     current.current = worker;
     useEffect(() => () => void current.current?.lock(), []);
+
+    const openFacts = phase.kind === 'locked' ? null : phase.facts;
+    const tenantPair = tenantPairOf(props.signIn);
+    const pinsDiffer = openFacts !== null && tenantPair !== null && !pinsMatch(openFacts, tenantPair);
+    const { onPinsDiffer } = props;
+    useEffect(() => {
+        onPinsDiffer(pinsDiffer);
+    }, [pinsDiffer, onPinsDiffer]);
 
     const lock = async (): Promise<void> => {
         await worker?.lock();

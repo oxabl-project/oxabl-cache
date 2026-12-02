@@ -1,4 +1,5 @@
 import { Link } from '@inertiajs/react';
+import { useState } from 'react';
 import CacheTomlPanel, { type CacheTomlView } from '../parts/CacheTomlPanel';
 import Facts from '../parts/Facts';
 import { formatBytes } from '../parts/format';
@@ -36,6 +37,8 @@ interface Props extends TenantPanelData {
  * themselves never do: the owner module reads them once the owner key is unlocked.
  */
 export default function Cache({ overview, cache_toml, vault, join_requests, sign_in, reachable, ...tenant }: Props) {
+    const [clientIdWithheld, setClientIdWithheld] = useState(false);
+
     return (
         <div className="flex flex-col gap-8">
             <p>
@@ -62,13 +65,14 @@ export default function Cache({ overview, cache_toml, vault, join_requests, sign
                         signIn={sign_in}
                         reachable={reachable}
                         now={overview.value.now}
+                        onPinsDiffer={setClientIdWithheld}
                     />
                     <Panel id="config" title="Repository file: .oxabl/cache.toml">
                         <Gated
                             state={cache_toml}
                             needs={`${NEEDS_TENANT_ADMIN} The file pins the owner keys, which only a tenant admin can read.`}
                         >
-                            {(file) => <CacheTomlPanel file={file} />}
+                            {(file) => <CacheTomlPanel file={file} clientIdWithheld={clientIdWithheld} />}
                         </Gated>
                     </Panel>
                     <Panel id="quota" title="Quota and usage">
