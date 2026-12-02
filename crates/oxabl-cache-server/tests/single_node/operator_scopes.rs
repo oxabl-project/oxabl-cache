@@ -376,7 +376,11 @@ fn a_scoped_delete_waits_for_thirty_days_of_suspension_by_the_server_clock() {
     set_clock(&clock, start + HOLD_SECS - 1);
     held(json!(start + HOLD_SECS), "one second before thirty days");
 
-    assert_eq!(status("active").json()["suspended_at"], Value::Null);
+    assert_eq!(
+        status("active").json()["suspended_at"],
+        Value::Null,
+        "a resume clears the time"
+    );
     held(Value::Null, "a resumed tenant");
     let again = start + HOLD_SECS + 5;
     set_clock(&clock, again);
