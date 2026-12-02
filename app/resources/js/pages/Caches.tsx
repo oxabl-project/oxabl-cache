@@ -3,6 +3,7 @@ import { Button } from '@ui-sdk/react/button';
 import { Field, FieldError, FieldLabel } from '@ui-sdk/react/field';
 import { Meter, MeterLabel, MeterTrack, MeterIndicator, MeterValue } from '@ui-sdk/react/meter';
 import { PasswordInput, PasswordInputControl, PasswordInputToggle } from '@ui-sdk/react/password-input';
+import OwnerPanel from '../parts/OwnerPanel';
 
 interface Quota {
     hard_bytes: number;
@@ -40,6 +41,7 @@ export default function Caches({ me }: Props) {
                 {me && <Button onClick={() => router.delete('/session')}>Sign out</Button>}
             </header>
             {me ? <CacheList me={me} /> : <SignIn />}
+            {me && <OwnerPanel />}
         </main>
     );
 }

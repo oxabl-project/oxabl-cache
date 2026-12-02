@@ -20,6 +20,8 @@ pnpm install
 laravel dev            # the server, a queue worker and Vite; or pnpm run dev
 ```
 
+Every page response carries a strict Content-Security-Policy with a per-request nonce, `Cross-Origin-Opener-Policy` and `Referrer-Policy` (`src/http/middleware/page_lockdown.rs`). `CACHE_EXTRA_CONNECT_SRC` adds origins to `connect-src`. The owner worker (`resources/js/owner/`) loads the WebAssembly build of `oxabl-cache-web-crypto`; `pnpm run wasm` builds it into `resources/js/wasm/` and needs the nix dev shell (`nix develop`). `pnpm run test:browser` builds the binaries and runs the Playwright tests in `tests/browser/` with the nix Chromium (`OXABL_WEB_CHROMIUM`). They fail on any CSP or Trusted Types violation. Run `pnpm run wasm` and `pnpm run build` first.
+
 Checks, as CI runs them (the `app` job in `.github/workflows/ci.yml`):
 
 ```sh

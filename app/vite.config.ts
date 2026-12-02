@@ -26,6 +26,7 @@ export default defineConfig({
         react(),
         tailwindcss(),
     ]),
+    worker: { format: 'es' },
     server: {
         host: 'localhost',
         // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.

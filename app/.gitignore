@@ -5,6 +5,9 @@
 /node_modules
 /.vite
 
+# Playwright output
+/test-results
+
 # Vite build output and dev server hot file
 /public/build
 /public/hot
@@ -15,3 +18,6 @@
 # Local environment
 .env
 /.cargo/config.local.toml
+
+# WebAssembly bindings built by scripts/build-wasm.sh
+/resources/js/wasm
