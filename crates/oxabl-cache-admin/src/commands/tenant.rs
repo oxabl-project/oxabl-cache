@@ -18,6 +18,7 @@ const FIELDS: &[&str] = &[
     "rate",
     "burst",
     "created_at",
+    "suspended_at",
 ];
 
 fn list(admin: &Admin) -> Result<Vec<Value>, Failure> {
@@ -112,7 +113,11 @@ pub fn run(admin: &Admin, json: bool, command: TenantCommand) -> Result<(), Fail
                 );
             }
         }
-        TenantCommand::Show { tenant } => show_one(json, &find(admin, &tenant)?),
+        TenantCommand::Show { tenant } => {
+            let id = resolve(admin, &tenant)?;
+            let found = admin.json(Method::GET, &format!("/admin/v1/tenants/{id}"), None)?;
+            show_one(json, &found);
+        }
         TenantCommand::Suspend { tenant } => set_status(admin, json, &tenant, "suspended")?,
         TenantCommand::Resume { tenant } => set_status(admin, json, &tenant, "active")?,
         TenantCommand::Delete { tenant } => {

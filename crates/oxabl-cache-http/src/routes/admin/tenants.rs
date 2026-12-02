@@ -1,4 +1,4 @@
-//! `GET|POST /admin/v1/tenants`, `PATCH|DELETE /admin/v1/tenants/{t}`,
+//! `GET|POST /admin/v1/tenants`, `GET|PATCH|DELETE /admin/v1/tenants/{t}`,
 //! `PUT /admin/v1/tenants/{t}/quota`, `POST /admin/v1/tenants/{t}/tokens`.
 
 use crate::app::{App, Backend};
@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use oxabl_cache_core::domain::tenant::{Tenant, TenantLimits, TenantStatus};
 use oxabl_cache_core::time::DAY_SECS;
-use oxabl_cache_core::usecases::TenantSpec;
+use oxabl_cache_core::usecases::{AdminProof, TenantSpec};
 use oxabl_cache_core::{Conflict, Error};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,6 +26,16 @@ struct NewTenant {
     egress_bytes: Option<u64>,
     rate: Option<u32>,
     burst: Option<u32>,
+    admin: Option<FirstAdmin>,
+}
+
+/// The first administrator of a new tenant, proven by an ID token for the sign-in pair.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FirstAdmin {
+    issuer: String,
+    client_id: String,
+    id_token: String,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +73,7 @@ fn tenant_json(tenant: &Tenant) -> Value {
         "rate": tenant.rate,
         "burst": tenant.burst,
         "created_at": tenant.created_at,
+        "suspended_at": tenant.suspended_at,
     })
 }
 
@@ -78,10 +89,21 @@ pub(crate) async fn list<B: Backend>(
     ))
 }
 
-/// Creates a tenant. The name is the natural key: the identical request again is a 200.
-pub(crate) async fn create<B: Backend>(
+pub(crate) async fn get<B: Backend>(
     State(app): State<Arc<App<B>>>,
     _operator: Operator,
+    Path(tenant): Path<String>,
+) -> Result<Response, ApiError> {
+    let found = app.engine.get_tenant(tenant_id(&tenant)?).await?;
+    Ok(json_response(StatusCode::OK, &tenant_json(&found)))
+}
+
+/// Creates a tenant. The name is the natural key: the identical request again is a 200.
+/// With `admin`, the tenant is born with its first administrator and sign-in pair; a
+/// scoped operator token must name one.
+pub(crate) async fn create<B: Backend>(
+    State(app): State<Arc<App<B>>>,
+    operator: Operator,
     body: Body,
 ) -> Result<Response, ApiError> {
     let body: NewTenant = read_json(body).await?;
@@ -92,6 +114,28 @@ pub(crate) async fn create<B: Backend>(
         rate: body.rate.unwrap_or(app.defaults.rate),
         burst: body.burst.unwrap_or(app.defaults.burst),
     };
+    let Some(admin) = body.admin else {
+        operator.caller.require_unscoped()?;
+        return create_bare(&app, spec).await;
+    };
+    let proof = AdminProof {
+        issuer: admin.issuer,
+        client_id: admin.client_id,
+        id_token: admin.id_token,
+    };
+    let (tenant, created) = app
+        .engine
+        .create_tenant_with_admin(&app.verifier, spec, proof)
+        .await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok(json_response(status, &tenant_json(&tenant)))
+}
+
+async fn create_bare<B: Backend>(app: &App<B>, spec: TenantSpec) -> Result<Response, ApiError> {
     match app.engine.create_tenant(spec.clone()).await {
         Ok(id) => {
             let created = app.engine.get_tenant(id).await?;
@@ -103,7 +147,7 @@ pub(crate) async fn create<B: Backend>(
                 .list_tenants()
                 .await?
                 .into_iter()
-                .find(|tenant| tenant.name == body.name)
+                .find(|tenant| tenant.name == spec.name)
                 .ok_or(Error::Conflict(Conflict::Exists))?;
             let same = existing.hard_bytes == spec.hard_bytes
                 && existing.egress_bytes == spec.egress_bytes
@@ -137,13 +181,16 @@ pub(crate) async fn patch<B: Backend>(
     Ok(json_response(StatusCode::OK, &tenant_json(&found)))
 }
 
-/// Deletes a tenant: 202 once it is tombstoned, the removal of its caches follows asynchronously.
+/// Deletes a tenant: 202 once it is tombstoned, the removal of its caches follows
+/// asynchronously. A scoped token deletes only a tenant past the delete hold.
 pub(crate) async fn delete<B: Backend>(
     State(app): State<Arc<App<B>>>,
-    _operator: Operator,
+    operator: Operator,
     Path(tenant): Path<String>,
 ) -> Result<Response, ApiError> {
-    app.engine.delete_tenant(tenant_id(&tenant)?).await?;
+    app.engine
+        .delete_tenant(&operator.caller, tenant_id(&tenant)?)
+        .await?;
     Ok(empty(StatusCode::ACCEPTED))
 }
 

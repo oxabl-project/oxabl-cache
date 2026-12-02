@@ -1,5 +1,6 @@
 //! Tokens and sessions.
 
+use crate::domain::operator::OperatorScopes;
 use crate::domain::scope::Grant;
 use crate::ids::{CredentialId, PrincipalId, TenantId};
 
@@ -81,4 +82,6 @@ pub struct OperatorToken {
     pub expires_at: i64,
     /// Revocation time, if revoked.
     pub revoked_at: Option<i64>,
+    /// What the token may do; `None` for an unscoped token, which may do everything.
+    pub scopes: Option<OperatorScopes>,
 }

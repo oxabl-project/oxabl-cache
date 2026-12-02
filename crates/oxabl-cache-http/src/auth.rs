@@ -4,7 +4,8 @@ use crate::app::{App, Backend};
 use crate::ctx::RequestCtx;
 use crate::error::ApiError;
 use crate::path;
-use axum::extract::FromRequestParts;
+use crate::routes::admin_scope_of as scope_of;
+use axum::extract::{FromRequestParts, MatchedPath};
 use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
@@ -66,9 +67,10 @@ impl<B: Backend> FromRequestParts<Arc<App<B>>> for Authed {
     }
 }
 
-/// An authenticated service operator.
+/// An authenticated service operator whose token holds the scope of the route.
 pub(crate) struct Operator {
     pub ctx: RequestCtx,
+    pub caller: oxabl_cache_core::domain::operator::Operator,
 }
 
 impl<B: Backend> FromRequestParts<Arc<App<B>>> for Operator {
@@ -78,11 +80,21 @@ impl<B: Backend> FromRequestParts<Arc<App<B>>> for Operator {
         parts: &mut Parts,
         app: &Arc<App<B>>,
     ) -> Result<Self, Self::Rejection> {
-        app.engine
+        let caller = app
+            .engine
             .authenticate_operator(bearer(&parts.headers)?)
             .await?;
+        let route = parts
+            .extensions
+            .get::<MatchedPath>()
+            .map(MatchedPath::as_str);
+        match route.and_then(|route| scope_of(&parts.method, route)) {
+            Some(scope) => caller.require(scope)?,
+            None => caller.require_unscoped()?,
+        }
         Ok(Self {
             ctx: context(parts),
+            caller,
         })
     }
 }

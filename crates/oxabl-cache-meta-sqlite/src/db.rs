@@ -19,7 +19,7 @@ impl<T> DbResult<T> for rusqlite::Result<T> {
     }
 }
 
-fn corrupt(index: usize, what: &str) -> rusqlite::Error {
+pub(crate) fn corrupt(index: usize, what: &str) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
         index,
         Type::Blob,
