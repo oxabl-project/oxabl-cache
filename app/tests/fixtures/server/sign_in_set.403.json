@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "the ID token does not prove the issuer and client id",
+      "request_id": "6r1jr41zfcewvawvjx8tf8e3zt",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/tenant/sign-in",
+  "status": 403
+}

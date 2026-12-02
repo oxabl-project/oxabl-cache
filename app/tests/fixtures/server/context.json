@@ -1,6 +1,7 @@
 {
-  "cache": "c_1tjkta3zezrf75n3np0tgcdxn1",
+  "cache": "c_2rmt3gxtn1agbnypz3rdgsbvar",
+  "client_id": "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17",
   "issuer": "https://idp.test/people",
-  "join_request": "j_210xyshk6expr4sgrp2tm63zsd",
-  "tenant": "t_24v6bqgxxp16ssp8syykx2h45x"
+  "join_request": "j_5h1df3q4y6a7nfq09xxpbb2y91",
+  "tenant": "t_440ettxdp8dsa7jskv2kfn41ss"
 }

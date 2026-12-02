@@ -41,7 +41,15 @@ export default function Caches({ list, admin, pending }: Props) {
                     {list.message}
                 </p>
             ) : (
-                <CacheTable list={list.value} admin={admin} pending={pending} />
+                <>
+                    <CacheTable list={list.value} admin={admin} pending={pending} />
+                    {list.value.tenant_admin && (
+                        <p>
+                            {/* A full page load: the settings page's policy names the tenant's issuers. */}
+                            <a href="/settings/sign-in">Sign-in settings</a>
+                        </p>
+                    )}
+                </>
             )}
             <OwnerPanel />
         </div>

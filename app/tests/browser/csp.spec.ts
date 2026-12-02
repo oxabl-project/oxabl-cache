@@ -1,5 +1,5 @@
 import { expect, policyTest, test } from './support/fixtures';
-import { signIn, signInUrl } from './support/flows';
+import { signIn, signInAsAdmin, signInUrl } from './support/flows';
 
 const HEADERS = {
     'cross-origin-opener-policy': 'same-origin',
@@ -12,8 +12,8 @@ const DIRECTIVES = [
     /^style-src 'self' 'nonce-[\w-]+'$/,
     "img-src 'self' data:",
     "font-src 'self'",
-    // The sign-in pages add the tenant's identity provider (checked below).
-    /^connect-src 'self'( https:\/\/idp-\d+\.test)?$/,
+    // The sign-in pages add the tenant's identity provider and its token endpoint (checked below).
+    /^connect-src 'self'( https:\/\/idp-\d+\.test https:\/\/idp-\d+\.test:8443)?$/,
     "worker-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
@@ -21,6 +21,25 @@ const DIRECTIVES = [
     "require-trusted-types-for 'script'",
     'trusted-types oxabl-worker',
 ];
+
+/** The headers of a page response, and its policy, directive by directive. */
+function expectLockedDown(path: string, headers: Record<string, string>): string {
+    for (const [name, value] of Object.entries(HEADERS)) {
+        expect(headers[name], `${path} ${name}`).toBe(value);
+    }
+    const policy = headers['content-security-policy'] ?? '';
+    const directives = policy.split('; ');
+    expect(directives, `${path} directives`).toHaveLength(DIRECTIVES.length);
+    DIRECTIVES.forEach((expected, index) => {
+        const actual = directives[index] ?? '';
+        if (typeof expected === 'string') {
+            expect(actual).toBe(expected);
+        } else {
+            expect(actual).toMatch(expected);
+        }
+    });
+    return policy;
+}
 
 function nonceOf(policy: string): string {
     const nonce = /script-src 'nonce-([\w-]+)'/.exec(policy)?.[1];
@@ -34,21 +53,7 @@ policyTest('every page carries the headers and the one nonce of its request', as
     for (const path of pages) {
         const response = await page.goto(`${app.origin}${path}`);
         expect(response).not.toBeNull();
-        const headers = response?.headers() ?? {};
-        for (const [name, value] of Object.entries(HEADERS)) {
-            expect(headers[name], `${path} ${name}`).toBe(value);
-        }
-        const policy = headers['content-security-policy'] ?? '';
-        const directives = policy.split('; ');
-        expect(directives, `${path} directives`).toHaveLength(DIRECTIVES.length);
-        DIRECTIVES.forEach((expected, index) => {
-            const actual = directives[index] ?? '';
-            if (typeof expected === 'string') {
-                expect(actual).toBe(expected);
-            } else {
-                expect(actual).toMatch(expected);
-            }
-        });
+        const policy = expectLockedDown(path, response?.headers() ?? {});
 
         const nonce = nonceOf(policy);
         nonces.add(nonce);
@@ -71,10 +76,49 @@ policyTest('only the sign-in page may reach the identity provider', async ({ pag
         (await page.goto(`${app.origin}${path}`))?.headers()['content-security-policy'] ?? '';
     const issuer = new URL(world.idp.issuer).origin;
 
-    expect(await policyOf(`/sign-in?tenant=${world.tenant}`)).toContain(`connect-src 'self' ${issuer};`);
+    expect(await policyOf(`/sign-in?tenant=${world.tenant}`)).toContain(
+        `connect-src 'self' ${issuer} ${world.idp.tokenOrigin};`,
+    );
     expect(await policyOf('/')).toContain("connect-src 'self';");
     await signIn(page, app, world);
     expect(await policyOf('/caches')).toContain("connect-src 'self';");
+});
+
+policyTest(
+    'the sign-in settings page may reach the identity provider, where a check starts',
+    async ({ page, app, world }) => {
+        await signInAsAdmin(page, app, world);
+
+        const response = await page.goto(`${app.origin}/settings/sign-in`);
+
+        const policy = expectLockedDown('/settings/sign-in', response?.headers() ?? {});
+        const issuer = new URL(world.idp.issuer).origin;
+        expect(policy).toContain(`connect-src 'self' ${issuer} ${world.idp.tokenOrigin};`);
+        await expect(page.getByRole('heading', { name: 'Access policies' })).toBeVisible();
+        await expect(page.getByRole('rowheader', { name: 'readers' })).toBeVisible();
+    },
+);
+
+policyTest('a token endpoint on a second origin passes the policy', async ({ page, app, world }) => {
+    const callbackPolicies: string[] = [];
+    const tokenRequests: string[] = [];
+    page.on('response', (response) => {
+        if (response.url().startsWith(`${app.origin}/sign-in/callback?`)) {
+            callbackPolicies.push(response.headers()['content-security-policy'] ?? '');
+        }
+    });
+    page.on('request', (request) => {
+        if (request.url().startsWith(`${world.idp.tokenOrigin}/`)) {
+            tokenRequests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+        }
+    });
+
+    await signIn(page, app, world);
+
+    expect(new URL(world.idp.tokenOrigin).origin).not.toBe(new URL(world.idp.issuer).origin);
+    expect(tokenRequests, 'the browser traded the code at the second origin').toEqual(['POST /people/token']);
+    expect(callbackPolicies).toHaveLength(1);
+    expect(callbackPolicies[0]).toContain(`${world.idp.tokenOrigin};`);
 });
 
 policyTest('a guest goes to the sign-in page without the owner module', async ({ page, app, world }) => {

@@ -57,6 +57,8 @@ pub struct PrincipalGrant {
 pub struct Issuer {
     pub issuer: String,
     pub shape: String,
+    /// The client ids its ID tokens may carry as audience, besides the tenant's default one.
+    pub audiences: Vec<String>,
     pub created_at: u64,
 }
 
@@ -76,6 +78,25 @@ pub struct WorkloadPolicy {
 pub struct SignInIssuer {
     pub issuer: String,
     pub client_id: String,
+}
+
+/// The body of `PUT /v1/tenant/sign-in`: the pair and an ID token of the issuer for the client id,
+/// as proof that the tenant owns the registration.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct NewSignIn {
+    pub issuer: String,
+    pub client_id: String,
+    pub id_token: String,
+}
+
+impl std::fmt::Debug for NewSignIn {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NewSignIn")
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// An access policy (`GET /v1/tenant/access-policies`). The server never returns the claim value.

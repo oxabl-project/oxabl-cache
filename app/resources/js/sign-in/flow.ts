@@ -1,10 +1,11 @@
 import { postToApp } from './app';
 import { stringField, stringsField } from './decode';
 import { authorizationUrl, challengeOf, discover, exchangeCode, newVerifier } from './oidc';
-import { nowSeconds, savePendingSignIn, takePendingSignIn } from './pending';
+import { type FinishPath, nowSeconds, savePendingSignIn, takePendingSignIn } from './pending';
 import { fail, ok, type Result, type SignInError } from './result';
 
 export const CALLBACK_PATH = '/sign-in/callback';
+export const PROOF_TOKEN_PATH = '/settings/sign-in/proof/token';
 
 /** Where sign-in runs and where it keeps its half of the state. */
 export interface SignInEnv {
@@ -12,12 +13,41 @@ export interface SignInEnv {
     readonly storage: Storage;
 }
 
+/** How one kind of sign-in starts and where it ends. */
+interface Start {
+    readonly path: string;
+    readonly body: Readonly<Record<string, unknown>>;
+    readonly finishPath: FinishPath;
+    readonly prompt?: 'login';
+}
+
+/** Starts a member's sign-in with the tenant's identity provider. */
+export function beginSignIn(tenant: string | null, env: SignInEnv): Promise<Result<string, SignInError>> {
+    return begin({ path: '/sign-in/start', body: tenant === null ? {} : { tenant }, finishPath: CALLBACK_PATH }, env);
+}
+
+/**
+ * Starts a tenant admin's check of a new issuer and client id: a sign-in with them that asks the
+ * person to sign in again, whose ID token proves the pair and never becomes a session.
+ */
+export function beginProof(issuer: string, clientId: string, env: SignInEnv): Promise<Result<string, SignInError>> {
+    return begin(
+        {
+            path: '/settings/sign-in/proof',
+            body: { issuer, client_id: clientId },
+            finishPath: PROOF_TOKEN_PATH,
+            prompt: 'login',
+        },
+        env,
+    );
+}
+
 /**
  * Asks the app for a pending sign-in, reads the issuer's discovery document, keeps the PKCE
  * verifier and the token endpoint for the callback, and returns the authorization address.
  */
-export async function beginSignIn(tenant: string | null, env: SignInEnv): Promise<Result<string, SignInError>> {
-    const started = await postToApp('/sign-in/start', tenant === null ? {} : { tenant });
+async function begin(start: Start, env: SignInEnv): Promise<Result<string, SignInError>> {
+    const started = await postToApp(start.path, start.body);
     if (!started.ok) {
         return started;
     }
@@ -40,24 +70,24 @@ export async function beginSignIn(tenant: string | null, env: SignInEnv): Promis
         tokenEndpoint: discovery.value.tokenEndpoint,
         clientId,
         redirectUri,
+        finishPath: start.finishPath,
         startedAtSeconds: nowSeconds(),
     });
-    return ok(
-        authorizationUrl({
-            authorizationEndpoint: discovery.value.authorizationEndpoint,
-            clientId,
-            redirectUri,
-            scopes,
-            state,
-            nonce,
-            challenge: await challengeOf(verifier),
-        }),
-    );
+    const request = {
+        authorizationEndpoint: discovery.value.authorizationEndpoint,
+        clientId,
+        redirectUri,
+        scopes,
+        state,
+        nonce,
+        challenge: await challengeOf(verifier),
+    };
+    return ok(authorizationUrl(start.prompt === undefined ? request : { ...request, prompt: start.prompt }));
 }
 
 /**
  * Trades the code for an ID token at the identity provider, then gives the app the token with
- * the `state` it came back with. Returns where to go next.
+ * the `state` it came back with, at the path the start named. Returns where to go next.
  */
 export async function finishSignIn(query: URLSearchParams, env: SignInEnv): Promise<Result<string, SignInError>> {
     const providerError = query.get('error');
@@ -82,7 +112,7 @@ export async function finishSignIn(query: URLSearchParams, env: SignInEnv): Prom
     if (!idToken.ok) {
         return idToken;
     }
-    const finished = await postToApp(CALLBACK_PATH, { state: query.get('state') ?? '', id_token: idToken.value });
+    const finished = await postToApp(pending.finishPath, { state: query.get('state') ?? '', id_token: idToken.value });
     if (!finished.ok) {
         return finished;
     }

@@ -35,6 +35,38 @@ async fn the_sign_in_page_is_ready_and_may_reach_the_issuer(app: Application) {
 }
 
 #[laravel::test]
+async fn the_sign_in_pages_may_reach_a_token_endpoint_and_key_set_on_other_origins(app: Application) {
+    let config = login_config().with_body(|body| {
+        body["token_endpoint_origin"] = json!("https://idp.test:8443");
+        body["jwks_uri_origin"] = json!("https://keys.idp.test");
+    });
+    let _http = serve(&[config]);
+    let policy = "connect-src 'self' https://idp.test https://idp.test:8443 https://keys.idp.test;";
+
+    app.get(sign_in_url())
+        .await
+        .assert_header_contains("content-security-policy", policy);
+    let (started, _state, _nonce) = start(&app).await;
+    app.get("/sign-in/callback")
+        .with_cookies_from(&started)
+        .await
+        .assert_header_contains("content-security-policy", policy);
+}
+
+#[laravel::test]
+async fn an_issuer_whose_endpoints_the_server_could_not_read_is_reachable_alone(app: Application) {
+    let config = login_config().with_body(|body| {
+        body["token_endpoint_origin"] = json!(null);
+        body["jwks_uri_origin"] = json!(null);
+    });
+    let _http = serve(&[config]);
+
+    app.get(sign_in_url())
+        .await
+        .assert_header_contains("content-security-policy", "connect-src 'self' https://idp.test;");
+}
+
+#[laravel::test]
 async fn a_tenant_without_sign_in_shows_that_it_is_not_set_up(app: Application) {
     let _http = serve(&[Recorded::load("login_config.404")]);
 
@@ -102,7 +134,7 @@ async fn starting_keeps_a_pending_sign_in_and_tells_the_browser_where_to_go(app:
     started
         .assert_ok()
         .assert_json_path("issuer", "https://idp.test/people")
-        .assert_json_path("client_id", format!("oxabl-cache:{}", context().tenant))
+        .assert_json_path("client_id", context().client_id)
         .assert_json_path("scopes", json!(["openid", "profile", "email"]));
     let body = started.json();
     let state = body["state"].as_str().expect("a state");

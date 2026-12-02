@@ -7,10 +7,12 @@ use base64::engine::general_purpose::STANDARD;
 use oxabl_cache_e2e::cache_server::{CacheServer, Tenant};
 use oxabl_cache_e2e::fake_dns::FakeDns;
 use oxabl_cache_e2e::idp::ca::TestCa;
+use oxabl_cache_e2e::idp::code::CodeLogin;
 use oxabl_cache_e2e::idp::keys::{Alg, SigningKey};
 use oxabl_cache_e2e::idp::server::Idp;
 use oxabl_cache_e2e::idp::tokens;
 use oxabl_cache_e2e::netns;
+use oxabl_cache_e2e::random;
 use oxabl_cache_e2e::workdir::TestDir;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -19,6 +21,10 @@ use std::sync::Arc;
 const OUTPUT: &str = "OXABL_APP_FIXTURES_DIR";
 const PUBLIC: &str = "10.99.0.10";
 const ISSUER: &str = "https://idp.test/people";
+/// The client id of the tenant's registration at the issuer, shaped as many providers make them.
+const CLIENT_ID: &str = "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17";
+/// A client id another tenant holds.
+const HELD_CLIENT_ID: &str = "c0ffee00-1d2e-4f3a-8b5c-6d7e8f9a0b1c";
 const DESCRIPTOR: &str = "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789";
 const BINARY: &str = "application/vnd.oxabl-cache.v1";
 /// Stands for a session secret in a recording, so no file holds a credential.
@@ -181,6 +187,20 @@ fn id_token(signing: &SigningKey, tenant: &Tenant, subject: &str, nonce: Option<
     tokens::sign(signing, &claims)
 }
 
+/// A fresh ID token of the issuer for `client_id`, with a `jti` of its own: the proof a sign-in
+/// change needs.
+fn proof(signing: &SigningKey, client_id: &str) -> String {
+    let mut claims = tokens::generic(ISSUER, client_id, "admin-person");
+    claims["jti"] = json!(random::hex(16));
+    claims["name"] = json!("Admin Person");
+    claims["email"] = json!("admin@example.com");
+    tokens::sign(signing, &claims)
+}
+
+fn sign_in_body(issuer: &str, client_id: &str, id_token: &str) -> Body {
+    Body::Json(json!({"issuer": issuer, "client_id": client_id, "id_token": id_token}))
+}
+
 /// Ids spell their 16 bytes as one big-endian number in lowercase Crockford base32.
 fn id_bytes(id: &str) -> Vec<u8> {
     const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
@@ -285,6 +305,17 @@ async fn record_the_answers_the_app_client_is_tested_with() {
     let cache = r.tenant.cache.clone();
     let signing = Arc::new(SigningKey::generate(Alg::Es256, "people-1"));
     idp.publish("/people", vec![signing.clone()]);
+    // A code grant puts a token endpoint in the discovery document, so login-config names its origin.
+    idp.code(
+        "/people",
+        CodeLogin {
+            client_id: CLIENT_ID.into(),
+            key: signing.clone(),
+            subject: "alice".into(),
+            claims: json!({}),
+            nonce_override: None,
+        },
+    );
     let owner = SigningKey::generate(Alg::EdDsa, "owner");
 
     let login_config = format!("/v1/auth/login-config?tenant={tenant}");
@@ -387,16 +418,54 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         r.admin(),
         "PUT",
         sign_in,
-        Body::Json(json!({"issuer": ISSUER})),
+        sign_in_body(ISSUER, CLIENT_ID, &proof(&signing, CLIENT_ID)),
     )
     .await;
+    let unregistered = "https://idp.test/unregistered";
     r.expect(
         400,
         "sign_in_set.400",
         r.admin(),
         "PUT",
         sign_in,
-        Body::Json(json!({"issuer": "https://idp.test/unregistered"})),
+        sign_in_body(unregistered, CLIENT_ID, &proof(&signing, CLIENT_ID)),
+    )
+    .await;
+    let stranger = SigningKey::generate(Alg::Es256, "people-1");
+    r.expect(
+        403,
+        "sign_in_set.403",
+        r.admin(),
+        "PUT",
+        sign_in,
+        sign_in_body(ISSUER, CLIENT_ID, &proof(&stranger, CLIENT_ID)),
+    )
+    .await;
+    let other = r.server.tenant("globex").await;
+    let issuer = json!({"issuer": ISSUER, "shape": "custom", "id_claims": ["sub"]});
+    r.setup(
+        201,
+        Some(&other.admin),
+        "POST",
+        "/v1/tenant/oidc/issuers",
+        Body::Json(issuer),
+    )
+    .await;
+    r.setup(
+        204,
+        Some(&other.admin),
+        "PUT",
+        sign_in,
+        sign_in_body(ISSUER, HELD_CLIENT_ID, &proof(&signing, HELD_CLIENT_ID)),
+    )
+    .await;
+    r.expect(
+        409,
+        "sign_in_set.409",
+        r.admin(),
+        "PUT",
+        sign_in,
+        sign_in_body(ISSUER, HELD_CLIENT_ID, &proof(&signing, HELD_CLIENT_ID)),
     )
     .await;
     r.expect(200, "sign_in.200", r.admin(), "GET", sign_in, Body::None)
@@ -423,7 +492,6 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         )
         .await;
     let alice = alice.json()["token"].as_str().expect("session").to_owned();
-    let stranger = SigningKey::generate(Alg::Es256, "people-1");
     let forged =
         json!({"tenant": tenant, "id_token": id_token(&stranger, &r.tenant, "mallory", None)});
     r.expect(
@@ -665,7 +733,9 @@ async fn record_the_answers_the_app_client_is_tested_with() {
     r.expect(401, "me.401", Some(&alice), "GET", "/v1/me", Body::None)
         .await;
 
-    let context = json!({"tenant": tenant, "cache": cache, "issuer": ISSUER, "join_request": id});
+    let context = json!({
+        "tenant": tenant, "cache": cache, "issuer": ISSUER, "client_id": CLIENT_ID, "join_request": id,
+    });
     let text = serde_json::to_string_pretty(&context).expect("context") + "\n";
     std::fs::write(r.output.join("context.json"), text).expect("write context");
 }

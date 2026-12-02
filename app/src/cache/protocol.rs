@@ -12,6 +12,12 @@ pub struct LoginConfig {
     pub issuer: String,
     pub client_id: String,
     pub scopes: Vec<String>,
+    /// The origin of the issuer's token endpoint, when the server could read its discovery document.
+    #[serde(deserialize_with = "nullable")]
+    pub token_endpoint_origin: Option<String>,
+    /// The origin of the issuer's key set, when the server could read its discovery document.
+    #[serde(deserialize_with = "nullable")]
+    pub jwks_uri_origin: Option<String>,
 }
 
 /// A session the server issued for an ID token (`POST /v1/auth/oidc`).

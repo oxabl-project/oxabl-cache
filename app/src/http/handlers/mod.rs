@@ -1,5 +1,9 @@
+pub mod access_policies;
 pub mod caches;
 pub mod sessions;
 pub mod sign_in;
 pub mod sign_in_callback;
+pub mod sign_in_proof;
+pub mod sign_in_proof_token;
+pub mod sign_in_settings;
 pub mod welcome;
