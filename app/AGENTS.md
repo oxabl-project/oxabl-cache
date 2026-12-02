@@ -28,6 +28,7 @@ The oxabl-cache web application: a Laravel for Rust application with an Inertia 
 - Build frontend assets: `pnpm run build` (or `pnpm run build:ssr` for SSR)
 - Build the WebAssembly the owner worker imports: `pnpm run wasm` (inside `nix develop`; run it before `pnpm run build`)
 - Browser tests under the page's Content-Security-Policy: `pnpm run test:browser` (inside `nix develop`, after `pnpm run build`)
+- Measure the fallback faces after a font changes: `pnpm run fonts:measure` (inside `nix develop`; it prints the `@font-face` rules for `resources/css/app.css`)
 
 ## Conventions
 
@@ -43,6 +44,15 @@ The oxabl-cache web application: a Laravel for Rust application with an Inertia 
 - Do not use Inertia's `<Head>`, `serverHead` or progress bar: each writes `innerHTML` and fails under Trusted Types. The server renders the title.
 - A worker script address goes through the `oxabl-worker` Trusted Types policy (`resources/js/owner/client.ts`). A new policy name needs the `trusted-types` directive changed too.
 - A new page is added to `tests/browser/csp.spec.ts`, which fails on any policy violation.
+- The theme script is the one inline script of the root view (`resources/views/app.html`). It carries the request's nonce (`csp_nonce()`) and runs before the first paint. Its storage key and rules stay in step with `resources/js/chrome/theme.ts`; the theme browser tests fail when they differ.
+- The root view has `<meta property="csp-nonce">` with no nonce on purpose: ui-sdk then adds its CSS as constructed style sheets. Without the tag a Dialog adds a `<style>` element, which the policy blocks.
+
+## Look
+
+- The oxabl.org tokens, type roles and base layer are in `resources/css/app.css`, and the `--ui-*` tokens map them onto ui-sdk. Restyle a ui-sdk part in that file, in the `components` layer, from its `data-slot`. Square corners, no shadow, ink on paper, four faces.
+- The four faces are woff2 files in `resources/fonts/`, served by the app. The build gives them stable names under `/build/fonts/` (`vite.config.ts`), and the root view preloads them by those names. A new face needs a preload line in the root view, a fallback rule from `pnpm run fonts:measure`, and a line in `tests/browser/fonts.spec.ts`.
+- Every page is wrapped in `resources/js/parts/AppLayout.tsx` by `createInertiaApp` (`resources/js/app.tsx`): the skip link, the bar, the theme control and the menu panel below 640 px, then `<main>`. A page renders its content only, never its own `<main>`.
+- The look tests are in `tests/browser/`: `load.spec.ts` (layout shift), `fonts.spec.ts` (preloads, painted faces, fallback metrics), `style.spec.ts` (the laws of the design on every page, both themes) and `theme.spec.ts`.
 
 ## Skills
 

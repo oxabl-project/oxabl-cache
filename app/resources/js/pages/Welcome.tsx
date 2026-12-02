@@ -1,7 +1,3 @@
 export default function Welcome() {
-    return (
-        <main className="flex min-h-screen items-center justify-center">
-            <h1 className="text-2xl font-medium">oxabl-cache</h1>
-        </main>
-    );
+    return <h1>oxabl-cache</h1>;
 }

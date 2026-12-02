@@ -7,6 +7,7 @@
         "dev:queue": "nodemon --watch src --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run --quiet -- queue:work\"",
         "dev:vite": "vp dev",
         "wasm": "sh scripts/build-wasm.sh",
+        "fonts:measure": "node scripts/measure-fallback-faces.ts",
         "build": "vp build",
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",

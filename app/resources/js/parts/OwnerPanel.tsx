@@ -28,10 +28,10 @@ export default function OwnerPanel() {
 
     return (
         <section aria-labelledby="owner-module" className="flex flex-col gap-2 border-t pt-6">
-            <h2 id="owner-module" className="text-lg font-medium">
+            <h2 id="owner-module" className="text-body font-medium">
                 Owner module
             </h2>
-            <p role="status" className="text-sm">
+            <p role="status" className="text-code">
                 {reply === null && 'Starting.'}
                 {reply?.kind === 'passphrase' && `Ready: the module drew a passphrase of ${reply.words} words.`}
                 {reply?.kind === 'failed' && `Failed: ${reply.message}`}

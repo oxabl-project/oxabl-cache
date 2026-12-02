@@ -19,6 +19,7 @@
         "resources/js/**/*.ts",
         "resources/js/**/*.tsx",
         "tests/browser/**/*.ts",
+        "scripts/**/*.ts",
         "vite.config.ts",
         "playwright.config.ts"
     ]
