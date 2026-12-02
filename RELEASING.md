@@ -16,7 +16,7 @@ release-please's `cargo-workspace` plugin reads every workspace member, so:
 - the unpublished crates are in the config with `skip-github-release` and `skip-changelog`: their versions move with their dependencies, but they get no tag, release or changelog;
 - the dependency graph has no cycle, dev-dependencies included. A suite that needs a crate and the crates built on it lives in its own test crate, as `tests/core-behaviour` does.
 
-The gate fixture (`scripts/gate-fixture`), the fuzz targets (`fuzz`) and the desktop app (`desktop`) are separate workspaces with their own lock files. Each member a lock file pins has an `extra-files` entry for that file, so a release bumps it too; otherwise the lock goes stale and a `--locked` build fails. release-please parses TOML values as `{value: ...}`, so a filter compares `@.name.value`.
+The gate fixture (`scripts/gate-fixture`), the fuzz targets (`fuzz`), the desktop app (`desktop`) and the web app (`app`) are separate workspaces with their own lock files. Each member a lock file pins has an `extra-files` entry for that file, so a release bumps it too; otherwise the lock goes stale and a `--locked` build fails. release-please parses TOML values as `{value: ...}`, so a filter compares `@.name.value`.
 
 A package that was never released sets `initial-version` (the desktop app: `0.1.0`). Without it, release-please makes its first release `1.0.0`.
 
@@ -41,6 +41,12 @@ crypto and client packages list `desktop/Cargo.lock` too, so a bump of theirs ke
 file in step. A desktop release runs the `desktop` job of `release.yml`, which builds the binary
 against glibc 2.34 (`desktop/scripts/package.sh`, cargo-zigbuild) and attaches the tarball and its
 SHA-256 to the GitHub release.
+
+## The web app
+
+`app/` is a `simple` release-please package (component `oxabl-cache-app`, tag `oxabl-cache-app-v<version>`, first release `0.1.0`). Its version lives in `app/Cargo.toml` and `app/Cargo.lock`, both `extra-files`, so a release keeps the app's lock file in step. The app has no path dependency on a workspace crate, so no other package lists `app/Cargo.lock`. A path dependency would need that entry, and `scripts/check-release-graph.sh` fails without it.
+
+A release publishes no crate and no tarball. The tag starts `.github/workflows/image.yml`, which builds `deploy/app/Containerfile`, runs `deploy/app/smoke.sh` on it, pushes `ghcr.io/oxabl-project/oxabl-cache-app` with the tags `<version>`, `<major>.<minor>` and `latest`, and signs the digest. The server image has its own tags (`v*`) and does not build on an app tag.
 
 ## Secrets
 
