@@ -1,6 +1,13 @@
-//! Records the answers of a real `oxabl-cache-server` that the app's typed client is tested
-//! with (`app/tests/fixtures/server/`). It records only when `OXABL_APP_FIXTURES_DIR` names
-//! the output directory: run `app/scripts/record-server-fixtures.sh`.
+//! Two tests of the app's typed client against a real `oxabl-cache-server`.
+//!
+//! The recorder writes the answers the client is tested with (`app/tests/fixtures/server/`). It
+//! records only when `OXABL_APP_FIXTURES_DIR` names the output directory: run
+//! `app/scripts/record-server-fixtures.sh`, or `app/scripts/check-server-fixtures.sh` to compare a
+//! new recording with the committed one.
+//!
+//! The full-stack test starts the same world and runs the app's own test binary
+//! (`OXABL_APP_FULL_STACK_BIN`, `app/tests/full_stack.rs`) against it: run
+//! `app/scripts/full-stack.sh`.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -16,6 +23,7 @@ use oxabl_cache_e2e::random;
 use oxabl_cache_e2e::workdir::TestDir;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 
 const OUTPUT: &str = "OXABL_APP_FIXTURES_DIR";
@@ -738,4 +746,171 @@ async fn record_the_answers_the_app_client_is_tested_with() {
     });
     let text = serde_json::to_string_pretty(&context).expect("context") + "\n";
     std::fs::write(r.output.join("context.json"), text).expect("write context");
+}
+
+const FULL_STACK_BIN: &str = "OXABL_APP_FULL_STACK_BIN";
+const FULL_STACK_REPORT: &str = "OXABL_APP_FULL_STACK_REPORT";
+
+/// Starts the world, prepares a tenant the way the app's sign-in needs it, and runs the app's
+/// `full_stack` test binary against it. It writes the binary's output to
+/// `OXABL_APP_FULL_STACK_REPORT`, so the caller can tell that the test ran and not only that this
+/// one returned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_the_apps_client_against_a_real_server() {
+    let Some(binary) = std::env::var_os(FULL_STACK_BIN).map(PathBuf::from) else {
+        return;
+    };
+    let report = std::env::var_os(FULL_STACK_REPORT)
+        .map(PathBuf::from)
+        .expect("OXABL_APP_FULL_STACK_REPORT names the file for the app test's output");
+    if !netns::enter(&[PUBLIC]) {
+        return;
+    }
+    let work = TestDir::new("full-stack").expect("work dir");
+    let (r, _dns, idp) = start(work.path().to_path_buf(), work.path()).await;
+    let tenant = r.tenant.id.clone();
+    let cache = r.tenant.cache.clone();
+    let signing = Arc::new(SigningKey::generate(Alg::Es256, "people-1"));
+    idp.publish("/people", vec![signing.clone()]);
+    idp.code(
+        "/people",
+        CodeLogin {
+            client_id: CLIENT_ID.into(),
+            key: signing.clone(),
+            subject: "alice".into(),
+            claims: json!({}),
+            nonce_override: None,
+        },
+    );
+    let owner = SigningKey::generate(Alg::EdDsa, "owner");
+
+    let issuer = json!({"issuer": ISSUER, "shape": "custom", "id_claims": ["sub"]});
+    r.setup(
+        201,
+        r.admin(),
+        "POST",
+        "/v1/tenant/oidc/issuers",
+        Body::Json(issuer),
+    )
+    .await;
+    let readers = json!({
+        "name": "readers", "issuer": ISSUER, "claim": "groups", "value": "/oxabl-readers",
+        "grants": [{"cache": cache, "scopes": ["read"]}],
+    });
+    r.setup(
+        201,
+        r.admin(),
+        "POST",
+        "/v1/tenant/access-policies",
+        Body::Json(readers),
+    )
+    .await;
+    let workload = json!({
+        "name": "ci", "issuer": ISSUER, "claims": {"sub": "ci-runner"},
+        "grants": [{"cache": cache, "scopes": ["read", "write:trusted"]}],
+    });
+    r.setup(
+        201,
+        r.admin(),
+        "POST",
+        "/v1/tenant/oidc/policies",
+        Body::Json(workload),
+    )
+    .await;
+    let owner_scopes =
+        json!({"name": "owner", "scopes": ["read", "cache:admin"], "caches": [cache]});
+    let owner_token = r
+        .setup(
+            201,
+            r.admin(),
+            "POST",
+            "/v1/tenant/tokens",
+            Body::Json(owner_scopes),
+        )
+        .await;
+    let owner_token = owner_token.json()["token"]
+        .as_str()
+        .expect("token")
+        .to_owned();
+    r.setup(
+        204,
+        r.admin(),
+        "PUT",
+        "/v1/tenant/sign-in",
+        sign_in_body(ISSUER, CLIENT_ID, &proof(&signing, CLIENT_ID)),
+    )
+    .await;
+
+    // Bob files a join request, as `oxabl-cache join` does; the app's test decides it.
+    let exchange = |subject: &str| json!({"tenant": tenant, "id_token": id_token(&signing, &r.tenant, subject, None)});
+    let bob = r
+        .setup(
+            200,
+            None,
+            "POST",
+            "/v1/auth/oidc",
+            Body::Json(exchange("bob")),
+        )
+        .await;
+    let bob = bob.json()["token"].as_str().expect("session").to_owned();
+    // A grant made directly, so the tenant's grant list has an entry to read.
+    let me = r.setup(200, Some(&bob), "GET", "/v1/me", Body::None).await;
+    let grant = json!({
+        "principal": me.json()["principal"], "cache": cache, "scopes": ["read", "write:personal"],
+    });
+    r.setup(
+        204,
+        r.admin(),
+        "PUT",
+        "/v1/tenant/grants",
+        Body::Json(grant),
+    )
+    .await;
+    let filed = json!({"descriptor": DESCRIPTOR, "id_token": id_token(&signing, &r.tenant, "bob", Some(&join_nonce(&cache)))});
+    let joins = format!("/v1/caches/{cache}/join-requests");
+    let filed = r
+        .setup(201, Some(&bob), "POST", &joins, Body::Json(filed))
+        .await;
+
+    let context = json!({
+        "server": format!("http://{}", r.server.public),
+        "tenant": tenant,
+        "cache": cache,
+        "issuer": ISSUER,
+        "client_id": CLIENT_ID,
+        "alice_id_token": id_token(&signing, &r.tenant, "alice", None),
+        "tenant_admin_token": r.tenant.admin,
+        "cache_admin_token": owner_token,
+        "sign_in_proofs": [proof(&signing, CLIENT_ID), proof(&signing, CLIENT_ID)],
+        "owner_key": hex(&owner.public_bytes()),
+        "first_roster_base64": STANDARD.encode(first_roster(&cache, &owner)),
+        "join_request": filed.json()["id"],
+        "join_label": "bob",
+    });
+    let context_file = work.path().join("context.json");
+    std::fs::write(&context_file, context.to_string()).expect("write the context");
+
+    let output = Command::new(&binary)
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app"))
+        .args([
+            "--ignored",
+            "--exact",
+            "the_apps_calls_work_against_a_real_server",
+        ])
+        // The namespace holds no database server; the app's tests then use SQLite in memory.
+        .env_remove("DB_CONNECTION")
+        .env_remove("DATABASE_URL")
+        .env("OXABL_FULL_STACK_CONTEXT", &context_file)
+        .output()
+        .expect("run the app's full-stack test");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success(),
+        "the app's full-stack test failed:\n{text}"
+    );
+    std::fs::write(report, text).expect("write the report");
 }

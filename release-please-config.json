@@ -130,6 +130,11 @@
       "skip-github-release": true,
       "skip-changelog": true
     },
+    "app/tests/browser/world": {
+      "release-type": "rust",
+      "skip-github-release": true,
+      "skip-changelog": true
+    },
     "desktop": {
       "release-type": "simple",
       "package-name": "oxabl-cache-desktop",

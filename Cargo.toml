@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tests/e2e", "tests/core-behaviour"]
+members = ["crates/*", "tests/e2e", "tests/core-behaviour", "app/tests/browser/world"]
 exclude = ["scripts/gate-fixture"]
 
 [workspace.package]
@@ -89,6 +89,14 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.sha2]
+opt-level = 3
+
+# A vault the app's browser sealed uses the owner's full scrypt work factor, which an unoptimised
+# build takes minutes to open (app/tests/browser/world).
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.hmac]
 opt-level = 3
 
 [profile.dev.package.curve25519-dalek]

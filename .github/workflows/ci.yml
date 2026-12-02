@@ -190,8 +190,17 @@ jobs:
         run: nix develop --command cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: nix develop --command cargo test --locked
-      - name: Allow unprivileged user namespaces for the browser
+      - name: Scripts
+        run: nix develop --command pnpm run test:scripts
+      # The server, the provider and the browser each run in a network namespace of their own.
+      - name: Allow unprivileged user namespaces for the server and the browser
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Contract, the recordings match the server in shape
+        run: nix develop --command pnpm run check:fixtures
+      - name: Contract, the app's calls against a real server
+        run: nix develop --command pnpm run test:full-stack
+      - name: Build the cache server and the browser world
+        run: nix develop --command sh scripts/build-browser-world.sh
       - name: Browser tests
         run: nix develop --command pnpm run test:browser
 

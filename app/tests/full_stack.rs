@@ -1,0 +1,280 @@
+//! The app's typed client against a real `oxabl-cache-server`, with no browser: every call the
+//! app makes in milestone 1, made over HTTP with real ID tokens from the fake identity provider.
+//!
+//! The test needs a server, a provider and a tenant, which `tests/e2e/tests/app_fixtures.rs`
+//! starts; `scripts/full-stack.sh` builds both and runs them. It is ignored in a plain
+//! `cargo test`. The browser suite (`tests/browser/`) covers the pages against the same server;
+//! this test covers the client's calls and its decoders with real values.
+
+use app::cache::{
+    CacheClient, CacheId, Error, JoinDecision, Limits, NewAccessPolicy, NewSignIn, OwnerKey, PolicyGrant, SessionToken,
+    TenantId,
+};
+use app::config::mode::ServerUrl;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use laravel::testing::prelude::*;
+use serde::Deserialize;
+
+/// What `tests/e2e/tests/app_fixtures.rs` prepared: the server and its tenant, tokens and proofs.
+#[derive(Deserialize)]
+struct Context {
+    server: String,
+    tenant: TenantId,
+    cache: CacheId,
+    issuer: String,
+    client_id: String,
+    /// A fresh ID token of the tenant's issuer for alice, who holds `read` through an access policy.
+    alice_id_token: String,
+    tenant_admin_token: String,
+    cache_admin_token: String,
+    /// Fresh ID tokens of the issuer for the client id, each good for one sign-in change.
+    sign_in_proofs: Vec<String>,
+    owner_key: String,
+    first_roster_base64: String,
+    /// The request bob filed, which the owner decides.
+    join_request: String,
+    join_label: String,
+}
+
+fn context() -> Context {
+    let path = std::env::var("OXABL_FULL_STACK_CONTEXT")
+        .expect("OXABL_FULL_STACK_CONTEXT is not set: run app/scripts/full-stack.sh");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+
+    serde_json::from_str(&text).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
+
+#[laravel::test]
+#[ignore = "needs a real server: run app/scripts/full-stack.sh"]
+async fn the_apps_calls_work_against_a_real_server(_app: Application) {
+    let ctx = context();
+    let server: ServerUrl = ctx.server.parse().expect("the server's address");
+    let client = CacheClient::new(&server, Limits::default());
+    let admin = SessionToken::new(ctx.tenant_admin_token.clone());
+    let owner = SessionToken::new(ctx.cache_admin_token.clone());
+
+    // Sign-in: what the page reads, and a real ID token for a session.
+    let config = client.login_config(Some(&ctx.tenant)).await.expect("login config");
+    assert_eq!(config.tenant, ctx.tenant);
+    assert_eq!(config.issuer, ctx.issuer);
+    assert_eq!(config.client_id, ctx.client_id);
+    assert!(
+        config.scopes.iter().any(|scope| scope == "openid"),
+        "{:?}",
+        config.scopes
+    );
+    assert_eq!(config.token_endpoint_origin.as_deref(), Some("https://idp.test"));
+
+    let session = client
+        .exchange(Some(&ctx.tenant), &ctx.alice_id_token)
+        .await
+        .expect("a session");
+    assert!(session.expires_at > 0);
+    assert!(
+        session
+            .grants
+            .iter()
+            .any(|grant| grant.cache.as_ref() == Some(&ctx.cache) && grant.scopes == ["read"]),
+        "{:?}",
+        session.grants
+    );
+    let alice = session.token;
+
+    // The caches page: the member's view, and the tenant administrator's.
+    let me = client.me(&alice).await.expect("me");
+    assert_eq!(me.tenant, ctx.tenant);
+    assert!(!me.tenant_admin);
+    assert_eq!(
+        me.caches.iter().map(|cache| &cache.id).collect::<Vec<_>>(),
+        [&ctx.cache]
+    );
+    let refused = client
+        .tenant_caches(&alice)
+        .await
+        .expect_err("a member is no tenant administrator");
+    assert!(refused.is_forbidden(), "{refused:?}");
+    let caches = client.tenant_caches(&admin).await.expect("the tenant's caches");
+    assert_eq!(caches.iter().map(|cache| &cache.id).collect::<Vec<_>>(), [&ctx.cache]);
+
+    // The cache page: the cache, then the tenant's lists.
+    let info = client.cache(&owner, &ctx.cache).await.expect("the cache");
+    assert_eq!(info.id, ctx.cache);
+    let unknown: CacheId = "c_00000000000000000000000000".parse().expect("a cache id");
+    assert!(
+        client
+            .cache(&owner, &unknown)
+            .await
+            .expect_err("unknown")
+            .is_not_found()
+    );
+    assert!(
+        client
+            .tokens(&admin)
+            .await
+            .expect("tokens")
+            .iter()
+            .any(|token| token.name == "owner" && token.revoked_at.is_none())
+    );
+    let users = client.users(&admin).await.expect("users");
+    assert!(users.iter().any(|user| user.label == "alice"), "{users:?}");
+    assert!(!client.grants(&admin).await.expect("grants").is_empty());
+    let issuers = client.issuers(&admin).await.expect("issuers");
+    assert_eq!(issuers[0].issuer, ctx.issuer);
+    let workloads = client.workload_policies(&admin).await.expect("workload policies");
+    assert_eq!(workloads[0].name, "ci");
+
+    // Owner keys, and the access policies the settings page changes.
+    let owner_key: OwnerKey = ctx.owner_key.parse().expect("an owner key");
+    let other_key: OwnerKey = "07".repeat(32).parse().expect("an owner key");
+    client
+        .put_owner_keys(&admin, &ctx.cache, &[owner_key, other_key])
+        .await
+        .expect("owner keys stored");
+    let keys: Vec<String> = client
+        .owner_keys(&admin, &ctx.cache)
+        .await
+        .expect("owner keys")
+        .iter()
+        .map(OwnerKey::to_hex)
+        .collect();
+    assert!(
+        keys.contains(&ctx.owner_key) && keys.contains(&"07".repeat(32)),
+        "{keys:?}"
+    );
+
+    let policy = NewAccessPolicy {
+        name: "contract".into(),
+        issuer: ctx.issuer.clone(),
+        claim: "groups".into(),
+        value: "/contract".into(),
+        grants: vec![PolicyGrant {
+            cache: ctx.cache.clone(),
+            scopes: vec!["read".into()],
+        }],
+    };
+    assert!(
+        client
+            .create_access_policy(&admin, &policy)
+            .await
+            .expect("created")
+            .created
+    );
+    assert!(
+        !client
+            .create_access_policy(&admin, &policy)
+            .await
+            .expect("the same policy again")
+            .created
+    );
+    let policies = client.access_policies(&admin).await.expect("access policies");
+    assert!(policies.iter().any(|listed| listed.name == "contract"), "{policies:?}");
+    let other = NewAccessPolicy {
+        value: "/someone-else".into(),
+        ..policy
+    };
+    let conflict = client
+        .create_access_policy(&admin, &other)
+        .await
+        .expect_err("the name with another value");
+    assert_eq!(conflict.status(), Some(409), "{conflict:?}");
+    client.delete_access_policy(&admin, "contract").await.expect("deleted");
+
+    // The owner's vault, the join request and the roster.
+    assert!(
+        client
+            .vault(&owner, &ctx.cache)
+            .await
+            .expect_err("no vault")
+            .is_not_found()
+    );
+    let sealed = b"age-encryption.org/v1\n-> scrypt full stack placeholder\n";
+    let written = client
+        .put_vault(&owner, &ctx.cache, 1, sealed)
+        .await
+        .expect("vault stored");
+    assert_eq!(written.version, 1);
+    let stale = client
+        .put_vault(&owner, &ctx.cache, 1, sealed)
+        .await
+        .expect_err("the same version again");
+    assert!(stale.is_conflict("vault_version"), "{stale:?}");
+    let vault = client.vault(&owner, &ctx.cache).await.expect("vault");
+    assert_eq!((vault.version, vault.sealed.as_slice()), (1, sealed.as_slice()));
+
+    let forbidden = client
+        .join_requests(&alice, &ctx.cache)
+        .await
+        .expect_err("a reader lists no join requests");
+    assert!(forbidden.is_forbidden(), "{forbidden:?}");
+    let batch = client.join_requests(&owner, &ctx.cache).await.expect("join requests");
+    assert_eq!(batch.requests.len(), 1);
+    assert_eq!(batch.requests[0].id.as_str(), ctx.join_request);
+    assert_eq!(batch.requests[0].label, ctx.join_label);
+    assert!(
+        batch.forwarded.contains("\"id_token\""),
+        "the worker's copy keeps the token"
+    );
+    let request = batch.requests[0].id.clone();
+    client
+        .decide_join_request(&owner, &ctx.cache, &request, JoinDecision::Approved)
+        .await
+        .expect("approved");
+    let decided = client
+        .decide_join_request(&owner, &ctx.cache, &request, JoinDecision::Approved)
+        .await
+        .expect_err("already decided");
+    assert_eq!(decided.status(), Some(409), "{decided:?}");
+
+    let roster = STANDARD.decode(&ctx.first_roster_base64).expect("roster bytes");
+    assert!(
+        client
+            .roster(&owner, &ctx.cache)
+            .await
+            .expect_err("no roster")
+            .is_not_found()
+    );
+    client
+        .put_roster(&owner, &ctx.cache, 0, &roster)
+        .await
+        .expect("roster published");
+    let stale = client
+        .put_roster(&owner, &ctx.cache, 0, &roster)
+        .await
+        .expect_err("the old version again");
+    assert!(stale.is_stale(), "{stale:?}");
+    let published = client.roster(&owner, &ctx.cache).await.expect("roster");
+    assert_eq!((published.version, published.bytes), (1, roster));
+
+    // Sign-in settings: read, change with a proof, refuse an unregistered issuer, clear.
+    let pair = client.sign_in(&admin).await.expect("sign-in");
+    assert_eq!(
+        (pair.issuer.as_str(), pair.client_id.as_str()),
+        (ctx.issuer.as_str(), ctx.client_id.as_str())
+    );
+    let again = NewSignIn {
+        issuer: ctx.issuer.clone(),
+        client_id: ctx.client_id.clone(),
+        id_token: ctx.sign_in_proofs[0].clone(),
+    };
+    client.set_sign_in(&admin, &again).await.expect("sign-in set");
+    let unregistered = NewSignIn {
+        issuer: "https://idp.test/unregistered".into(),
+        id_token: ctx.sign_in_proofs[1].clone(),
+        ..again
+    };
+    let refused = client
+        .set_sign_in(&admin, &unregistered)
+        .await
+        .expect_err("an issuer the tenant did not register");
+    assert_eq!(refused.status(), Some(400), "{refused:?}");
+    client.clear_sign_in(&admin).await.expect("sign-in cleared");
+    assert!(client.sign_in(&admin).await.expect_err("cleared").is_not_found());
+
+    // Sign out: the session stops working.
+    client.sign_out(&alice).await.expect("signed out");
+    assert_eq!(
+        client.me(&alice).await.expect_err("a revoked session"),
+        Error::Unauthenticated
+    );
+}

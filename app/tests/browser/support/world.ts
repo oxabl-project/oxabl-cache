@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const APP_DIR = path.resolve(import.meta.dirname, '../../..');
 const SERVER_BINARY = path.join(APP_DIR, '../target/debug/oxabl-cache-server');
-const WORLD_BINARY = path.join(APP_DIR, 'tests/browser/world/target/debug/oxabl-cache-app-browser-world');
+const WORLD_BINARY = path.join(APP_DIR, '../target/debug/oxabl-cache-app-browser-world');
 const START_TIMEOUT_MS = 20_000;
 /** The addresses `scripts/in-netns.sh` adds to the loopback: one for each worker. */
 const FIRST_HOST = 10;
