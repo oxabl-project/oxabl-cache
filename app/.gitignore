@@ -21,3 +21,7 @@
 
 # WebAssembly bindings built by scripts/build-wasm.sh
 /resources/js/wasm
+
+# Made from the root Cargo.lock by scripts/build-browser-world.sh
+/tests/browser/world/Cargo.lock
+/tests/browser/world/target

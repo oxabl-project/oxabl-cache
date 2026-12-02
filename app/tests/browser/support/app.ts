@@ -9,15 +9,8 @@ const APP_DIR = path.resolve(import.meta.dirname, '../../..');
 const DEBUG = path.join(APP_DIR, 'target/debug');
 const START_TIMEOUT_MS = 20_000;
 
-export interface Seeded {
-    readonly admin: string;
-    readonly reader: string;
-    readonly cache: string;
-}
-
 export interface RunningApp {
     readonly origin: string;
-    readonly seeded: Seeded;
     readonly stop: () => Promise<void>;
 }
 
@@ -51,10 +44,10 @@ async function waitUntilUp(origin: string, server: ChildProcess): Promise<void> 
 }
 
 /**
- * Starts the debug binary, built by `cargo build --bins --examples`, on a free port with its own
- * databases and one seeded tenant. The page's assets are those of `pnpm run build`.
+ * Starts the debug binary, built by `cargo build --bins`, on a free port with its own database,
+ * as a client of `cacheServer`. The page's assets are those of `pnpm run build`.
  */
-export async function startApp(): Promise<RunningApp> {
+export async function startApp(cacheServer: string): Promise<RunningApp> {
     const dir = mkdtempSync(path.join(tmpdir(), 'oxabl-app-'));
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
@@ -64,16 +57,19 @@ export async function startApp(): Promise<RunningApp> {
         APP_ENV: 'production',
         APP_DEBUG: 'false',
         APP_URL: origin,
+        DB_CONNECTION: 'sqlite',
         DATABASE_URL: `sqlite://${path.join(dir, 'app.sqlite')}?mode=rwc`,
-        OXABL_META_PATH: path.join(dir, 'meta.sqlite'),
-        OXABL_STORE_DIR: path.join(dir, 'objects'),
+        SESSION_DRIVER: 'database',
+        SESSION_ENCRYPT: 'true',
+        CACHE_SERVER_URL: cacheServer,
+        // Every test signs in from this one address.
+        SIGN_IN_ATTEMPTS_PER_MINUTE: '10000',
         SERVER_HOST: '127.0.0.1',
         SERVER_PORT: String(port),
     };
     const run = { cwd: APP_DIR, env, encoding: 'utf8' } as const;
 
     execFileSync(path.join(DEBUG, 'oxabl-cache-app'), ['migrate', '--force'], run);
-    const seeded = JSON.parse(execFileSync(path.join(DEBUG, 'examples/seed_tenant'), [], run)) as Seeded;
 
     const server = spawn(path.join(DEBUG, 'oxabl-cache-app'), [], { cwd: APP_DIR, env, stdio: 'inherit' });
     try {
@@ -86,7 +82,6 @@ export async function startApp(): Promise<RunningApp> {
 
     return {
         origin,
-        seeded,
         stop: async () => {
             const exited = new Promise((resolve) => server.once('exit', resolve));
             server.kill('SIGTERM');

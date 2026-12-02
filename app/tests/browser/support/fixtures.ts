@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from '@playwright/test';
 import { startApp, type RunningApp } from './app';
+import { startWorld, type World } from './world';
 
 const POLICY_MESSAGE = /content security policy|trusted ?type|trustedscript|refused to|violat/i;
 const STATIC_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
@@ -63,17 +64,38 @@ async function watchPolicy(page: Page): Promise<PolicyWatch> {
 }
 
 interface WorkerFixtures {
+    world: World;
     app: RunningApp;
 }
 
-export const test = base.extend<object, WorkerFixtures>({
+interface TestFixtures {
+    /** The identity provider signs in with the nonce the browser sent, unless a test says otherwise. */
+    idpReset: void;
+}
+
+export const test = base.extend<TestFixtures, WorkerFixtures>({
+    world: [
+        async ({ browserName: _browser }, use, workerInfo) => {
+            const world = await startWorld(workerInfo.parallelIndex);
+            await use(world);
+            await world.stop();
+        },
+        { scope: 'worker' },
+    ],
     app: [
-        async ({ browserName: _browser }, use) => {
-            const app = await startApp();
+        async ({ world }, use) => {
+            const app = await startApp(world.server);
             await use(app);
             await app.stop();
         },
         { scope: 'worker' },
+    ],
+    idpReset: [
+        async ({ world }, use) => {
+            await use();
+            await world.idp.signInWith('echo');
+        },
+        { auto: true },
     ],
 });
 

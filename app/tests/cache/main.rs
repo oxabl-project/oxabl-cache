@@ -1,6 +1,10 @@
-//! The typed client of the cache server and the `.oxabl/cache.toml` it leads to, against answers
-//! recorded from a real server.
+//! The typed client of the cache server, the `.oxabl/cache.toml` it leads to, and the pages and
+//! sign-in that call it, against answers recorded from a real server.
 
 mod cache_toml;
+mod caches_page;
 mod client;
+mod pages;
 mod recorded;
+mod sign_in;
+mod sign_out;

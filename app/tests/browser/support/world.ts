@@ -1,0 +1,328 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, request, type Server } from 'node:https';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createInterface, type Interface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
+
+const APP_DIR = path.resolve(import.meta.dirname, '../../..');
+const SERVER_BINARY = path.join(APP_DIR, '../target/debug/oxabl-cache-server');
+const WORLD_BINARY = path.join(APP_DIR, 'tests/browser/world/target/debug/oxabl-cache-app-browser-world');
+const START_TIMEOUT_MS = 20_000;
+/** The addresses `scripts/in-netns.sh` adds to the loopback: one for each worker. */
+const FIRST_HOST = 10;
+const LAST_HOST = 25;
+
+/** The caches every world's tenant has, in the order the server lists them. */
+export const CACHE_NAMES = ['Docs site', 'Monorepo main'] as const;
+
+export type NonceBehaviour = 'echo' | 'wrong';
+
+/** What the fake identity provider of tests/e2e does and saw, through its world process. */
+export interface IdentityProvider {
+    readonly issuer: string;
+    readonly name: string;
+    /** Who the provider signs in next, and with which nonce. */
+    readonly signInWith: (nonce: NonceBehaviour, subject?: string) => Promise<void>;
+    /** The query strings of the authorization requests the browser sent. */
+    readonly authorizations: () => Promise<URLSearchParams[]>;
+}
+
+/** A real cache server built from the workspace, its tenant, and the identity provider. */
+export interface World {
+    readonly server: string;
+    readonly tenant: string;
+    readonly caches: Readonly<Record<(typeof CACHE_NAMES)[number], string>>;
+    readonly idp: IdentityProvider;
+    /** Disables a member on the server, as a tenant admin would: its sessions stop working. */
+    readonly disableMember: (subject: string) => Promise<void>;
+    /** Sets a cache's quota in the server's metadata, as uploads and commits would. */
+    readonly setUsage: (name: string, usage: { hard: number; live: number; pending: number }) => void;
+    readonly stop: () => Promise<void>;
+}
+
+interface Ready {
+    readonly issuer: string;
+    readonly dns: string;
+    readonly idp: string;
+    readonly ca_file: string;
+    readonly certificate_file: string;
+    readonly key_file: string;
+}
+
+/** Reads one JSON line at a time from a process's stdout. */
+class Lines {
+    private readonly waiting: ((line: string) => void)[] = [];
+    private readonly queued: string[] = [];
+
+    constructor(reader: Interface) {
+        reader.on('line', (line) => {
+            const next = this.waiting.shift();
+            if (next === undefined) {
+                this.queued.push(line);
+            } else {
+                next(line);
+            }
+        });
+    }
+
+    async next(what: string): Promise<unknown> {
+        const line =
+            this.queued.shift() ??
+            (await new Promise<string>((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error(`no ${what} in time`)), START_TIMEOUT_MS);
+                this.waiting.push((text) => {
+                    clearTimeout(timer);
+                    resolve(text);
+                });
+            }));
+        return JSON.parse(line) as unknown;
+    }
+}
+
+function exited(process: ChildProcess): Promise<void> {
+    return process.exitCode !== null
+        ? Promise.resolve()
+        : new Promise((resolve) => process.once('exit', () => resolve()));
+}
+
+/** Starts the identity provider's world: the provider, its authority and its DNS server. */
+async function startProvider(dir: string, name: string, address: string) {
+    const world = spawn(WORLD_BINARY, [dir, name, address], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const lines = new Lines(createInterface({ input: world.stdout }));
+    const ready = ((await lines.next('ready line from the identity provider')) as { ready: Ready }).ready;
+    let queue = Promise.resolve<unknown>(undefined);
+    const ask = (command: unknown): Promise<unknown> => {
+        const answer = queue.then(async () => {
+            world.stdin.write(`${JSON.stringify(command)}\n`);
+            return lines.next('answer from the identity provider');
+        });
+        queue = answer.catch(() => undefined);
+        return answer;
+    };
+    return { world, ready, ask };
+}
+
+/**
+ * The provider's address for browsers and the cache server: TLS on 443, forwarding to the
+ * provider and adding the CORS header a real provider sends, which the fake one of tests/e2e does
+ * not need for the CLI.
+ */
+async function startCorsFront(ready: Ready, name: string, address: string): Promise<Server> {
+    const [host, port] = ready.idp.split(':');
+    const ca = readFileSync(ready.ca_file);
+    const front = createServer(
+        { cert: readFileSync(ready.certificate_file), key: readFileSync(ready.key_file) },
+        (incoming, outgoing) => {
+            const chunks: Buffer[] = [];
+            incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+            incoming.on('end', () => {
+                const body = Buffer.concat(chunks);
+                const headers: Record<string, string> = { host: name, 'content-length': String(body.length) };
+                const contentType = incoming.headers['content-type'];
+                if (contentType !== undefined) {
+                    headers['content-type'] = contentType;
+                }
+                const upstream = request(
+                    {
+                        host,
+                        port: Number(port),
+                        servername: name,
+                        ca,
+                        method: incoming.method,
+                        path: incoming.url,
+                        headers,
+                    },
+                    (answer) => {
+                        outgoing.writeHead(answer.statusCode ?? 502, {
+                            ...answer.headers,
+                            'access-control-allow-origin': '*',
+                        });
+                        answer.pipe(outgoing);
+                    },
+                );
+                upstream.on('error', () => outgoing.writeHead(502).end());
+                upstream.end(body);
+            });
+        },
+    );
+    await new Promise<void>((resolve) => front.listen(443, address, resolve));
+    return front;
+}
+
+interface Listening {
+    readonly public: string;
+    readonly admin: string;
+}
+
+/** Starts `oxabl-cache-server` from the workspace on a fresh directory; returns its addresses and operator token. */
+async function startServer(dir: string, ready: Ready) {
+    const config = path.join(dir, 'server.toml');
+    writeFileSync(
+        config,
+        [
+            '[server]',
+            'listen = "127.0.0.1:0"',
+            'admin_listen = "127.0.0.1:0"',
+            'metrics_listen = "127.0.0.1:0"',
+            '[metadata]',
+            `url = "sqlite://${dir}/meta.db"`,
+            '[store]',
+            'kind = "fs"',
+            `root = "${dir}/objects"`,
+            '[keys]',
+            `url_key_file = "${dir}/url.key"`,
+            `claim_hash_key_file = "${dir}/claim.key"`,
+            '[oidc]',
+            'allowed_private_ranges = ["10.99.0.0/24"]',
+            `dns_servers = ["${ready.dns}"]`,
+            `extra_ca_file = "${ready.ca_file}"`,
+            '',
+        ].join('\n'),
+    );
+    const operator = execFileSync(SERVER_BINARY, ['-c', config, 'init'], { encoding: 'utf8' }).trim();
+    const server = spawn(SERVER_BINARY, ['-c', config, 'serve'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const lines = new Lines(createInterface({ input: server.stdout }));
+    for (;;) {
+        const line = (await lines.next('ready line from the cache server')) as { ready?: Record<string, string> };
+        if (line.ready !== undefined) {
+            const listening: Listening = {
+                public: `http://${line.ready['listen'] ?? ''}`,
+                admin: `http://${line.ready['admin_listen'] ?? ''}`,
+            };
+            return { server, operator, listening };
+        }
+    }
+}
+
+async function call(origin: string, token: string, method: string, route: string, body?: unknown): Promise<unknown> {
+    const response = await fetch(`${origin}${route}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: body === undefined ? null : JSON.stringify(body),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+        throw new Error(`${method} ${route} answered ${String(response.status)}: ${text}`);
+    }
+    return text === '' ? null : (JSON.parse(text) as unknown);
+}
+
+/** A tenant whose members sign in through the provider and read both caches by an access policy. */
+async function makeTenant(listening: Listening, operator: string, issuer: string) {
+    const created = (await call(listening.admin, operator, 'POST', '/admin/v1/tenants', { name: 'acme' })) as {
+        id: string;
+    };
+    const tenant = created.id;
+    const admin = (
+        (await call(listening.admin, operator, 'POST', `/admin/v1/tenants/${tenant}/tokens`, { name: 'admin' })) as {
+            token: string;
+        }
+    ).token;
+    const caches: Record<string, string> = {};
+    for (const name of CACHE_NAMES) {
+        const cache = (await call(listening.public, admin, 'POST', '/v1/tenant/caches', {
+            display_name: name,
+            owner_keys: ['07'.repeat(32)],
+        })) as { id: string };
+        caches[name] = cache.id;
+    }
+    await call(listening.public, admin, 'POST', '/v1/tenant/oidc/issuers', {
+        issuer,
+        shape: 'custom',
+        id_claims: ['sub'],
+    });
+    await call(listening.public, admin, 'PUT', '/v1/tenant/sign-in', { issuer });
+    await call(listening.public, admin, 'POST', '/v1/tenant/access-policies', {
+        name: 'readers',
+        issuer,
+        claim: 'groups',
+        value: '/oxabl-readers',
+        grants: Object.values(caches).map((cache) => ({ cache, scopes: ['read'] })),
+    });
+    const config = (await call(listening.public, admin, 'GET', `/v1/auth/login-config?tenant=${tenant}`)) as {
+        client_id: string;
+    };
+    return { tenant, admin, caches, clientId: config.client_id };
+}
+
+/**
+ * Starts a world for the worker with this parallel index. Each worker has its own provider name
+ * and address, so the browser of one worker never reaches another worker's provider.
+ */
+export async function startWorld(parallelIndex: number): Promise<World> {
+    const host = FIRST_HOST + parallelIndex;
+    if (host > LAST_HOST) {
+        throw new Error(`at most ${String(LAST_HOST - FIRST_HOST + 1)} workers have an address of their own`);
+    }
+    const address = `10.99.0.${String(host)}`;
+    const name = `idp-${String(parallelIndex)}.test`;
+    const dir = mkdtempSync(path.join(tmpdir(), 'oxabl-world-'));
+    const provider = await startProvider(dir, name, address);
+    const front = await startCorsFront(provider.ready, name, address);
+    const started = await startServer(dir, provider.ready);
+    const stopAll = async (): Promise<void> => {
+        started.server.kill('SIGTERM');
+        provider.world.stdin.end();
+        front.close();
+        await Promise.all([exited(started.server), exited(provider.world)]);
+        rmSync(dir, { recursive: true, force: true });
+    };
+    try {
+        const made = await makeTenant(started.listening, started.operator, provider.ready.issuer);
+        const signInWith = async (nonce: NonceBehaviour, subject = 'ada'): Promise<void> => {
+            const command = { sign_in: { client_id: made.clientId, nonce, subject } };
+            const answer = (await provider.ask(command)) as { ok?: boolean };
+            if (answer.ok !== true) {
+                throw new Error(`the identity provider refused the sign-in set-up: ${JSON.stringify(answer)}`);
+            }
+        };
+        await signInWith('echo');
+        const metadata = path.join(dir, 'meta.db');
+        return {
+            server: started.listening.public,
+            tenant: made.tenant,
+            caches: made.caches as World['caches'],
+            idp: {
+                issuer: provider.ready.issuer,
+                name,
+                signInWith,
+                authorizations: async () => {
+                    const answer = (await provider.ask({ authorizations: true })) as { authorizations: string[] };
+                    return answer.authorizations.map((query) => new URLSearchParams(query));
+                },
+            },
+            disableMember: async (subject) => {
+                const listed = (await call(started.listening.public, made.admin, 'GET', '/v1/tenant/users')) as {
+                    users: { id: string; subject: string }[];
+                };
+                const user = listed.users.find((candidate) => candidate.subject === subject);
+                if (user === undefined) {
+                    throw new Error(`no member ${subject}`);
+                }
+                await call(started.listening.public, made.admin, 'DELETE', `/v1/tenant/users/${user.id}`);
+            },
+            setUsage: (cache, usage) => {
+                const database = new DatabaseSync(metadata);
+                try {
+                    database.exec('PRAGMA busy_timeout = 5000');
+                    const changed = database
+                        .prepare(
+                            'UPDATE caches SET hard_bytes = ?, live_bytes = ?, pending_bytes = ? WHERE display_name = ?',
+                        )
+                        .run(usage.hard, usage.live, usage.pending, cache);
+                    if (changed.changes !== 1) {
+                        throw new Error(`no cache named ${cache}`);
+                    }
+                } finally {
+                    database.close();
+                }
+            },
+            stop: stopAll,
+        };
+    } catch (error) {
+        await stopAll();
+        throw error;
+    }
+}

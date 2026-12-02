@@ -1,17 +1,6 @@
-import { Form } from '@inertiajs/react';
-import { Button } from '@ui-sdk/react/button';
-import { Field, FieldError, FieldLabel } from '@ui-sdk/react/field';
-import { Meter, MeterLabel, MeterTrack, MeterIndicator, MeterValue } from '@ui-sdk/react/meter';
-import { PasswordInput, PasswordInputControl, PasswordInputToggle } from '@ui-sdk/react/password-input';
+import { formatInstant } from '../parts/format';
 import OwnerPanel from '../parts/OwnerPanel';
-
-interface Quota {
-    hard_bytes: number;
-    live_bytes: number;
-    pending_bytes: number;
-    stored_bytes: number;
-    reclaimable_bytes: number;
-}
+import UsageMeter, { type Quota } from '../parts/UsageMeter';
 
 interface Cache {
     id: string;
@@ -22,78 +11,130 @@ interface Cache {
     quota: Quota;
 }
 
-interface Me {
+interface AdminCache {
+    retention_days: number;
+    created_at: number;
+}
+
+/** A panel's data from the server, or why the server could not give it. */
+type Panel<T> = { status: 'ready'; value: T } | { status: 'failed'; message: string };
+
+interface CacheList {
     tenant: string;
-    principal: string;
     tenant_admin: boolean;
     caches: Cache[];
 }
 
 interface Props {
-    me: Me | null;
+    list: Panel<CacheList>;
+    admin: Panel<Record<string, AdminCache>> | null;
+    pending: Record<string, number>;
 }
 
-export default function Caches({ me }: Props) {
+/** Everything comes with the page, so nothing on it moves after the first paint. */
+export default function Caches({ list, admin, pending }: Props) {
     return (
-        <div className="flex max-w-3xl flex-col gap-8">
+        <div className="flex flex-col gap-8">
             <h1>Caches</h1>
-            {me ? <CacheList me={me} /> : <SignIn />}
-            {me && <OwnerPanel />}
+            {list.status === 'failed' ? (
+                <p className="notice error" role="alert">
+                    {list.message}
+                </p>
+            ) : (
+                <CacheTable list={list.value} admin={admin} pending={pending} />
+            )}
+            <OwnerPanel />
         </div>
     );
 }
 
-function SignIn() {
-    return (
-        <Form action="/session" method="post" className="flex max-w-md flex-col gap-4">
-            {({ errors, processing }) => (
-                <>
-                    <Field name="token" invalid={errors.token ? true : undefined}>
-                        <FieldLabel>Token</FieldLabel>
-                        <PasswordInput name="token" required>
-                            <PasswordInputControl />
-                            <PasswordInputToggle aria-label="Show token">Show</PasswordInputToggle>
-                        </PasswordInput>
-                        {errors.token && <FieldError match>{errors.token}</FieldError>}
-                    </Field>
-                    <Button type="submit" disabled={processing}>
-                        Sign in
-                    </Button>
-                </>
-            )}
-        </Form>
+function CacheTable({ list, admin, pending }: { list: CacheList } & Omit<Props, 'list'>) {
+    const adminRows = admin?.status === 'ready' ? admin.value : null;
+    const notices = admin?.status === 'failed' && (
+        <p className="notice error" role="alert">
+            The tenant's view of its caches could not be read: {admin.message}
+        </p>
     );
-}
-
-function CacheList({ me }: { me: Me }) {
-    if (me.caches.length === 0) {
-        return <p>No caches yet.</p>;
+    if (list.caches.length === 0) {
+        return (
+            <>
+                {notices}
+                <p className="notice">This account sees no cache yet.</p>
+            </>
+        );
     }
 
     return (
-        <ul className="flex flex-col gap-6">
-            {me.caches.map((cache) => (
-                <li key={cache.id} className="flex flex-col gap-2 border-b pb-6">
-                    <div className="flex items-baseline justify-between gap-4">
-                        <h2 className="text-body font-medium">{cache.display_name}</h2>
-                        <code>{cache.id}</code>
-                    </div>
-                    <p className="text-code">{cache.scopes.length > 0 ? cache.scopes.join(', ') : 'tenant admin'}</p>
-                    {cache.quota.hard_bytes > 0 && (
-                        <Meter
-                            value={cache.quota.live_bytes + cache.quota.pending_bytes}
-                            max={cache.quota.hard_bytes}
-                            format={{ style: 'percent' }}
-                        >
-                            <MeterLabel>Quota</MeterLabel>
-                            <MeterValue />
-                            <MeterTrack>
-                                <MeterIndicator />
-                            </MeterTrack>
-                        </Meter>
-                    )}
-                </li>
-            ))}
-        </ul>
+        <>
+            {notices}
+            <div className="overflow-x-auto">
+                <table className="caches">
+                    <caption className="sr-only">Caches</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Name</th>
+                            <th scope="col">Cache id</th>
+                            <th scope="col">Your access</th>
+                            <th scope="col">Epoch</th>
+                            <th scope="col">Roster</th>
+                            <th scope="col">Usage</th>
+                            {adminRows && <th scope="col">Retention</th>}
+                            {adminRows && <th scope="col">Created</th>}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {list.caches.map((cache) => (
+                            <CacheRow
+                                key={cache.id}
+                                cache={cache}
+                                admin={adminRows?.[cache.id]}
+                                adminColumns={adminRows !== null}
+                                pending={pending[cache.id]}
+                            />
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </>
+    );
+}
+
+function CacheRow({
+    cache,
+    admin,
+    adminColumns,
+    pending,
+}: {
+    cache: Cache;
+    admin: AdminCache | undefined;
+    adminColumns: boolean;
+    pending: number | undefined;
+}) {
+    return (
+        <tr>
+            <th scope="row">
+                {cache.display_name}
+                {pending !== undefined && pending > 0 && (
+                    <span
+                        className="badge"
+                        data-testid="pending-badge"
+                        aria-label={`${String(pending)} pending join requests`}
+                    >
+                        {pending} pending
+                    </span>
+                )}
+            </th>
+            <td>
+                <code>{cache.id}</code>
+            </td>
+            <td>{cache.scopes.length === 0 ? 'none' : cache.scopes.join(', ')}</td>
+            <td>{cache.epoch}</td>
+            <td>{cache.roster_version === 0 ? 'none yet' : `v${String(cache.roster_version)}`}</td>
+            <td>
+                <UsageMeter quota={cache.quota} name={cache.display_name} />
+            </td>
+            {adminColumns && <td>{admin === undefined ? '' : `${String(admin.retention_days)} days`}</td>}
+            {adminColumns && <td>{admin === undefined ? '' : formatInstant(admin.created_at)}</td>}
+        </tr>
     );
 }

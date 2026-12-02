@@ -30,7 +30,7 @@ docker run --rm "${hardening[@]}" --entrypoint /bin/sh "$image" -c true >/dev/nu
 
 code=0
 timeout 20 docker run --rm "${hardening[@]}" -e PORT=70000 "$image" >/dev/null 2>&1 || code=$?
-[ "$code" = 2 ] || fail "a PORT out of range did not stop the launcher with 2 (exit $code)"
+[ "$code" = 2 ] || fail "a PORT out of range did not stop the app with 2 (exit $code)"
 
 port="$(free_port)"
 docker run -d --name "$name" --network host "${hardening[@]}" -v "$volume:/app/storage" "${env[@]}" -e "PORT=$port" "$image" >/dev/null

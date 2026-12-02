@@ -1,4 +1,5 @@
 import { expect, policyTest, test } from './support/fixtures';
+import { signIn, signInUrl } from './support/flows';
 
 const HEADERS = {
     'cross-origin-opener-policy': 'same-origin',
@@ -11,7 +12,8 @@ const DIRECTIVES = [
     /^style-src 'self' 'nonce-[\w-]+'$/,
     "img-src 'self' data:",
     "font-src 'self'",
-    "connect-src 'self'",
+    // The sign-in pages add the tenant's identity provider (checked below).
+    /^connect-src 'self'( https:\/\/idp-\d+\.test)?$/,
     "worker-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
@@ -26,9 +28,10 @@ function nonceOf(policy: string): string {
     return nonce ?? '';
 }
 
-policyTest('every page carries the headers and the one nonce of its request', async ({ page, app }) => {
+policyTest('every page carries the headers and the one nonce of its request', async ({ page, app, world }) => {
     const nonces = new Set<string>();
-    for (const path of ['/', '/caches', '/nothing-here']) {
+    const pages = ['/', `/sign-in?tenant=${world.tenant}`, '/sign-in/callback', '/nothing-here'];
+    for (const path of pages) {
         const response = await page.goto(`${app.origin}${path}`);
         expect(response).not.toBeNull();
         const headers = response?.headers() ?? {};
@@ -60,45 +63,53 @@ policyTest('every page carries the headers and the one nonce of its request', as
             expect(script, 'an inline script carries the nonce of its request').toContain(`nonce="${nonce}"`);
         }
     }
-    expect(nonces.size, 'a new nonce for every request').toBe(3);
+    expect(nonces.size, 'a new nonce for every request').toBe(pages.length);
 });
 
-policyTest('a guest sees the sign-in form without the owner module', async ({ page, app }) => {
-    await page.goto(`${app.origin}/caches`);
+policyTest('only the sign-in page may reach the identity provider', async ({ page, app, world }) => {
+    const policyOf = async (path: string): Promise<string> =>
+        (await page.goto(`${app.origin}${path}`))?.headers()['content-security-policy'] ?? '';
+    const issuer = new URL(world.idp.issuer).origin;
 
-    await expect(page.getByRole('textbox', { name: 'Token' })).toBeVisible();
-    await expect(page.getByRole('status')).toHaveCount(0);
+    expect(await policyOf(`/sign-in?tenant=${world.tenant}`)).toContain(`connect-src 'self' ${issuer};`);
+    expect(await policyOf('/')).toContain("connect-src 'self';");
+    await signIn(page, app, world);
+    expect(await policyOf('/caches')).toContain("connect-src 'self';");
 });
 
-policyTest('the owner worker and its WebAssembly use the fixed static policy', async ({ page, app }) => {
-    await page.goto(`${app.origin}/caches`);
-    await page.getByRole('textbox', { name: 'Token' }).fill(app.seeded.reader);
-    await page.getByRole('button', { name: 'Sign in' }).click();
+policyTest('a guest goes to the sign-in page without the owner module', async ({ page, app, world }) => {
+    await page.goto(`${app.origin}/caches?tenant=${world.tenant}`);
+
+    await expect(page).toHaveURL(signInUrl(app, world));
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owner module' })).toHaveCount(0);
+});
+
+policyTest('the owner worker and its WebAssembly use the fixed static policy', async ({ page, app, world }) => {
+    await signIn(page, app, world);
 
     // The fixture checks the worker response and every .wasm response it made.
     await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
 });
 
-policyTest('a member signs in, sees the quota meter and signs out', async ({ page, app }) => {
-    await page.goto(`${app.origin}/caches`);
-    await page.getByRole('textbox', { name: 'Token' }).fill(app.seeded.reader);
-    await page.getByRole('button', { name: 'Sign in' }).click();
+policyTest('a member signs in, sees the quota meter and signs out', async ({ page, app, world }) => {
+    await signIn(page, app, world);
 
-    await expect(page.getByRole('heading', { name: 'erp' })).toBeVisible();
-    await expect(page.getByText(app.seeded.cache)).toBeVisible();
-    await expect(page.getByRole('meter')).toBeVisible();
+    await expect(page.getByText(world.caches['Monorepo main'])).toBeVisible();
+    await expect(page.getByRole('meter').first()).toBeVisible();
     await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
 
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'erp' })).toBeVisible();
+    await expect(page.getByRole('rowheader', { name: 'Monorepo main' })).toBeVisible();
     await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(page.getByRole('textbox', { name: 'Token' })).toBeVisible();
+    await page.getByRole('button', { name: 'sign out' }).click();
+    await expect(page.getByText('You are signed out.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 });
 
 test('the policy is enforced: a string script address and an unsafe write are refused', async ({ page, app }) => {
-    await page.goto(`${app.origin}/caches`);
+    await page.goto(app.origin);
 
     const refused = await page.evaluate(() => {
         const attempts: Record<string, string> = {};
