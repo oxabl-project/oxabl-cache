@@ -148,3 +148,66 @@ fn the_last_valid_operator_token_cannot_be_revoked_and_bad_input_is_refused() {
         "with another valid token left, a token can go"
     );
 }
+
+#[test]
+fn a_scoped_operator_token_does_what_its_scopes_name_and_nothing_else() {
+    let server = Server::start("op-operator-scoped", false);
+    let created = run(
+        &server,
+        &[
+            "--json",
+            "operator-token",
+            "create",
+            "--name",
+            "app",
+            "--scopes",
+            "tenants:read, tenants:write,usage",
+            "--expires",
+            "90d",
+        ],
+    );
+    assert_eq!(created.code(), 0, "{}", created.stderr());
+    let created = created.json();
+    assert_eq!(
+        created["scopes"],
+        serde_json::json!(["tenants:read", "tenants:write", "usage"])
+    );
+    let app = token_file(
+        &server,
+        "app.token",
+        created["token"].as_str().expect("token"),
+    );
+    let listed = run_with(&server, &app, None, &["--json", "tenant", "list"]);
+    assert_eq!(listed.code(), 0, "tenants:read lists: {}", listed.stderr());
+    let health = run_with(&server, &app, None, &["health"]);
+    assert_eq!(health.code(), 1, "no health scope");
+    assert!(health.stderr().contains("forbidden"), "{}", health.stderr());
+    let bare = run_with(&server, &app, None, &["tenant", "create", "orphan"]);
+    assert_eq!(
+        bare.code(),
+        1,
+        "a scoped token creates no tenant without its admin"
+    );
+
+    let rows = run(&server, &["--json", "operator-token", "list"]).json();
+    let scopes: Vec<serde_json::Value> = rows["operator_tokens"]
+        .as_array()
+        .expect("tokens")
+        .iter()
+        .map(|row| row["scopes"].clone())
+        .collect();
+    assert!(
+        scopes.contains(&serde_json::Value::Null),
+        "the token from init is unscoped: {scopes:?}"
+    );
+    assert_eq!(
+        run(&server, &["operator-token", "create", "--scopes", "root"]).code(),
+        1,
+        "the server refuses an unknown scope"
+    );
+    assert_eq!(
+        run(&server, &["operator-token", "create", "--scopes", " , "]).code(),
+        2,
+        "an empty list is a usage error"
+    );
+}

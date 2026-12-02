@@ -32,6 +32,8 @@ mod me_and_telemetry;
 mod migrate;
 #[path = "../single_node/object_urls.rs"]
 mod object_urls;
+#[path = "../single_node/operator_scopes.rs"]
+mod operator_scopes;
 #[path = "../single_node/operator_tokens.rs"]
 mod operator_tokens;
 #[path = "../single_node/owner_vault.rs"]
