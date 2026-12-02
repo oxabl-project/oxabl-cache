@@ -17,3 +17,22 @@ export function formatInstant(seconds: number): string {
     const iso = new Date(seconds * 1000).toISOString();
     return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
+
+/** How far a time is from now, in words: `in 3 days`, `2 hours ago`. */
+export function formatRelative(seconds: number, nowSeconds: number): string {
+    const delta = seconds - nowSeconds;
+    const magnitude = Math.abs(delta);
+    const steps: readonly (readonly [number, string])[] = [
+        [86_400, 'day'],
+        [3_600, 'hour'],
+        [60, 'minute'],
+    ];
+    for (const [length, name] of steps) {
+        if (magnitude >= length) {
+            const count = Math.floor(magnitude / length);
+            const text = `${String(count)} ${name}${count === 1 ? '' : 's'}`;
+            return delta >= 0 ? `in ${text}` : `${text} ago`;
+        }
+    }
+    return delta >= 0 ? 'in under a minute' : 'under a minute ago';
+}

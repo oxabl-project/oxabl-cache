@@ -1,5 +1,5 @@
+import { Link } from '@inertiajs/react';
 import { formatInstant } from '../parts/format';
-import OwnerPanel from '../parts/OwnerPanel';
 import UsageMeter, { type Quota } from '../parts/UsageMeter';
 
 interface Cache {
@@ -43,7 +43,6 @@ export default function Caches({ list, admin, pending }: Props) {
             ) : (
                 <CacheTable list={list.value} admin={admin} pending={pending} />
             )}
-            <OwnerPanel />
         </div>
     );
 }
@@ -113,7 +112,12 @@ function CacheRow({
     return (
         <tr>
             <th scope="row">
-                {cache.display_name}
+                <Link
+                    href={`/caches/${cache.id}`}
+                    className="underline decoration-rule-strong underline-offset-4 hover:decoration-ink"
+                >
+                    {cache.display_name}
+                </Link>
                 {pending !== undefined && pending > 0 && (
                     <span
                         className="badge"

@@ -1,5 +1,6 @@
+import type { Page } from '@playwright/test';
 import { expect, policyTest, test } from './support/fixtures';
-import { signIn, signInUrl } from './support/flows';
+import { openCache, signIn, signInUrl } from './support/flows';
 
 const HEADERS = {
     'cross-origin-opener-policy': 'same-origin',
@@ -28,43 +29,63 @@ function nonceOf(policy: string): string {
     return nonce ?? '';
 }
 
+/** What every page of the app carries: the fixed headers, the policy's directives, and one nonce on every script. */
+async function expectPolicy(page: Page, address: string): Promise<string> {
+    const response = await page.goto(address);
+    expect(response).not.toBeNull();
+    const path = new URL(address).pathname;
+    const headers = response?.headers() ?? {};
+    for (const [name, value] of Object.entries(HEADERS)) {
+        expect(headers[name], `${path} ${name}`).toBe(value);
+    }
+    const policy = headers['content-security-policy'] ?? '';
+    const directives = policy.split('; ');
+    expect(directives, `${path} directives`).toHaveLength(DIRECTIVES.length);
+    DIRECTIVES.forEach((expected, index) => {
+        const actual = directives[index] ?? '';
+        if (typeof expected === 'string') {
+            expect(actual).toBe(expected);
+        } else {
+            expect(actual).toMatch(expected);
+        }
+    });
+
+    const nonce = nonceOf(policy);
+    const body = (await response?.text()) ?? '';
+    expect(body).toContain(`<script type="module" src="/build/assets/app-`);
+    expect(body).not.toMatch(new RegExp(`<script(?![^>]*nonce="${nonce}")[^>]*src=`));
+    // Inertia's page data is an `application/json` data block, which the browser never runs.
+    const inlineScripts = (body.match(/<script\b[^>]*>/g) ?? []).filter(
+        (script) => !/\bsrc\s*=/.test(script) && !/\btype\s*=\s*["']?application\/json\b/i.test(script),
+    );
+    for (const script of inlineScripts) {
+        expect(script, 'an inline script carries the nonce of its request').toContain(`nonce="${nonce}"`);
+    }
+
+    return nonce;
+}
+
 policyTest('every page carries the headers and the one nonce of its request', async ({ page, app, world }) => {
     const nonces = new Set<string>();
     const pages = ['/', `/sign-in?tenant=${world.tenant}`, '/sign-in/callback', '/nothing-here'];
     for (const path of pages) {
-        const response = await page.goto(`${app.origin}${path}`);
-        expect(response).not.toBeNull();
-        const headers = response?.headers() ?? {};
-        for (const [name, value] of Object.entries(HEADERS)) {
-            expect(headers[name], `${path} ${name}`).toBe(value);
-        }
-        const policy = headers['content-security-policy'] ?? '';
-        const directives = policy.split('; ');
-        expect(directives, `${path} directives`).toHaveLength(DIRECTIVES.length);
-        DIRECTIVES.forEach((expected, index) => {
-            const actual = directives[index] ?? '';
-            if (typeof expected === 'string') {
-                expect(actual).toBe(expected);
-            } else {
-                expect(actual).toMatch(expected);
-            }
-        });
-
-        const nonce = nonceOf(policy);
-        nonces.add(nonce);
-        const body = (await response?.text()) ?? '';
-        expect(body).toContain(`<script type="module" src="/build/assets/app-`);
-        expect(body).not.toMatch(new RegExp(`<script(?![^>]*nonce="${nonce}")[^>]*src=`));
-        // Inertia's page data is an `application/json` data block, which the browser never runs.
-        const inlineScripts = (body.match(/<script\b[^>]*>/g) ?? []).filter(
-            (script) => !/\bsrc\s*=/.test(script) && !/\btype\s*=\s*["']?application\/json\b/i.test(script),
-        );
-        for (const script of inlineScripts) {
-            expect(script, 'an inline script carries the nonce of its request').toContain(`nonce="${nonce}"`);
-        }
+        nonces.add(await expectPolicy(page, `${app.origin}${path}`));
     }
     expect(nonces.size, 'a new nonce for every request').toBe(pages.length);
 });
+
+policyTest(
+    'the cache page carries the headers and its own nonce, and no origin but its own',
+    async ({ page, app, world }) => {
+        await signIn(page, app, world);
+
+        const first = await expectPolicy(page, `${app.origin}/caches/${world.caches['Monorepo main']}`);
+        const second = await expectPolicy(page, `${app.origin}/caches/${world.caches['Docs site']}`);
+
+        expect(second, 'a new nonce for every request').not.toBe(first);
+        await expect(page.getByRole('heading', { name: 'Docs site', level: 1 })).toBeVisible();
+    },
+);
 
 policyTest('only the sign-in page may reach the identity provider', async ({ page, app, world }) => {
     const policyOf = async (path: string): Promise<string> =>
@@ -87,6 +108,7 @@ policyTest('a guest goes to the sign-in page without the owner module', async ({
 
 policyTest('the owner worker and its WebAssembly use the fixed static policy', async ({ page, app, world }) => {
     await signIn(page, app, world);
+    await openCache(page);
 
     // The fixture checks the worker response and every .wasm response it made.
     await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
@@ -97,10 +119,10 @@ policyTest('a member signs in, sees the quota meter and signs out', async ({ pag
 
     await expect(page.getByText(world.caches['Monorepo main'])).toBeVisible();
     await expect(page.getByRole('meter').first()).toBeVisible();
-    await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
+    await openCache(page);
 
     await page.reload();
-    await expect(page.getByRole('rowheader', { name: 'Monorepo main' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Monorepo main', level: 1 })).toBeVisible();
     await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
 
     await page.getByRole('button', { name: 'sign out' }).click();

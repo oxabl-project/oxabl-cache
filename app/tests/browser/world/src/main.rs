@@ -24,6 +24,7 @@ use oxabl_cache_e2e::idp::ca::TestCa;
 use oxabl_cache_e2e::idp::code::CodeLogin;
 use oxabl_cache_e2e::idp::keys::{Alg, SigningKey};
 use oxabl_cache_e2e::idp::server::Idp;
+use oxabl_cache_e2e::idp::tokens;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -121,6 +122,12 @@ async fn main() {
             sign_in(&idp, &signing, &command["sign_in"])
         } else if command.get("authorizations").is_some() {
             json!({"authorizations": idp.authorizations(ISSUER_PATH)})
+        } else if let Some(mint) = command.get("mint") {
+            let client_id = mint["client_id"].as_str().unwrap_or_default();
+            let mut claims = tokens::generic(&format!("https://{name}{ISSUER_PATH}"), client_id, "proof");
+            claims["iat"] = json!(tokens::now());
+            claims["jti"] = json!(format!("proof-{}", tokens::now()));
+            json!({"id_token": tokens::sign(&signing, &claims)})
         } else {
             json!({"error": format!("unknown command {line}")})
         };

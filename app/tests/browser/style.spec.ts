@@ -2,7 +2,8 @@ import type { Page } from '@playwright/test';
 import { expect, policyTest } from './support/fixtures';
 import type { RunningApp } from './support/app';
 import type { World } from './support/world';
-import { signIn, signInUrl } from './support/flows';
+import { openCache, signIn, signInUrl } from './support/flows';
+import { signInWith } from './support/members';
 
 const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
 const WEIGHTS = new Set(['400', '500']);
@@ -135,7 +136,25 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: Wo
         'caches',
         async (page, app, world) => {
             await signIn(page, app, world);
-            await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
+        },
+    ],
+    [
+        'cache, as a tenant admin and owner',
+        async (page, app, world) => {
+            const main = world.caches['Monorepo main'];
+            await signInWith(page, app, world, [
+                { cache: null, scopes: ['tenant:admin'] },
+                { cache: main, scopes: ['read', 'cache:admin'] },
+            ]);
+            await openCache(page);
+            await expect(page.getByTestId('cache-toml')).toBeVisible();
+        },
+    ],
+    [
+        'cache, as a reader',
+        async (page, app, world) => {
+            await signIn(page, app, world);
+            await openCache(page);
         },
     ],
     [

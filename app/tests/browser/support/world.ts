@@ -17,6 +17,8 @@ const LAST_HOST = 25;
 /** The caches every world's tenant has, in the order the server lists them. */
 export const CACHE_NAMES = ['Docs site', 'Monorepo main'] as const;
 
+export type CacheName = (typeof CACHE_NAMES)[number];
+
 export type NonceBehaviour = 'echo' | 'wrong';
 
 /** What the fake identity provider of tests/e2e does and saw, through its world process. */
@@ -33,8 +35,12 @@ export interface IdentityProvider {
 export interface World {
     readonly server: string;
     readonly tenant: string;
-    readonly caches: Readonly<Record<(typeof CACHE_NAMES)[number], string>>;
+    readonly caches: Readonly<Record<CacheName, string>>;
     readonly idp: IdentityProvider;
+    /** A call to the server's `/v1` API with the tenant admin's token, which no member of the world holds. */
+    readonly asAdmin: (method: string, route: string, body?: unknown) => Promise<unknown>;
+    /** Grants scopes on a cache (`null` for every cache) to a member that has signed in, named by its provider subject. */
+    readonly grant: (subject: string, cache: string | null, scopes: readonly string[]) => Promise<void>;
     /** Disables a member on the server, as a tenant admin would: its sessions stop working. */
     readonly disableMember: (subject: string) => Promise<void>;
     /** Sets a cache's quota in the server's metadata, as uploads and commits would. */
@@ -210,7 +216,12 @@ async function call(origin: string, token: string, method: string, route: string
 }
 
 /** A tenant whose members sign in through the provider and read both caches by an access policy. */
-async function makeTenant(listening: Listening, operator: string, issuer: string) {
+async function makeTenant(
+    listening: Listening,
+    operator: string,
+    issuer: string,
+    ask: (command: unknown) => Promise<unknown>,
+) {
     const created = (await call(listening.admin, operator, 'POST', '/admin/v1/tenants', { name: 'acme' })) as {
         id: string;
     };
@@ -233,7 +244,13 @@ async function makeTenant(listening: Listening, operator: string, issuer: string
         shape: 'custom',
         id_claims: ['sub'],
     });
-    await call(listening.public, admin, 'PUT', '/v1/tenant/sign-in', { issuer });
+    const clientId = `oxabl-cache:${tenant}`;
+    const proof = (await ask({ mint: { client_id: clientId } })) as { id_token: string };
+    await call(listening.public, admin, 'PUT', '/v1/tenant/sign-in', {
+        issuer,
+        client_id: clientId,
+        id_token: proof.id_token,
+    });
     await call(listening.public, admin, 'POST', '/v1/tenant/access-policies', {
         name: 'readers',
         issuer,
@@ -270,13 +287,23 @@ export async function startWorld(parallelIndex: number): Promise<World> {
         rmSync(dir, { recursive: true, force: true });
     };
     try {
-        const made = await makeTenant(started.listening, started.operator, provider.ready.issuer);
+        const made = await makeTenant(started.listening, started.operator, provider.ready.issuer, provider.ask);
         const signInWith = async (nonce: NonceBehaviour, subject = 'ada'): Promise<void> => {
             const command = { sign_in: { client_id: made.clientId, nonce, subject } };
             const answer = (await provider.ask(command)) as { ok?: boolean };
             if (answer.ok !== true) {
                 throw new Error(`the identity provider refused the sign-in set-up: ${JSON.stringify(answer)}`);
             }
+        };
+        const userOf = async (subject: string): Promise<{ id: string; subject: string }> => {
+            const listed = (await call(started.listening.public, made.admin, 'GET', '/v1/tenant/users')) as {
+                users: { id: string; subject: string }[];
+            };
+            const user = listed.users.find((candidate) => candidate.subject === subject);
+            if (user === undefined) {
+                throw new Error(`no member ${subject}`);
+            }
+            return user;
         };
         await signInWith('echo');
         const metadata = path.join(dir, 'meta.db');
@@ -292,6 +319,15 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                     const answer = (await provider.ask({ authorizations: true })) as { authorizations: string[] };
                     return answer.authorizations.map((query) => new URLSearchParams(query));
                 },
+            },
+            asAdmin: async (method, route, body) => call(started.listening.public, made.admin, method, route, body),
+            grant: async (subject, cache, scopes) => {
+                const user = await userOf(subject);
+                await call(started.listening.public, made.admin, 'PUT', '/v1/tenant/grants', {
+                    principal: user.id,
+                    cache,
+                    scopes,
+                });
             },
             disableMember: async (subject) => {
                 const listed = (await call(started.listening.public, made.admin, 'GET', '/v1/tenant/users')) as {

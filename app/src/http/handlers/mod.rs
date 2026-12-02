@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod caches;
 pub mod sessions;
 pub mod sign_in;

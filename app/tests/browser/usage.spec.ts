@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, policyTest as test } from './support/fixtures';
-import { signIn } from './support/flows';
+import { openCache, panel, signIn } from './support/flows';
 
 /** The quota the bars are measured against. */
 const HARD_BYTES = 1_000_000_000;
@@ -62,6 +62,7 @@ const CASES: readonly Case[] = [
 async function paintedAt(page: Page, meter: Locator, points: readonly (readonly [number, number])[]): Promise<Rgb[]> {
     // A table cell can start the bar at a fraction of a pixel. The browser paints the frame on the
     // nearest whole pixel, so the picture starts there too.
+    await meter.scrollIntoViewIfNeeded();
     const box = await meter.boundingBox();
     if (box === null) {
         throw new Error('the usage bar is not on the page');
@@ -150,6 +151,11 @@ function usageBar(page: Page): Locator {
     return page.getByRole('row', { name: new RegExp(CACHE, 'u') }).locator('[data-slot="meter-track"]');
 }
 
+/** The usage bar of the cache page's quota panel: its track, the 1px box the fill is drawn in. */
+function quotaBar(page: Page): Locator {
+    return panel(page, 'Quota and usage').locator('[data-slot="meter-track"]');
+}
+
 test.afterEach(({ world }) => {
     world.setUsage(CACHE, { hard: DEFAULT_HARD_BYTES, live: 0, pending: 0 });
 });
@@ -161,6 +167,18 @@ for (const scheme of ['light', 'dark'] as const) {
             world.setUsage(CACHE, { hard: HARD_BYTES, live: usage.live, pending: usage.pending ?? 0 });
             await signIn(page, app, world);
             await expectFill(page, usageBar(page), usage);
+        });
+    }
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+    for (const usage of CASES) {
+        test(`the cache page's usage bar: ${usage.name} (${scheme})`, async ({ page, app, world }) => {
+            await page.emulateMedia({ colorScheme: scheme });
+            world.setUsage(CACHE, { hard: HARD_BYTES, live: usage.live, pending: usage.pending ?? 0 });
+            await signIn(page, app, world);
+            await openCache(page);
+            await expectFill(page, quotaBar(page), usage);
         });
     }
 }
