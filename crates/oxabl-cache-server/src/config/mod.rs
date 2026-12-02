@@ -3,25 +3,28 @@
 mod env;
 mod metadata;
 mod raw;
+mod secret;
 mod store;
 mod units;
 
 pub(crate) use metadata::Metadata;
+pub(crate) use secret::{Secret, SecretSource};
 pub(crate) use store::StoreConfig;
+pub(crate) use units::duration as parse_duration;
 
 use oxabl_cache_core::Config as CoreConfig;
 use oxabl_cache_core::config::{AdminRule, SingleTenant};
 use oxabl_cache_http::log::Level;
 use oxabl_cache_oidc::{Cidr, OidcSettings, Resolver};
-use std::net::SocketAddr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How clients reach the listeners.
 #[derive(Debug, Clone)]
 pub(crate) enum Transport {
-    /// TLS 1.3 from certificate files.
-    Tls { cert: PathBuf, key: PathBuf },
+    /// TLS 1.3 from a certificate file and its private key.
+    Tls { cert: PathBuf, key: SecretSource },
     /// Plaintext: a loopback listener, or a proxy terminates TLS upstream.
     Plaintext,
 }
@@ -38,19 +41,31 @@ pub(crate) struct Gc {
     pub orphan_scan: Duration,
 }
 
+/// The shortest metrics token: a guessable one would publish the metrics.
+const MIN_METRICS_TOKEN: usize = 32;
+
+/// The operator API on the public listener, and the token of its `/metrics`.
+#[derive(Debug, Clone)]
+pub(crate) struct PublicAdmin {
+    pub metrics_token: Option<Secret>,
+}
+
 /// The configuration of a node.
 #[derive(Debug, Clone)]
 pub(crate) struct Config {
-    pub listen: SocketAddr,
+    /// `None` when neither `server.listen` nor `PORT` is set; `serve` then refuses to start.
+    pub listen: Option<SocketAddr>,
     pub admin_listen: SocketAddr,
     pub metrics_listen: SocketAddr,
     pub public_url: Option<String>,
+    pub public_admin: Option<PublicAdmin>,
     pub shutdown_timeout: Duration,
     pub transport: Transport,
     pub metadata: Metadata,
     pub store: StoreConfig,
-    pub url_key_file: PathBuf,
-    pub claim_hash_key_file: Option<PathBuf>,
+    /// Signs object URLs of a local-disk store; an S3 store never reads it.
+    pub url_key: Option<SecretSource>,
+    pub claim_key: Option<SecretSource>,
     pub core: CoreConfig,
     pub gc: Gc,
     pub default_rate: u32,
@@ -173,38 +188,33 @@ fn oidc_settings(raw: &raw::Oidc) -> Result<OidcSettings, String> {
     })
 }
 
-fn transport(
-    raw: Option<&raw::Tls>,
-    listeners: &[(&str, SocketAddr)],
-) -> Result<Transport, String> {
+fn transport(raw: Option<raw::Tls>, listeners: &[(&str, SocketAddr)]) -> Result<Transport, String> {
+    let upstream = raw.as_ref().is_some_and(|tls| tls.terminated_upstream);
     let transport = match raw {
         Some(raw::Tls {
-            cert_file: Some(cert),
-            key_file: Some(key),
-            terminated_upstream: false,
-        }) => Transport::Tls {
-            cert: cert.into(),
-            key: key.into(),
-        },
-        Some(raw::Tls {
-            cert_file: None,
-            key_file: None,
-            terminated_upstream: true,
-        }) => Transport::Plaintext,
-        Some(raw::Tls {
-            cert_file: None,
-            key_file: None,
-            terminated_upstream: false,
-        })
-        | None => Transport::Plaintext,
-        Some(_) => {
-            return Err(
-                "[tls] needs cert_file and key_file together, or terminated_upstream alone"
-                    .to_owned(),
-            );
+            cert_file,
+            key_file,
+            key_env,
+            terminated_upstream,
+        }) => {
+            let key = secret::source("tls.key", key_file, key_env)?;
+            match (cert_file, key, terminated_upstream) {
+                (Some(cert), Some(key), false) => Transport::Tls {
+                    cert: cert.into(),
+                    key,
+                },
+                (None, None, _) => Transport::Plaintext,
+                _ => {
+                    return Err(
+                        "[tls] needs cert_file and key_file (or key_env) together, or \
+                                terminated_upstream alone"
+                            .to_owned(),
+                    );
+                }
+            }
         }
+        None => Transport::Plaintext,
     };
-    let upstream = raw.is_some_and(|tls| tls.terminated_upstream);
     if matches!(transport, Transport::Plaintext) && !upstream {
         for (name, addr) in listeners {
             if !addr.ip().is_loopback() {
@@ -216,6 +226,44 @@ fn transport(
         }
     }
     Ok(transport)
+}
+
+/// `server.listen`, else every address on the port `PORT` names, as a platform that
+/// publishes one port sets it.
+fn listen(text: Option<&str>) -> Result<Option<SocketAddr>, String> {
+    if let Some(text) = text {
+        return address("server.listen", text).map(Some);
+    }
+    match std::env::var("PORT") {
+        Ok(port) => port
+            .parse::<u16>()
+            .map(|port| Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port))))
+            .map_err(|_| format!("PORT `{port}` is not a port number")),
+        Err(_) => Ok(None),
+    }
+}
+
+fn public_admin(raw: &raw::Server) -> Result<Option<PublicAdmin>, String> {
+    if !raw.admin_on_public {
+        return match raw.metrics_token_env {
+            Some(_) => Err("server.metrics_token_env needs server.admin_on_public = true".into()),
+            None => Ok(None),
+        };
+    }
+    let metrics_token = raw
+        .metrics_token_env
+        .as_deref()
+        .map(|name| secret::from_env("server.metrics_token_env", name))
+        .transpose()?;
+    if metrics_token
+        .as_ref()
+        .is_some_and(|token| token.expose().len() < MIN_METRICS_TOKEN)
+    {
+        return Err(format!(
+            "server.metrics_token_env: the metrics token is at least {MIN_METRICS_TOKEN} characters"
+        ));
+    }
+    Ok(Some(PublicAdmin { metrics_token }))
 }
 
 impl Config {
@@ -246,7 +294,8 @@ impl Config {
     }
 
     fn from_raw(raw: raw::Raw) -> Result<Self, String> {
-        let listen = address("server.listen", &raw.server.listen)?;
+        let listen = listen(raw.server.listen.as_deref())?;
+        let bound = listen.unwrap_or(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)));
         let admin_listen = address(
             "server.admin_listen",
             raw.server
@@ -262,20 +311,34 @@ impl Config {
                 .unwrap_or("127.0.0.1:9090"),
         )?;
         let transport = transport(
-            raw.tls.as_ref(),
+            raw.tls,
             &[
-                ("server.listen", listen),
+                ("server.listen", bound),
                 ("server.admin_listen", admin_listen),
             ],
         )?;
-        if raw.server.public_url.is_none() && listen.ip().is_unspecified() {
+        if raw.server.public_url.is_none() && bound.ip().is_unspecified() {
             return Err(
-                "server.public_url is required when server.listen is a wildcard address".to_owned(),
+                "server.public_url is required when server.listen is a wildcard address or \
+                 comes from PORT"
+                    .to_owned(),
             );
         }
+        let public_admin = public_admin(&raw.server)?;
         let oidc = oidc_settings(&raw.oidc)?;
         let single_tenant = tenancy(&raw.tenancy)?;
         let store = store::parse(raw.store)?;
+        let url_key = secret::source("keys.url_key", raw.keys.url_key_file, raw.keys.url_key_env)?;
+        if url_key.is_none() && matches!(store, StoreConfig::Fs { .. }) {
+            return Err(
+                "keys.url_key_file or keys.url_key_env is required for store kind fs".into(),
+            );
+        }
+        let claim_key = secret::source(
+            "keys.claim_hash_key",
+            raw.keys.claim_hash_key_file,
+            raw.keys.claim_hash_key_env,
+        )?;
         if raw
             .log
             .format
@@ -334,17 +397,24 @@ impl Config {
         if let Some(quota) = &raw.defaults.hard_quota {
             core.default_hard_bytes = units::size(quota)?;
         }
+        if let Some(most) = raw.defaults.max_caches {
+            if most == 0 {
+                return Err("defaults.max_caches must be positive".into());
+            }
+            core.max_caches_per_tenant = most;
+        }
         Ok(Self {
             listen,
             admin_listen,
             metrics_listen,
             public_url: raw.server.public_url,
+            public_admin,
             shutdown_timeout,
             transport,
             metadata: metadata::parse(&raw.metadata)?,
             store,
-            url_key_file: raw.keys.url_key_file.into(),
-            claim_hash_key_file: raw.keys.claim_hash_key_file.map(PathBuf::from),
+            url_key,
+            claim_key,
             core,
             gc: Gc {
                 interval,

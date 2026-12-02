@@ -36,7 +36,10 @@ pub(crate) async fn run(config: Config) -> Result<(), String> {
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
 
-    let public = bind("server.listen", config.listen).await?;
+    let listen = config
+        .listen
+        .ok_or("server.listen is not set and neither is PORT: name the address to serve on")?;
+    let public = bind("server.listen", listen).await?;
     let admin = bind("server.admin_listen", config.admin_listen).await?;
     let metrics = bind("server.metrics_listen", config.metrics_listen).await?;
     let local = |listener: &TcpListener| listener.local_addr().map_err(|error| error.to_string());

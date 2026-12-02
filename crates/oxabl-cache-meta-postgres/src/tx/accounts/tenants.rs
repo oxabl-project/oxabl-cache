@@ -90,4 +90,22 @@ impl TenantsTx for PgTx<'_> {
         )?;
         Ok((row.unsigned(0)?, row.unsigned(1)?))
     }
+
+    fn tenant_stored_bytes(&self, tenant: &TenantId) -> Result<u64> {
+        self.query_one(
+            "SELECT COALESCE(SUM(p.size), 0)::bigint FROM packs p
+             JOIN caches c ON c.cache_id = p.cache_id
+             WHERE c.tenant_id = $1",
+            args![tenant.as_bytes().as_slice()],
+        )?
+        .unsigned(0)
+    }
+
+    fn cache_count(&self, tenant: &TenantId) -> Result<u64> {
+        self.query_one(
+            "SELECT COUNT(*)::bigint FROM caches WHERE tenant_id = $1 AND deleted_at IS NULL",
+            args![tenant.as_bytes().as_slice()],
+        )?
+        .unsigned(0)
+    }
 }

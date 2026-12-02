@@ -29,6 +29,7 @@ mod versioned;
 
 use crate::app::{App, Backend};
 use crate::envelope::{envelope, label_route};
+use crate::public_admin::gate;
 use axum::Router;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{delete, get, post, put};
@@ -50,9 +51,10 @@ fn wrap<B: Backend>(routes: Router<Arc<App<B>>>, app: Arc<App<B>>) -> Router {
         .with_state(app)
 }
 
-/// The public listener: authentication, the data plane and tenant administration.
+/// The public listener: authentication, the data plane and tenant administration; with
+/// `admin_on_public`, also the operator API for scoped tokens and `/metrics` behind its token.
 pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
-    let routes = Router::new()
+    let mut routes = Router::new()
         .route("/v1/health", get(health::public))
         .route("/v1/auth/oidc", post(session::oidc::<B>))
         .route("/v1/auth/session", delete(session::revoke::<B>))
@@ -162,12 +164,28 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
                 .delete(tenant::sign_in::delete_sign_in::<B>),
         )
         .route("/v1/tenant/usage", get(tenant::usage::get::<B>));
-    wrap(routes, Arc::clone(&app)).merge(app_files::router(app))
+    if let Some(public) = &app.public_admin {
+        routes = routes.merge(admin_routes::<B>());
+        if public.serves_metrics() {
+            routes = routes.route("/metrics", get(metrics_page::public::<B>));
+        }
+    }
+    let routes = routes
+        .fallback(unmatched)
+        .route_layer(from_fn(label_route))
+        .layer(from_fn_with_state(Arc::clone(&app), gate::<B>))
+        .layer(from_fn_with_state(Arc::clone(&app), envelope::<B>))
+        .with_state(Arc::clone(&app));
+    routes.merge(app_files::router(app))
 }
 
 /// The operator listener.
 pub fn admin_router<B: Backend>(app: Arc<App<B>>) -> Router {
-    let routes = Router::new()
+    wrap(admin_routes::<B>(), app)
+}
+
+fn admin_routes<B: Backend>() -> Router<Arc<App<B>>> {
+    Router::new()
         .route(
             "/admin/v1/tenants",
             get(admin::tenants::list::<B>).post(admin::tenants::create::<B>),
@@ -207,8 +225,7 @@ pub fn admin_router<B: Backend>(app: Arc<App<B>>) -> Router {
         .route(
             "/admin/v1/audiences/release",
             post(admin::audiences::release::<B>),
-        );
-    wrap(routes, app)
+        )
 }
 
 /// The metrics listener.
