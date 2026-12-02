@@ -1,8 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
-const executablePath = process.env['OXABL_WEB_CHROMIUM'];
+const executablePath = process.env['OXABL_APP_CHROMIUM'];
 if (executablePath === undefined || executablePath === '') {
-    throw new Error('OXABL_WEB_CHROMIUM is not set: run the tests inside `nix develop`.');
+    throw new Error('OXABL_APP_CHROMIUM is not set: run the tests inside `nix develop`.');
 }
 
 export default defineConfig({
