@@ -1,0 +1,30 @@
+{
+  "body": {
+    "policies": [
+      {
+        "claims": [
+          "sub"
+        ],
+        "created_at": 1796185541,
+        "grants": [
+          {
+            "cache": "c_1tjkta3zezrf75n3np0tgcdxn1",
+            "scopes": [
+              "read",
+              "write:trusted"
+            ]
+          }
+        ],
+        "id": "p_4wzc410krfr3sncbrnvp1z6kc0",
+        "issuer": "https://idp.test/people",
+        "name": "ci"
+      }
+    ]
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/oidc/policies",
+  "status": 200
+}

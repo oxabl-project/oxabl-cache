@@ -1,0 +1,12 @@
+{
+  "body": {
+    "client_id": "oxabl-cache:t_24v6bqgxxp16ssp8syykx2h45x",
+    "issuer": "https://idp.test/people"
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/sign-in",
+  "status": 200
+}

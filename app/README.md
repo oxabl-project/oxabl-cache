@@ -22,6 +22,8 @@ laravel dev            # the server, a queue worker and Vite; or pnpm run dev
 
 Every page response carries a strict Content-Security-Policy with a per-request nonce, `Cross-Origin-Opener-Policy` and `Referrer-Policy` (`src/http/middleware/page_lockdown.rs`). `CACHE_EXTRA_CONNECT_SRC` adds origins to `connect-src`. The owner worker (`resources/js/owner/`) loads the WebAssembly build of `oxabl-cache-web-crypto`; `pnpm run wasm` builds it into `resources/js/wasm/` and needs the nix dev shell (`nix develop`). `pnpm run test:browser` builds the binaries and runs the Playwright tests in `tests/browser/` with the nix Chromium (`OXABL_WEB_CHROMIUM`). They fail on any CSP or Trusted Types violation. Run `pnpm run wasm` and `pnpm run build` first.
 
+The app is a client of the cache server. `src/cache/` holds the typed client of its `/v1` API, which takes the member's session token on each call, and the `.oxabl/cache.toml` renderer. `AppMode` (`src/config/mode.rs`) reads the environment at start: `CACHE_SERVER_URL` is the address the app calls, `CACHE_SERVER_PUBLIC_URL` (default: the same) the one written into `cache.toml`, `HOSTED` and `OPERATOR_CONSOLE` default to `false`, and `OXABL_OPERATOR_TOKEN` is optional and never printed. The client's tests replay answers recorded from a real server in `tests/fixtures/server/`; `scripts/record-server-fixtures.sh` records them again (inside `nix develop`, with user namespaces, as the e2e OIDC tests need).
+
 Checks, as CI runs them (the `app` job in `.github/workflows/ci.yml`):
 
 ```sh

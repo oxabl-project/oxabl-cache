@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "not found",
+      "request_id": "7ajw8c5znv92s6fzn3qfmn990a",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/caches/c_1tjkta3zezrf75n3np0tgcdxn1/roster",
+  "status": 404
+}

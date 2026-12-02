@@ -1,0 +1,12 @@
+{
+  "body": {
+    "updated_at": 1796185541,
+    "version": 1
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/caches/c_1tjkta3zezrf75n3np0tgcdxn1/vault",
+  "status": 200
+}

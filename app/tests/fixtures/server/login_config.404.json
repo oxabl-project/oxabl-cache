@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "not found",
+      "request_id": "46dpbvyf8pjb6ahzw0q3vbdx24",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/auth/login-config?tenant=t_24v6bqgxxp16ssp8syykx2h45x",
+  "status": 404
+}

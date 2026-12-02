@@ -1,0 +1,13 @@
+{
+  "body": {
+    "updated_at": 1796185541,
+    "vault": "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IHNjcnlwdCByZWNvcmRlZCBwbGFjZWhvbGRlcgo=",
+    "version": 1
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/caches/c_1tjkta3zezrf75n3np0tgcdxn1/vault",
+  "status": 200
+}

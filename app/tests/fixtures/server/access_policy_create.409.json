@@ -1,0 +1,17 @@
+{
+  "body": {
+    "error": {
+      "code": "conflict",
+      "message": "exists",
+      "reason": "exists",
+      "request_id": "2hkmmbf3asfqk8db7bcj6e7573",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/v1/tenant/access-policies",
+  "status": 409
+}

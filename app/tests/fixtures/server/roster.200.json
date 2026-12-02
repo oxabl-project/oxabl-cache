@@ -1,0 +1,10 @@
+{
+  "body_base64": "T1hSUwEAOpT0of3fw85ajrYGoMb2oQAAAAAAAAABAAAAAQABAAVvd25lcgABaikDU6xveByji6YUS7bARcdeo2WHuijstMJS+A+eIKgAAAAAD29wYXF1ZSBhZ2UgZmlsZQFqKQNTrG94HKOLphRLtsBFx16jZYe6KOy0wlL4D54gqN9sR+WisW4zOTGLyrYwQi746oT9dnTuhFwV0umQYJlDOh1lz7jilBODuDEluFOYsA4V4UWmRVHNCwaCKoQl0AY=",
+  "headers": {
+    "content-type": "application/vnd.oxabl-cache.v1",
+    "etag": "\"v1\""
+  },
+  "method": "GET",
+  "path": "/v1/caches/c_1tjkta3zezrf75n3np0tgcdxn1/roster",
+  "status": 200
+}

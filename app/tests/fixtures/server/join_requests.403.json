@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "missing scope",
+      "request_id": "3fvfqryhhbfb544ea8q29tzhz0",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/caches/c_1tjkta3zezrf75n3np0tgcdxn1/join-requests",
+  "status": 403
+}

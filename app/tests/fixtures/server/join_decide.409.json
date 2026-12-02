@@ -1,0 +1,17 @@
+{
+  "body": {
+    "error": {
+      "code": "conflict",
+      "message": "exists",
+      "reason": "exists",
+      "request_id": "4yw9gtyc3d7sy112s62v90fb44",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/v1/caches/c_1tjkta3zezrf75n3np0tgcdxn1/join-requests/j_210xyshk6expr4sgrp2tm63zsd/state",
+  "status": 409
+}
