@@ -321,14 +321,17 @@ fn a_scoped_token_mints_and_revokes_only_within_its_scopes() {
     assert_eq!(revoke(&narrow_id).status, 204);
 }
 
-/// Writes `at`, unix seconds, to the server's clock file.
+/// Writes `at`, unix seconds, to the server's clock file. The rename makes the change
+/// atomic: libfaketime ends the process when it reads a partly written time.
 fn set_clock(file: &Path, at: i64) {
     let output = Command::new("date")
         .args(["-u", "-d", &format!("@{at}"), "+%Y-%m-%d %H:%M:%S"])
         .output()
         .expect("date");
     assert!(output.status.success(), "date failed");
-    std::fs::write(file, output.stdout).expect("clock file");
+    let next = file.with_extension("next");
+    std::fs::write(&next, output.stdout).expect("clock file");
+    std::fs::rename(&next, file).expect("clock file");
 }
 
 #[test]
