@@ -4,6 +4,7 @@
 mod support;
 
 mod approve;
+mod audience;
 mod dictionary;
 mod entries;
 mod environment;
