@@ -7,6 +7,19 @@ use std::thread;
 
 const MARKER: &str = "OXABL_E2E_NETNS";
 
+/// The proxy variables HTTP clients read. A proxy outside the namespace cannot be reached from
+/// inside it, so a test that inherits one sees every outbound connection refused.
+const PROXY_VARIABLES: [&str; 8] = [
+    "http_proxy",
+    "HTTP_PROXY",
+    "https_proxy",
+    "HTTPS_PROXY",
+    "all_proxy",
+    "ALL_PROXY",
+    "no_proxy",
+    "NO_PROXY",
+];
+
 /// Whether this process already runs inside its namespace.
 pub fn inside() -> bool {
     std::env::var_os(MARKER).is_some()
@@ -15,7 +28,7 @@ pub fn inside() -> bool {
 /// Call first in a test. Inside the namespace it returns `true` and the test goes on.
 /// Outside, it re-runs the same test binary and test in a fresh namespace whose loopback
 /// also answers on `addresses`, asserts that run passed, and returns `false`. The server
-/// binary is built first, outside the namespace.
+/// binary is built first, outside the namespace. The run inside gets no proxy variables.
 pub fn enter(addresses: &[&str]) -> bool {
     enter_with(addresses, &[])
 }
@@ -40,10 +53,15 @@ pub fn enter_with(addresses: &[&str], environment: &[(String, String)]) -> bool 
         "ip link set lo up && {adds}sysctl -w net.ipv4.ip_unprivileged_port_start=0 >/dev/null \
          && exec unshare --user --map-user={uid} \"$0\" \"$@\""
     );
-    let output = Command::new("unshare")
+    let mut command = Command::new("unshare");
+    command
         .args(["--user", "--map-root-user", "--net", "sh", "-c", &script])
         .arg(executable)
-        .args([&test, "--exact", "--nocapture", "--test-threads=1"])
+        .args([&test, "--exact", "--nocapture", "--test-threads=1"]);
+    for name in PROXY_VARIABLES {
+        command.env_remove(name);
+    }
+    let output = command
         .envs(environment.iter().map(|(k, v)| (k, v)))
         .env(MARKER, "1")
         .output()
