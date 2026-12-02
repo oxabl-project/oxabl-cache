@@ -425,13 +425,14 @@
         background: var(--error);
     }
 
-    /* A list of caches: rules between rows, ids and numbers in the code face. */
-    table.caches {
+    /* A list of caches, or of rows on a cache page: rules between rows, ids and numbers in the code
+       face. */
+    :is(table.caches, table.rows) {
         @apply text-code;
         border-collapse: collapse;
     }
 
-    table.caches :is(th, td) {
+    :is(table.caches, table.rows) :is(th, td) {
         padding: 8px 16px 8px 0;
         border-bottom: 1px solid var(--rule);
         text-align: left;
@@ -439,13 +440,45 @@
         white-space: nowrap;
     }
 
-    table.caches thead th {
+    :is(table.caches, table.rows) thead th {
         @apply font-chrome text-chrome text-ink-muted uppercase;
         font-weight: 400;
     }
 
     table.caches tbody th {
         font-weight: 500;
+    }
+
+    /* An id in a table is read and copied whole; the scroll area takes the width instead. */
+    table.rows td code {
+        white-space: nowrap;
+    }
+
+    /* Labelled values: the label in chrome type, the value beside it, above it on a narrow screen. */
+    .facts {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 8px 24px;
+    }
+
+    .facts dt {
+        @apply font-chrome text-chrome text-ink-muted uppercase;
+        padding-top: 6px;
+    }
+
+    @media (max-width: 40rem) {
+        .facts {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 0;
+        }
+
+        .facts dd {
+            margin-bottom: 12px;
+        }
+
+        .facts dt {
+            padding-top: 0;
+        }
     }
 
     .badge {

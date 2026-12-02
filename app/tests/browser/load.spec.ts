@@ -3,6 +3,7 @@ import { expect, policyTest, test } from './support/fixtures';
 import type { RunningApp } from './support/app';
 import type { World } from './support/world';
 import { signIn, signInUrl } from './support/flows';
+import { signInWith } from './support/members';
 import { cumulative, describeShifts, readShifts, recordShifts, slowNetwork } from './support/load';
 
 /**
@@ -41,6 +42,26 @@ const SCENARIOS: readonly Scenario[] = [
         prepare: async (page, app, world) => {
             await signIn(page, app, world);
             return `${app.origin}/caches`;
+        },
+        ready: async (page) => expect(page.getByRole('rowheader', { name: 'Monorepo main' })).toBeVisible(),
+    },
+    {
+        name: 'cache, signed in as a reader',
+        prepare: async (page, app, world) => {
+            await signIn(page, app, world);
+            return `${app.origin}/caches/${world.caches['Monorepo main']}`;
+        },
+        ready: async (page) => expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible(),
+    },
+    {
+        name: 'cache, signed in as a tenant admin and owner',
+        prepare: async (page, app, world) => {
+            const main = world.caches['Monorepo main'];
+            await signInWith(page, app, world, [
+                { cache: null, scopes: ['tenant:admin'] },
+                { cache: main, scopes: ['read', 'cache:admin'] },
+            ]);
+            return `${app.origin}/caches/${main}`;
         },
         ready: async (page) => expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible(),
     },

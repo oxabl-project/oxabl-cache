@@ -1,7 +1,7 @@
 use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
-use crate::http::handlers::{caches, sessions, sign_in, sign_in_callback, welcome};
+use crate::http::handlers::{cache, caches, sessions, sign_in, sign_in_callback, welcome};
 use crate::http::member::MemberSession;
 use crate::http::middleware::throttle_sign_in;
 
@@ -17,6 +17,7 @@ pub fn routes(route: &mut Router) {
 
     route.middleware(Authenticate::via::<MemberSession>()).group(|route| {
         route.get("/caches", caches::index);
+        route.get("/caches/{cache}", cache::show);
         route.delete("/session", sessions::destroy);
     });
 

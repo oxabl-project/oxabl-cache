@@ -22,7 +22,7 @@ pub enum Panel<T> {
 }
 
 impl<T> Panel<T> {
-    fn from_result(result: Result<T, Error>) -> Result<Self, Error> {
+    pub fn from_result(result: Result<T, Error>) -> Result<Self, Error> {
         match result {
             Ok(value) => Ok(Self::Ready { value }),
             Err(Error::Unauthenticated) => Err(Error::Unauthenticated),

@@ -1,6 +1,6 @@
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { expect, policyTest, test } from './support/fixtures';
-import { signIn } from './support/flows';
+import { openCache, signIn } from './support/flows';
 
 /** How far a line or a box may sit from where the real face puts it, in pixels. */
 const BOX_TOLERANCE_PX = 1;
@@ -107,7 +107,7 @@ async function boxesWithoutFaces(
         await context.route(/\.woff2$/u, async (route) => route.abort('blockedbyclient'));
         const page = await context.newPage();
         await page.goto(address);
-        await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
+        await expect(page.getByRole('rowheader', { name: 'Monorepo main' })).toBeVisible();
         const loaded = await page.evaluate(
             () =>
                 [...document.fonts].filter((face) => face.status === 'loaded' && !face.family.endsWith('Fallback'))
@@ -130,7 +130,6 @@ for (const width of [1280, 1920]) {
     }) => {
         await page.setViewportSize({ width, height: 900 });
         await signIn(page, app, world);
-        await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
         await page.evaluate(async () => document.fonts.ready);
         const real = await boxesOf(page);
         const storageState = await page.context().storageState();
@@ -198,6 +197,7 @@ const FACES: readonly (readonly [string, string, RegExp])[] = [
 
 test('the built pages paint the wordmark, chrome, prose and code in the four faces', async ({ page, app, world }) => {
     await signIn(page, app, world);
+    await openCache(page);
     await page.evaluate(async () => document.fonts.ready);
 
     const painted = await Promise.all(FACES.map(async ([, selector]) => paintedFonts(page, selector)));
@@ -216,6 +216,7 @@ test('the built pages paint the wordmark, chrome, prose and code in the four fac
 
 test('Martian Mono stays out of prose and code, and Plex Mono out of chrome', async ({ page, app, world }) => {
     await signIn(page, app, world);
+    await openCache(page);
 
     const prose = await familiesOf(page, PROBES.prose);
     const code = await familiesOf(page, PROBES.code);

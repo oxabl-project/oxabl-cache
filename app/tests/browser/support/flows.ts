@@ -1,6 +1,6 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { RunningApp } from './app';
-import type { World } from './world';
+import type { CacheName, World } from './world';
 
 /** The sign-in page of the world's tenant, as the tenant admin's link names it. */
 export function signInUrl(app: RunningApp, world: World): string {
@@ -8,9 +8,8 @@ export function signInUrl(app: RunningApp, world: World): string {
 }
 
 /**
- * Signs the world's member in through its identity provider and waits for the caches page and its
- * owner module, whose worker the policy fixture checks. The provider signs the member in at once,
- * as a browser that already has its session would.
+ * Signs the world's member in through its identity provider and waits for the caches page. The
+ * provider signs the member in at once, as a browser that already has its session would.
  */
 export async function signIn(page: Page, app: RunningApp, world: World): Promise<void> {
     await page.goto(signInUrl(app, world));
@@ -18,5 +17,16 @@ export async function signIn(page: Page, app: RunningApp, world: World): Promise
     await expect(page).toHaveURL(`${app.origin}/caches`);
     await expect(page.getByRole('heading', { name: 'Caches', level: 1 })).toBeVisible();
     await expect(page.getByRole('rowheader', { name: 'Monorepo main' })).toBeVisible();
+}
+
+/** The cache page of `name`, through its link on the caches page, with the owner module's worker running. */
+export async function openCache(page: Page, name: CacheName = 'Monorepo main'): Promise<void> {
+    await page.getByRole('link', { name, exact: true }).click();
+    await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
     await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
+}
+
+/** One titled section of the cache page. */
+export function panel(page: Page, title: string): Locator {
+    return page.getByRole('region', { name: title, exact: true });
 }
