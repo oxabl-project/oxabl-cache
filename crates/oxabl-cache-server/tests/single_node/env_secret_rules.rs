@@ -173,8 +173,13 @@ fn the_metadata_url_guard_refuses_a_pooler_and_tls_parameters_the_server_cannot_
         ),
         (
             "guard-verify-encoded",
-            format!("{password}127.0.0.1/db?sslmode=verify%2Dfull"),
+            format!("{password}127.0.0.1/db?sslmode=%76erify-full"),
             "sslmode=require",
+        ),
+        (
+            "guard-channel-binding-encoded",
+            format!("{password}127.0.0.1/db?channel%5Fbinding=require"),
+            "channel_binding",
         ),
         (
             "guard-channel-binding",

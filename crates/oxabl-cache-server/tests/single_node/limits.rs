@@ -267,11 +267,8 @@ fn a_cache_quota_is_bounded_by_the_tenants() {
                      "hard_bytes": 1_000_001}),
         ),
     );
-    assert_eq!(
-        (above.status, above.error_code().as_str()),
-        (400, "bad_request"),
-        "a cache's quota above the tenant's"
-    );
+    assert_eq!(above.status, 400, "a cache's quota above the tenant's");
+    assert_eq!(above.error_code(), "bad_request");
     assert!(
         String::from_utf8_lossy(&above.body).contains("1000000"),
         "the refusal names the tenant's quota"
@@ -296,11 +293,8 @@ fn a_tenant_holds_at_most_the_configured_number_of_caches() {
         "/v1/tenant/caches",
         Some(&json!({"display_name": "fourth", "owner_keys": [owner_key()]})),
     );
-    assert_eq!(
-        (fourth.status, fourth.error_code().as_str()),
-        (403, "quota_exceeded"),
-        "the fourth cache"
-    );
+    assert_eq!(fourth.status, 403, "the fourth cache");
+    assert_eq!(fourth.error_code(), "quota_exceeded");
     let again = world.admin.json(
         "POST",
         "/v1/tenant/caches",
