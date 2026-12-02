@@ -31,6 +31,7 @@ tracing = "0.1"
 
 [dev-dependencies]
 ed25519-dalek = { version = "3", default-features = false }
+tokio = { version = "1", features = ["rt"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

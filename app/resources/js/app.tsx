@@ -2,10 +2,7 @@ import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 
 void createInertiaApp({
-    serverHead: true,
-    progress: {
-        color: '#F53003',
-    },
+    progress: false,
 });
 
 if (import.meta.env.DEV && typeof document !== 'undefined') {
