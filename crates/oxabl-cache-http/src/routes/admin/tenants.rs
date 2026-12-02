@@ -2,6 +2,7 @@
 //! `PUT /admin/v1/tenants/{t}/quota`, `POST /admin/v1/tenants/{t}/tokens`.
 
 use crate::app::{App, Backend};
+use crate::audit;
 use crate::auth::Operator;
 use crate::error::ApiError;
 use crate::json::{RequiredClaimBody, empty, json_response, read_json};
@@ -10,6 +11,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
+use oxabl_cache_core::domain::admin_invite::{AdminBound, AdminVia};
 use oxabl_cache_core::domain::tenant::{Tenant, TenantLimits, TenantStatus};
 use oxabl_cache_core::time::DAY_SECS;
 use oxabl_cache_core::usecases::{AdminProof, TenantSpec};
@@ -125,14 +127,25 @@ pub(crate) async fn create<B: Backend>(
         id_token: admin.id_token,
         required_claim: admin.required_claim.map(Into::into),
     };
-    let (tenant, created) = app
+    let (tenant, admin) = app
         .engine
         .create_tenant_with_admin(&app.verifier, spec, proof)
         .await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
+    let status = match admin {
+        Some(principal) => {
+            audit::admin_bound(
+                &operator.ctx,
+                &AdminBound {
+                    tenant: tenant.id,
+                    principal,
+                    via: AdminVia::TenantCreation {
+                        operator: operator.caller.token,
+                    },
+                },
+            );
+            StatusCode::CREATED
+        }
+        None => StatusCode::OK,
     };
     Ok(json_response(status, &tenant_json(&tenant)))
 }

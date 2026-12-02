@@ -19,4 +19,9 @@ pub trait TenantsTx {
     ) -> Result<bool>;
     /// Live and pending bytes summed over the tenant's caches.
     fn tenant_bytes(&self, tenant: &TenantId) -> Result<(u64, u64)>;
+    /// Bytes of every pack the store holds for the tenant, deleted caches included, until
+    /// garbage collection removes them.
+    fn tenant_stored_bytes(&self, tenant: &TenantId) -> Result<u64>;
+    /// The tenant's caches that are not deleted.
+    fn cache_count(&self, tenant: &TenantId) -> Result<u64>;
 }

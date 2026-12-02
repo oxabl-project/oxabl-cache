@@ -1,6 +1,8 @@
 //! The `[store]` section: a local directory or an S3 bucket.
 
 use super::raw;
+use super::secret::{self, SecretSource};
+use oxabl_cache_store_s3::S3Secret;
 use std::path::PathBuf;
 
 /// Where pack bytes live.
@@ -9,7 +11,7 @@ pub(crate) enum StoreConfig {
     /// A local directory served through the object route.
     Fs { root: PathBuf },
     /// An S3-compatible bucket reached through presigned URLs.
-    S3(oxabl_cache_store_s3::S3Config),
+    S3(Box<oxabl_cache_store_s3::S3Config>),
 }
 
 fn bucket_name(name: &str) -> bool {
@@ -23,6 +25,17 @@ fn needed<T>(value: Option<T>, key: &str) -> Result<T, String> {
     value.ok_or_else(|| format!("store.{key} is required for kind s3"))
 }
 
+fn credential(key: &str, file: Option<String>, env: Option<String>) -> Result<S3Secret, String> {
+    let source = secret::source(&format!("store.{key}"), file, env)?;
+    match needed(source, &format!("{key}_file or store.{key}_env"))? {
+        SecretSource::File(path) => Ok(S3Secret::File(path)),
+        env @ SecretSource::Env { .. } => Ok(S3Secret::Value {
+            source: env.describe(),
+            value: env.read("credential")?.expose().to_owned(),
+        }),
+    }
+}
+
 /// Validates the section for its kind; keys of the other kind are errors.
 pub(crate) fn parse(raw: raw::Store) -> Result<StoreConfig, String> {
     let s3_keys = [
@@ -32,7 +45,9 @@ pub(crate) fn parse(raw: raw::Store) -> Result<StoreConfig, String> {
         raw.prefix.is_some(),
         raw.path_style.is_some(),
         raw.access_key_id_file.is_some(),
+        raw.access_key_id_env.is_some(),
         raw.secret_access_key_file.is_some(),
+        raw.secret_access_key_env.is_some(),
     ];
     match raw.kind.as_str() {
         "fs" => {
@@ -56,19 +71,23 @@ pub(crate) fn parse(raw: raw::Store) -> Result<StoreConfig, String> {
                     "store.bucket `{bucket}` is 3 to 63 lowercase letters, digits, `-` and `.`"
                 ));
             }
-            Ok(StoreConfig::S3(oxabl_cache_store_s3::S3Config {
+            Ok(StoreConfig::S3(Box::new(oxabl_cache_store_s3::S3Config {
                 endpoint,
                 region: needed(raw.region, "region")?,
                 bucket,
                 prefix: raw.prefix.unwrap_or_default(),
                 path_style: raw.path_style.unwrap_or(false),
-                access_key_id_file: needed(raw.access_key_id_file, "access_key_id_file")?.into(),
-                secret_access_key_file: needed(
+                access_key_id: credential(
+                    "access_key_id",
+                    raw.access_key_id_file,
+                    raw.access_key_id_env,
+                )?,
+                secret_access_key: credential(
+                    "secret_access_key",
                     raw.secret_access_key_file,
-                    "secret_access_key_file",
-                )?
-                .into(),
-            }))
+                    raw.secret_access_key_env,
+                )?,
+            })))
         }
         other => Err(format!("store kind `{other}` is fs or s3")),
     }

@@ -7,6 +7,10 @@ const USAGE: &str = "usage: oxabl-cache-server [--config FILE] <subcommand>
 subcommands:
   serve                    run the server
   init                     create the schema and key files, print the first operator token once
+  keygen                   print a fresh claim hash key once (64 lowercase hex characters)
+  operator-token create --scopes SCOPE,... [--expires 90d] [--name NAME]
+                           create the schema if needed, store a scoped operator token and
+                           print it once
   scrub [--cache c_...]    re-verify the packs of one cache, or of every cache
   check-store              print the capabilities of the configured object store
   backup --to FILE         write a consistent copy of the SQLite metadata database (online)
@@ -20,6 +24,8 @@ const DEFAULT_CONFIG: &str = "/etc/oxabl-cache/server.toml";
 pub(crate) enum Command {
     Serve,
     Init,
+    Keygen,
+    OperatorToken(NewOperatorToken),
     Scrub { cache: Option<String> },
     CheckStore,
     Backup { to: PathBuf },
@@ -32,6 +38,14 @@ pub(crate) enum Command {
 pub(crate) struct Migration {
     pub from: PathBuf,
     pub to: PathBuf,
+}
+
+/// The arguments of `operator-token create`.
+#[derive(Debug)]
+pub(crate) struct NewOperatorToken {
+    pub scopes: String,
+    pub expires: Option<String>,
+    pub name: String,
 }
 
 /// A parsed command line.
@@ -67,6 +81,33 @@ pub(crate) fn parse(args: Vec<String>) -> Result<Invocation, String> {
     let command = match rest.next().as_deref() {
         Some("serve") => Command::Serve,
         Some("init") => Command::Init,
+        Some("keygen") => Command::Keygen,
+        Some("operator-token") => {
+            if rest.next().as_deref() != Some("create") {
+                return Err(format!("operator-token takes create\n{USAGE}"));
+            }
+            let (mut scopes, mut expires, mut name) = (None, None, None);
+            while let Some(arg) = rest.next() {
+                let mut value = |what: &str| rest.next().ok_or(format!("{arg} needs {what}"));
+                match arg.as_str() {
+                    "--scopes" => scopes = Some(value("a comma-separated list of scopes")?),
+                    "--expires" => expires = Some(value("a duration such as 90d")?),
+                    "--name" => name = Some(value("a name")?),
+                    _ => return Err(format!("unknown operator-token option {arg}\n{USAGE}")),
+                }
+            }
+            let scopes = scopes.ok_or_else(|| {
+                format!("operator-token create needs --scopes: `init` makes the only unscoped token\n{USAGE}")
+            })?;
+            return Ok(Invocation {
+                config,
+                command: Command::OperatorToken(NewOperatorToken {
+                    scopes,
+                    expires,
+                    name: name.unwrap_or_else(|| "operator".to_owned()),
+                }),
+            });
+        }
         Some("check-store") => Command::CheckStore,
         Some("backup") => {
             let mut to = None;

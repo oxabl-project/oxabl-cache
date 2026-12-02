@@ -8,10 +8,11 @@ use crate::ports::MetaTx;
 use crate::ports::metadata::EvictionScope;
 use crate::usecases::entry_removal::remove_entries;
 
-/// Whether a pack of `size` bytes fits. A trusted pack first evicts personal
-/// entries, oldest first, until it fits; it is admitted over the hard quota only
-/// while trusted live and pending bytes alone stay within it. Evictions are part
-/// of the caller's transaction.
+/// Whether a pack of `size` bytes fits. Stored bytes, dead ones awaiting collection
+/// included, stay within the stored ceiling of the cache and of its tenant. A trusted
+/// pack first evicts personal entries, oldest first, until it fits; it is admitted over
+/// the hard quota only while trusted live and pending bytes alone stay within it.
+/// Evictions are part of the caller's transaction.
 pub(crate) fn admit(
     tx: &mut dyn MetaTx,
     config: &Config,
@@ -29,6 +30,12 @@ pub(crate) fn admit(
         return Ok(false);
     }
     let tenant = tx.tenant(&cache.tenant)?.ok_or(Error::NotFound)?;
+    if let Some(limit) = tenant.hard_bytes {
+        let stored = tx.tenant_stored_bytes(&cache.tenant)?;
+        if stored.saturating_add(size) > limit.saturating_mul(config.stored_ceiling_factor) {
+            return Ok(false);
+        }
+    }
     let over = |tx: &mut dyn MetaTx| -> Result<u64> {
         let current = tx.cache(&cache.tenant, &cache.id)?.ok_or(Error::NotFound)?;
         let by_cache =

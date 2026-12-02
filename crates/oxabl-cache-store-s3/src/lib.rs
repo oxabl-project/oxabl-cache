@@ -21,5 +21,5 @@ mod store;
 mod urls;
 mod write;
 
-pub use config::S3Config;
+pub use config::{S3Config, S3Secret};
 pub use store::S3Store;

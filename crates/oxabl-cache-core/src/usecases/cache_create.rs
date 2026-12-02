@@ -31,12 +31,16 @@ where
 {
     /// Creates a cache in the caller's tenant. Needs `tenant:admin`. A display name
     /// is unique within the tenant: a second cache of that name is `Conflict(Exists)`.
+    /// A tenant with a hard quota bounds each cache's: a larger one is `BadRequest`, and
+    /// the default shrinks to it. A tenant holds at most
+    /// [`max_caches_per_tenant`](crate::Config::max_caches_per_tenant) caches; one more is
+    /// `QuotaExceeded`.
     pub async fn create_cache(&self, caller: &Caller, spec: CacheSpec) -> Result<CacheId> {
         caller.require_tenant_admin()?;
         if spec.owner_keys.is_empty() || spec.display_name.is_empty() {
             return Err(Error::bad_request("a cache needs a name and an owner key"));
         }
-        let cache = Cache {
+        let mut cache = Cache {
             id: CacheId::random(),
             tenant: caller.tenant,
             display_name: spec.display_name,
@@ -52,10 +56,24 @@ where
         };
         let id = cache.id;
         let keys = spec.owner_keys;
+        let asked = spec.hard_bytes;
+        let most = self.config.max_caches_per_tenant;
         self.meta
             .transact_in(TxScope::Tenant(cache.tenant), move |tx| {
                 if tx.cache_name_taken(&cache.tenant, &cache.display_name)? {
                     return Err(Error::Conflict(Conflict::Exists));
+                }
+                let tenant = tx.tenant(&cache.tenant)?.ok_or(Error::NotFound)?;
+                if let Some(limit) = tenant.hard_bytes {
+                    if asked.is_some_and(|bytes| bytes > limit) {
+                        return Err(Error::bad_request(format!(
+                            "hard_bytes may not exceed the tenant's hard quota of {limit} bytes"
+                        )));
+                    }
+                    cache.hard_bytes = cache.hard_bytes.min(limit);
+                }
+                if tx.cache_count(&cache.tenant)? >= u64::from(most) {
+                    return Err(Error::QuotaExceeded);
                 }
                 if !tx.insert_cache(&cache)? {
                     return Err(Error::Conflict(Conflict::Exists));

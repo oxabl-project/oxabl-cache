@@ -2,6 +2,7 @@
 //! unscoped operator (headless bootstrap and lockout recovery).
 
 use crate::app::{App, Backend};
+use crate::audit;
 use crate::auth::Operator;
 use crate::error::ApiError;
 use crate::json::{RequiredClaimBody, json_response, read_json};
@@ -10,6 +11,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
+use oxabl_cache_core::domain::admin_invite::{AdminBound, AdminVia};
 use oxabl_cache_core::usecases::AdminProof;
 use serde::Deserialize;
 use serde_json::json;
@@ -69,6 +71,16 @@ pub(crate) async fn post<B: Backend>(
         }
     };
     let status = if created {
+        audit::admin_bound(
+            &operator.ctx,
+            &AdminBound {
+                tenant,
+                principal: id,
+                via: AdminVia::Operator {
+                    operator: operator.caller.token,
+                },
+            },
+        );
         StatusCode::CREATED
     } else {
         StatusCode::OK

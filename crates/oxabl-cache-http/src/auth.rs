@@ -4,6 +4,7 @@ use crate::app::{App, Backend};
 use crate::ctx::RequestCtx;
 use crate::error::ApiError;
 use crate::path;
+use crate::public_admin::{OnPublic, refused};
 use crate::routes::admin_scope_of as scope_of;
 use axum::extract::{FromRequestParts, MatchedPath};
 use axum::http::HeaderMap;
@@ -80,21 +81,39 @@ impl<B: Backend> FromRequestParts<Arc<App<B>>> for Operator {
         parts: &mut Parts,
         app: &Arc<App<B>>,
     ) -> Result<Self, Self::Rejection> {
-        let caller = app
-            .engine
-            .authenticate_operator(bearer(&parts.headers)?)
-            .await?;
+        let ctx = context(parts);
+        let on_public = parts.extensions.get::<OnPublic>().is_some();
+        let caller = match parts
+            .extensions
+            .get::<oxabl_cache_core::domain::operator::Operator>()
+        {
+            Some(gated) => *gated,
+            None => {
+                app.engine
+                    .authenticate_operator(bearer(&parts.headers)?)
+                    .await?
+            }
+        };
+        let listener = if on_public { "public" } else { "admin" };
+        if on_public && caller.is_unscoped() {
+            refused(app, Some(&ctx), "unscoped", listener, Some(caller.token));
+            return Err(Error::Forbidden(
+                "the public listener accepts scoped operator tokens only",
+            )
+            .into());
+        }
         let route = parts
             .extensions
             .get::<MatchedPath>()
             .map(MatchedPath::as_str);
-        match route.and_then(|route| scope_of(&parts.method, route)) {
-            Some(scope) => caller.require(scope)?,
-            None => caller.require_unscoped()?,
+        let allowed = match route.and_then(|route| scope_of(&parts.method, route)) {
+            Some(scope) => caller.require(scope),
+            None => caller.require_unscoped(),
+        };
+        if let Err(error) = allowed {
+            refused(app, Some(&ctx), "scope", listener, Some(caller.token));
+            return Err(error.into());
         }
-        Ok(Self {
-            ctx: context(parts),
-            caller,
-        })
+        Ok(Self { ctx, caller })
     }
 }

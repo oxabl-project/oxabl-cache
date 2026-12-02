@@ -1,6 +1,6 @@
 //! Single-use invitations to become a tenant administrator, and the event of a new one.
 
-use crate::ids::{InviteId, PrincipalId, TenantId};
+use crate::ids::{CredentialId, InviteId, PrincipalId, TenantId};
 
 /// Hours an invitation stays valid unless its creator names another lifetime.
 pub const DEFAULT_INVITE_HOURS: u32 = 24;
@@ -40,6 +40,16 @@ pub enum AdminVia {
     Promotion {
         /// The administrator who granted it.
         by: PrincipalId,
+    },
+    /// By an operator that created the tenant with its first administrator.
+    TenantCreation {
+        /// The operator token's public id.
+        operator: CredentialId,
+    },
+    /// By an operator, through the admins route.
+    Operator {
+        /// The operator token's public id.
+        operator: CredentialId,
     },
 }
 

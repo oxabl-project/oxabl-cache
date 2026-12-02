@@ -4,7 +4,7 @@ use crate::domain::oidc::{AUDIENCE_RESERVATION_SECS, Issuer, SignIn};
 use crate::domain::tenant::{Tenant, TenantStatus};
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
-use crate::ids::TenantId;
+use crate::ids::{PrincipalId, TenantId};
 use crate::ports::metadata::MetaTx;
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler, TxScope};
 use crate::usecases::oidc_rules::{check_client_id, check_issuer_url};
@@ -23,7 +23,8 @@ where
 {
     /// Creates a tenant with its limits, registers the proof's issuer, makes the proven
     /// (issuer, client id) pair its sign-in and binds the token's subject as
-    /// `tenant:admin`, all in one transaction; returns the tenant and whether it is new.
+    /// `tenant:admin`, all in one transaction; returns the tenant and, when it is new, its
+    /// administrator.
     /// The issuer gets `admin.required_claim`, which the token must carry; a shared
     /// issuer needs one.
     /// The same request with the same token again returns the tenant that token created.
@@ -34,7 +35,7 @@ where
         verifier: &V,
         spec: TenantSpec,
         admin: AdminProof,
-    ) -> Result<(Tenant, bool)> {
+    ) -> Result<(Tenant, Option<PrincipalId>)> {
         if spec.name.is_empty() {
             return Err(Error::bad_request("a tenant needs a name"));
         }
@@ -73,7 +74,7 @@ where
         self.meta
             .transact_in(TxScope::Global, move |tx| {
                 if tx.tenant_name_taken(&tenant.name)? {
-                    return retried(tx, &proof, &tenant).map(|found| (found, false));
+                    return retried(tx, &proof, &tenant).map(|found| (found, None));
                 }
                 proof.consume(tx, &id, now)?;
                 if !tx.insert_tenant(&tenant)? || !tx.insert_issuer(&issuer)? {
@@ -82,8 +83,8 @@ where
                 claim(tx, &id, &wanted, now)?;
                 tx.purge_audience_releases(now - AUDIENCE_RESERVATION_SECS)?;
                 tx.set_sign_in(&id, Some(&wanted))?;
-                bind_admin(tx, &id, &wanted.issuer, &proof.subject, now)?;
-                Ok((tenant, true))
+                let (admin, _) = bind_admin(tx, &id, &wanted.issuer, &proof.subject, now)?;
+                Ok((tenant, Some(admin)))
             })
             .await
     }

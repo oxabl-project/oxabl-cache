@@ -101,4 +101,26 @@ impl TenantsTx for SqliteTx<'_> {
             })
             .db()
     }
+
+    fn tenant_stored_bytes(&self, tenant: &TenantId) -> Result<u64> {
+        self.conn
+            .prepare_cached(
+                "SELECT COALESCE(SUM(p.size), 0) FROM packs p
+                 JOIN caches c ON c.cache_id = p.cache_id
+                 WHERE c.tenant_id = ?1",
+            )
+            .db()?
+            .query_row([tenant.as_bytes().as_slice()], |row| row.unsigned(0))
+            .db()
+    }
+
+    fn cache_count(&self, tenant: &TenantId) -> Result<u64> {
+        self.conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM caches WHERE tenant_id = ?1 AND deleted_at IS NULL",
+            )
+            .db()?
+            .query_row([tenant.as_bytes().as_slice()], |row| row.unsigned(0))
+            .db()
+    }
 }

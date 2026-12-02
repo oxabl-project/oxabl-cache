@@ -38,6 +38,12 @@ async fn main() -> ExitCode {
             println!("{}", cli::usage());
             return ExitCode::SUCCESS;
         }
+        Command::Keygen => {
+            return match commands::keygen() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => fail(&message),
+            };
+        }
         Command::Migrate(migration) => {
             return match migrate::run(migration).await {
                 Ok(()) => ExitCode::SUCCESS,
@@ -53,10 +59,11 @@ async fn main() -> ExitCode {
     let outcome = match invocation.command {
         Command::Serve => serve::run(config).await,
         Command::Init => commands::init(&config).await,
+        Command::OperatorToken(wanted) => commands::create_operator_token(&config, &wanted).await,
         Command::Scrub { cache } => commands::scrub(&config, cache.as_deref()).await,
         Command::CheckStore => commands::check_store(&config).await,
         Command::Backup { to } => commands::backup(&config, &to),
-        Command::Migrate(_) | Command::Help => Ok(()),
+        Command::Migrate(_) | Command::Help | Command::Keygen => Ok(()),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
