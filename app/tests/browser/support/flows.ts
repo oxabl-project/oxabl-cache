@@ -8,8 +8,9 @@ export function signInUrl(app: RunningApp, world: World): string {
 }
 
 /**
- * Signs the world's member in through its identity provider and waits for the caches page. The
- * provider signs the member in at once, as a browser that already has its session would.
+ * Signs the world's member in through its identity provider and waits for the caches page and its
+ * owner module, whose worker the policy fixture checks. The provider signs the member in at once,
+ * as a browser that already has its session would.
  */
 export async function signIn(page: Page, app: RunningApp, world: World): Promise<void> {
     await page.goto(signInUrl(app, world));
@@ -17,4 +18,5 @@ export async function signIn(page: Page, app: RunningApp, world: World): Promise
     await expect(page).toHaveURL(`${app.origin}/caches`);
     await expect(page.getByRole('heading', { name: 'Caches', level: 1 })).toBeVisible();
     await expect(page.getByRole('rowheader', { name: 'Monorepo main' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
 }

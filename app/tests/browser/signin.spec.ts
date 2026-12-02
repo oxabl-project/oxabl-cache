@@ -144,4 +144,5 @@ test('a guest is sent to sign-in with the tenant of the address', async ({ page,
     await expect(page).toHaveURL(signInUrl(app, world));
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByRole('rowheader', { name: 'Monorepo main' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
 });
