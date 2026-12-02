@@ -278,11 +278,14 @@ cache design can detect that.
   - the issuer against the tenant's allowlist, and the signature with JWKS fetched
     over TLS (cached at most 1 h, refetched once on an unknown `kid`);
   - the algorithm: RS256, ES256 or EdDSA (never `none` or HMAC);
-  - `aud` is exactly `oxabl-cache:<tenant id>`. This is fixed and not configurable.
-    The client derives it from the `tenant` in the committed `.oxabl/cache.toml`,
-    never from the server, and refuses to send a token with any other audience. A
-    malicious server therefore cannot make a client mint a token for another
-    service;
+  - `aud` is one of the audiences of the token's own issuer. A workload token carries
+    `oxabl-cache:<tenant id>`, which every issuer of the tenant accepts. The client
+    derives it from the `tenant` in the committed `.oxabl/cache.toml`, never from the
+    server, and refuses to send a token with any other audience. A malicious server
+    therefore cannot make a client mint a token for another service. Only the
+    sign-in issuer also accepts the client id of the tenant's sign-in (see "Per-issuer
+    audiences" below), so a workload issuer's token minted for that client id is
+    refused;
   - `exp`, `nbf` and `iat` within 60 s of skew;
   - the claim conditions of a trust policy, exact matches on claims such as
     `repository_id`, `ref` or `environment`, stored as keyed hashes.
@@ -343,6 +346,7 @@ cache design can detect that.
   removes the access at their next sign-in. Server access is not the same as key
   access: a person admitted this way still needs an owner to add their device to the
   roster before they can read anything.
+- **Per-issuer audiences.** Most IdPs generate the client id of an application (Entra ID a GUID, Okta and Auth0 a random string), so a person's sign-in token carries that client id, not `oxabl-cache:<tenant id>`. The tenant names it with `PUT /v1/tenant/sign-in`, and the sign-in issuer then accepts it besides the default. Three rules keep one tenant from receiving another tenant's sign-ins. One tenant holds an (issuer, audience) pair at a time, across the whole server: a unique index in the metadata database holds it, with every default audience stored too, and a race of two tenants for one pair leaves one. The `oxabl-cache:` prefix belongs to each tenant's own default. A released pair (a cleared or changed sign-in, a removed issuer, a deleted tenant) stays reserved for 14 days, the longest age of a sign-in an owner's client accepts, so a token minted for the old holder expires before another tenant can accept it; only the tenant that released it may take it back in that time. Setting or changing the pair needs a fresh ID token for it: signed by the issuer, `aud` exactly the client id, at most 10 minutes old, and used once (the server keeps the token's `jti`, or its hash, until it is too old to pass). A tenant therefore cannot claim a client id it cannot sign in with. The Entra ID `common` and `organizations` issuers are refused at registration: their discovery `issuer` is a template, and an issuer that names no Entra tenant would accept no token or, with a looser check, every Entra tenant's.
 - **Join requests** carry a fresh ID token whose `nonce` is a hash of the cache and the device's descriptor, so the sign-in vouches for that device only. The owner's client (`approve`) verifies the token against the issuer pinned in `.oxabl/cache.toml`, with keys it fetches itself, before it adds anyone: a server that forges, replays or re-binds a request cannot get a key added without the issuer's signature over a nonce bound to its own descriptor.
 - **The owner key in the browser.** An owner can keep their identity in an owner vault so the dashboard can approve joins. The vault (above, "Owner vault") is sealed under a generated six-word passphrase from the EFF long list (about 77 bits); it holds the identity, the pinned owner keys, the `[login]` issuer and the roster high-water mark. The server keeps the sealed bytes and cannot open them: a stolen vault gives an attacker an offline guess at the passphrase under scrypt. Because the pins and the issuer are inside the vault, a server that swaps the roster, the vault or the issuer it names cannot change what the dashboard trusts, and the dashboard verifies every join request against the pinned issuer as `approve` does. The cost is the one every web password manager carries: the page's code comes from the server, so whoever controls the server can serve a page that steals the key the next time an owner unlocks it there. The page is locked down (operations.md, `[dashboard]`) and the owner identity never leaves the WebAssembly memory of a worker, but an owner who does not accept that risk keeps their key out of the browser and approves with `oxabl-cache approve` instead.
 - **Sessions** are random, stored hashed, revocable at once, and listed per user.
