@@ -48,6 +48,9 @@ pub enum Conflict {
     PackIncomplete,
     /// The only operator token still valid cannot be revoked.
     LastOperatorToken,
+    /// Another tenant holds the (issuer, audience) pair, or released it less than
+    /// [`AUDIENCE_RESERVATION_SECS`](crate::domain::oidc::AUDIENCE_RESERVATION_SECS) ago.
+    AudienceHeld,
     /// An owner vault put did not name the next version; the stored version is `current`.
     VaultVersion {
         /// The stored version, 0 when there is none.

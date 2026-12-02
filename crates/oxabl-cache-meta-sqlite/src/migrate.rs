@@ -1,8 +1,10 @@
 //! Versioned schema migrations applied when the database is opened.
 
-use crate::db::DbResult;
+use crate::db::{DbResult, RowExt};
+use oxabl_cache_core::domain::oidc::default_audience;
+use oxabl_cache_core::ids::TenantId;
 use oxabl_cache_core::{Error, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
 /// Migrations in order; a version is never edited once released.
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -13,7 +15,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, include_str!("../schema/0005_tombstones.sql")),
     (6, include_str!("../schema/0006_telemetry.sql")),
     (7, include_str!("../schema/0007_sign_in.sql")),
+    (8, include_str!("../schema/0008_audiences.sql")),
 ];
+
+/// The version whose rows [`default_audiences`] fills in.
+const AUDIENCES_VERSION: i64 = 8;
 
 /// The schema version this release writes.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -44,6 +50,9 @@ pub(crate) fn migrate(conn: &Connection, now: i64) -> Result<()> {
     for (version, sql) in MIGRATIONS.iter().filter(|(version, _)| *version > current) {
         conn.execute_batch("BEGIN IMMEDIATE").db()?;
         let applied = conn.execute_batch(sql).and_then(|()| {
+            if *version == AUDIENCES_VERSION {
+                default_audiences(conn)?;
+            }
             conn.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
                 (version, now),
@@ -59,6 +68,34 @@ pub(crate) fn migrate(conn: &Connection, now: i64) -> Result<()> {
                 )));
             }
         }
+    }
+    Ok(())
+}
+
+/// Stores the default audience of every registered issuer, and makes it the client id of
+/// every sign-in: the audience the server required before client ids existed.
+fn default_audiences(conn: &Connection) -> rusqlite::Result<()> {
+    let issuers: Vec<([u8; TenantId::LEN], String)> = conn
+        .prepare("SELECT tenant_id, issuer FROM oidc_issuers")?
+        .query_map([], |row| Ok((row.blob(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (tenant, issuer) in &issuers {
+        let audience = default_audience(&TenantId::from_bytes(*tenant));
+        conn.execute(
+            "INSERT INTO oidc_audiences (tenant_id, issuer, audience) VALUES (?1, ?2, ?3)",
+            params![tenant.as_slice(), issuer, audience],
+        )?;
+    }
+    let tenants: Vec<[u8; TenantId::LEN]> = conn
+        .prepare("SELECT tenant_id FROM tenant_sign_in")?
+        .query_map([], |row| row.blob(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for tenant in &tenants {
+        let audience = default_audience(&TenantId::from_bytes(*tenant));
+        conn.execute(
+            "UPDATE tenant_sign_in SET client_id = ?2 WHERE tenant_id = ?1",
+            params![tenant.as_slice(), audience],
+        )?;
     }
     Ok(())
 }

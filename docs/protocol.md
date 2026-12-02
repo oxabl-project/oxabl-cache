@@ -36,7 +36,7 @@ Every non-2xx response, binary endpoints included, is JSON:
 ```
 
 A 409 also carries `error.reason`, which names the conflict: `pack_closed`,
-`pack_changed`, `pack_incomplete`, `exists`, `last_operator_token` or `vault_version`. Clients act on `reason`, never on
+`pack_changed`, `pack_incomplete`, `exists`, `last_operator_token`, `audience_held` or `vault_version`. Clients act on `reason`, never on
 `message`.
 
 | Status | `code` | Retry |
@@ -87,9 +87,11 @@ metrics listener (`/readyz`; operations.md, "Observability").
 `POST /v1/auth/oidc` (no bearer) with `{"tenant": "t_…", "id_token": "<JWT>"}`.
 The client takes `tenant` from `.oxabl/cache.toml`. A single-tenant server
 (operations.md, `[tenancy]`) takes the call without `tenant`; a multi-tenant server
-answers 400 without it. The token's `aud` must be exactly
-`oxabl-cache:<tenant>`; this is not configurable, and no endpoint ever suggests an
-audience to the client. The call returns 200 `{"token": "oxs_…", "expires_at": 1793000000, "grants": [{"cache": "c_…", "scopes": ["read", "write:trusted"]}]}`.
+answers 400 without it. The token's `aud` must be one of the audiences of its own
+issuer: `oxabl-cache:<tenant>` for every issuer of the tenant, and also the client id of
+the tenant's sign-in (`PUT /v1/tenant/sign-in`) for the sign-in issuer. A workload token,
+such as one of GitHub Actions, carries `oxabl-cache:<tenant>`; a person's sign-in token
+carries the client id of the tenant's registration at its IdP. The call returns 200 `{"token": "oxs_…", "expires_at": 1793000000, "grants": [{"cache": "c_…", "scopes": ["read", "write:trusted"]}]}`.
 The exchange checks the token as follows:
 - algorithm RS256 (2,048 to 8,192 bits), ES256 (P-256) or EdDSA (Ed25519); `none`,
   HMAC and every other `alg`, and any `crit` header, are refused at parse time;
@@ -98,7 +100,8 @@ The exchange checks the token as follows:
   `alg` if present. A token without `kid` is tried only when exactly one key fits;
 - `iss` exactly equals an issuer registered for the tenant (and is in the operator
   allowlist when one is set);
-- `aud` is `oxabl-cache:<tenant>`, or a one-element array of it;
+- `aud` is one of the audiences of that issuer, or a one-element array of one; an
+  audience of another issuer of the tenant does not count;
 - `exp`, `iat` and `sub` are required and `nbf` is optional, all within 60 s of skew.
 
 Then:
@@ -130,10 +133,14 @@ after the hour leaves no keys (fail closed). A failed forced refetch keeps the
 still-valid set, and the token is refused.
 
 `GET /v1/auth/login-config?tenant=t_…` (no bearer) answers what a browser needs to
-start a sign-in: `{"tenant": "t_…", "issuer": "https://…", "client_id":
-"oxabl-cache:t_…", "scopes": ["openid", "profile", "email"]}`. The client id is the
-audience the exchange requires. An unknown or suspended tenant and a tenant without a
-sign-in issuer all answer the same 404. A single-tenant server answers without `?tenant=`.
+start a sign-in: `{"tenant": "t_…", "issuer": "https://…", "client_id": "…",
+"scopes": ["openid", "profile", "email"], "token_endpoint_origin": "https://…",
+"jwks_uri_origin": "https://…"}`. The client id is the sign-in's client id, and
+`oxabl-cache:t_…` when the tenant set none. The two origins (`scheme://host[:port]`) are
+those of the `token_endpoint` and `jwks_uri` of the issuer's discovery document, fetched
+through the same guard and cache as its keys; each is `null` when the document cannot be
+fetched or does not name the endpoint. An unknown or suspended tenant and a tenant without
+a sign-in issuer all answer the same 404. A single-tenant server answers without `?tenant=`.
 
 `DELETE /v1/auth/session` revokes the calling session (204).
 
@@ -405,10 +412,10 @@ size.
 | `GET, POST /v1/tenant/tokens`; `DELETE /v1/tenant/tokens/{id}` | The secret is returned once on creation. |
 | `GET, POST /v1/tenant/users`; `DELETE /v1/tenant/users/{id}` | Human principals, keyed by issuer and subject. Deleting a user revokes their sessions. |
 | `GET, PUT /v1/tenant/grants` | Principal × cache × scopes. |
-| `GET, POST, DELETE /v1/tenant/oidc/issuers` | The tenant's issuers. POST `{"issuer": "https://…", "shape": "github" \| "gitlab" \| "custom", "id_claims": ["…"]}` (`shape` defaults to `custom`; `id_claims` is required for `custom`). 201 when new, 200 when identical, 409 for the same issuer with another shape or claims, 400 when the SSRF guard or the operator allowlist refuses it (one generic message). DELETE `{"issuer": "…"}` returns 204 and revokes every session opened through its policies and users. |
+| `GET, POST, DELETE /v1/tenant/oidc/issuers` | The tenant's issuers. POST `{"issuer": "https://…", "shape": "github" \| "gitlab" \| "custom", "id_claims": ["…"]}` (`shape` defaults to `custom`; `id_claims` is required for `custom`). 201 when new, 200 when identical, 409 for the same issuer with another shape or claims, 400 when the SSRF guard or the operator allowlist refuses it (one generic message). The Entra ID `common` and `organizations` issuers (`https://login.microsoftonline.com/common/v2.0` and the like) get 400 with their own message: their discovery `issuer` is a template that no token carries; register `https://login.microsoftonline.com/<tenant id>/v2.0`. Each issuer in GET and POST lists its `audiences`: `oxabl-cache:<tenant>`, and the sign-in's client id for the sign-in issuer. DELETE `{"issuer": "…"}` returns 204 and revokes every session opened through its policies and users; a client id it accepted stays reserved as after `DELETE /v1/tenant/sign-in`. |
 | `GET, POST, DELETE /v1/tenant/oidc/policies` | Workload trust policies. POST `{"name": "…", "issuer": "…", "claims": {"repository_id": 123456789, "ref": "refs/heads/main"}, "grants": [{"cache": "c_…", "scopes": ["read", "write:trusted"]}]}`. Claim values are a string, an integer or a boolean, compared as text, and stored only as keyed hashes. 201, 200 for an identical policy, 409 for the same name with other content. 400 when no immutable id claim is matched, when an admin scope is requested (only `read`, `write:personal`, `write:trusted`), or when the issuer is not registered. 501 `not_configured` without `[keys] claim_hash_key_file`. GET lists names, issuers, claim names and grants, never values. DELETE `{"name": "…"}` returns 204 and revokes the policy's sessions. |
 | `GET, POST, DELETE /v1/tenant/access-policies` | Who may sign in, and what they get. POST `{"name": "readers", "issuer": "https://…", "claim": "groups", "value": "/oxabl-readers", "grants": [{"cache": "c_…", "scopes": ["read"]}]}`. Grants `read` and `write:personal` only (400 otherwise); the issuer must be registered (400). The value is stored only as a keyed hash; GET lists names, issuers, claim names and grants, never values. 201, 200 for an identical policy, 409 for the same name with other content; at most 64 per tenant. 501 `not_configured` without `[keys] claim_hash_key_file`. DELETE `{"name": "…"}` returns 204; sessions it granted run to their end. Deleting the issuer deletes its policies. |
-| `GET, PUT, DELETE /v1/tenant/sign-in` | The issuer people sign in with, which `GET /v1/auth/login-config` reports. PUT `{"issuer": "https://…"}` (must be registered, else 400) returns 204; GET answers `{"issuer", "client_id"}` or 404. Deleting the issuer clears it. |
+| `GET, PUT, DELETE /v1/tenant/sign-in` | The issuer people sign in with and the client id of the tenant's registration at it, which `GET /v1/auth/login-config` reports. PUT `{"issuer": "https://…", "client_id": "…", "id_token": "<JWT>"}` returns 204. The issuer must be registered (400). The client id is 1 to 256 printable ASCII characters; one that starts with `oxabl-cache:` must be the tenant's own default (400). The `id_token` proves the pair: signed by the issuer, `aud` exactly the client id, `iat` at most 10 minutes old, and its `jti` (or the token's hash, without `jti`) not used for a proof before; otherwise 403 `forbidden`, and nothing changes. A pair another tenant holds, or released less than 14 days ago, answers 409 `audience_held`; one tenant's issuer accepts a client id at a time across the server. The previous client id is released. GET answers `{"issuer", "client_id"}` or 404. DELETE returns 204 and releases the client id: for 14 days only this tenant may take it again, so that sign-in tokens minted for it expire before another tenant could accept them. Deleting the issuer clears the sign-in and releases its client id; deleting the tenant releases it for no tenant. |
 | `GET /v1/tenant/usage?month=2026-10` | The tenant's own usage. |
 
 Creates use natural keys (name, issuer URL): re-posting identical content returns

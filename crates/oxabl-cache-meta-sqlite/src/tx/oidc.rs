@@ -42,6 +42,21 @@ impl SqliteTx<'_> {
             .db()
     }
 
+    fn audiences(&self, tenant: &TenantId, url: &str) -> Result<Vec<String>> {
+        let mut statement = self
+            .conn
+            .prepare_cached(
+                "SELECT audience FROM oidc_audiences
+                 WHERE tenant_id = ?1 AND issuer = ?2 ORDER BY audience",
+            )
+            .db()?;
+        statement
+            .query_map(params![tenant.as_bytes().as_slice(), url], |row| row.get(0))
+            .db()?
+            .collect::<rusqlite::Result<_>>()
+            .db()
+    }
+
     fn policy_parts(&self, mut policy: WorkloadPolicy) -> Result<WorkloadPolicy> {
         let id = policy.id.as_bytes().as_slice();
         let mut claims = self
@@ -153,6 +168,19 @@ impl OidcTx for SqliteTx<'_> {
                 ])
                 .db()?;
         }
+        for audience in &issuer.audiences {
+            self.conn
+                .prepare_cached(
+                    "INSERT INTO oidc_audiences (tenant_id, issuer, audience) VALUES (?1, ?2, ?3)",
+                )
+                .db()?
+                .execute(params![
+                    issuer.tenant.as_bytes().as_slice(),
+                    issuer.url,
+                    audience
+                ])
+                .db()?;
+        }
         Ok(true)
     }
 
@@ -176,6 +204,7 @@ impl OidcTx for SqliteTx<'_> {
             url: url.to_owned(),
             shape,
             id_claims: self.id_claims(tenant, url)?,
+            audiences: self.audiences(tenant, url)?,
             created_at,
         }))
     }
@@ -208,6 +237,7 @@ impl OidcTx for SqliteTx<'_> {
                (SELECT name FROM access_policies WHERE tenant_id = ?1 AND issuer = ?2)",
             "DELETE FROM access_policies WHERE tenant_id = ?1 AND issuer = ?2",
             "DELETE FROM tenant_sign_in WHERE tenant_id = ?1 AND issuer = ?2",
+            "DELETE FROM oidc_audiences WHERE tenant_id = ?1 AND issuer = ?2",
         ] {
             self.conn.execute(statement, params![tenant, url]).db()?;
         }

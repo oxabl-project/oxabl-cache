@@ -50,6 +50,17 @@ impl PgTx<'_> {
         .collect()
     }
 
+    fn audiences(&self, tenant: &TenantId, url: &str) -> Result<Vec<String>> {
+        self.query(
+            "SELECT audience FROM oidc_audiences
+             WHERE tenant_id = $1 AND issuer = $2 ORDER BY audience",
+            args![tenant.as_bytes().as_slice(), url],
+        )?
+        .iter()
+        .map(|row| row.text(0))
+        .collect()
+    }
+
     fn policy_parts(&self, mut policy: WorkloadPolicy) -> Result<WorkloadPolicy> {
         let id = policy.id.as_bytes().as_slice();
         policy.conditions = self
@@ -107,6 +118,12 @@ impl OidcTx for PgTx<'_> {
                 args![issuer.tenant.as_bytes().as_slice(), issuer.url, claim],
             )?;
         }
+        for audience in &issuer.audiences {
+            self.execute(
+                "INSERT INTO oidc_audiences (tenant_id, issuer, audience) VALUES ($1, $2, $3)",
+                args![issuer.tenant.as_bytes().as_slice(), issuer.url, audience],
+            )?;
+        }
         Ok(true)
     }
 
@@ -123,6 +140,7 @@ impl OidcTx for PgTx<'_> {
             url: url.to_owned(),
             shape: shape_of(row.int(0)?)?,
             id_claims: self.id_claims(tenant, url)?,
+            audiences: self.audiences(tenant, url)?,
             created_at: row.int(1)?,
         }))
     }
@@ -154,6 +172,7 @@ impl OidcTx for PgTx<'_> {
                (SELECT name FROM access_policies WHERE tenant_id = $1 AND issuer = $2)",
             "DELETE FROM access_policies WHERE tenant_id = $1 AND issuer = $2",
             "DELETE FROM tenant_sign_in WHERE tenant_id = $1 AND issuer = $2",
+            "DELETE FROM oidc_audiences WHERE tenant_id = $1 AND issuer = $2",
         ] {
             self.execute(statement, args![tenant, url])?;
         }

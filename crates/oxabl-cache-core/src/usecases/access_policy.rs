@@ -5,7 +5,7 @@ use crate::domain::principal::Caller;
 use crate::domain::scope::{Grant, Scope, ScopeSet};
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
-use crate::ids::{CacheId, TenantId};
+use crate::ids::CacheId;
 use crate::ports::{Clock, MetadataStore, ObjectStore, PackAssembler, TxScope};
 use crate::usecases::oidc_rules::check_claim_name;
 use std::collections::BTreeMap;
@@ -28,17 +28,6 @@ pub struct AccessPolicySpec {
     pub value: String,
     /// What a matching user may do, per cache.
     pub grants: Vec<Grant>,
-}
-
-/// What the dashboard needs to start a sign-in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignInConfig {
-    /// The tenant.
-    pub tenant: TenantId,
-    /// The issuer people sign in with.
-    pub issuer: String,
-    /// The client id at the issuer; the audience every exchange requires.
-    pub client_id: String,
 }
 
 fn human_scopes() -> ScopeSet {
@@ -183,46 +172,5 @@ where
                 }
             })
             .await
-    }
-
-    /// Sets, or with `None` clears, the issuer people sign in with. It must be
-    /// registered for the tenant. Needs `tenant:admin`.
-    pub async fn set_sign_in_issuer(&self, caller: &Caller, issuer: Option<String>) -> Result<()> {
-        caller.require_tenant_admin()?;
-        let tenant = caller.tenant;
-        self.meta
-            .transact_in(TxScope::Tenant(tenant), move |tx| {
-                if let Some(issuer) = &issuer {
-                    tx.issuer(&tenant, issuer)?.ok_or_else(|| {
-                        Error::bad_request("the issuer is not registered for this tenant")
-                    })?;
-                }
-                tx.set_sign_in_issuer(&tenant, issuer.as_deref())
-            })
-            .await
-    }
-
-    /// The sign-in settings of an active tenant, for anyone; `NotFound` when the
-    /// tenant is unknown, suspended or has no sign-in issuer, alike.
-    pub async fn sign_in_config(&self, tenant: TenantId) -> Result<SignInConfig> {
-        let issuer = self
-            .meta
-            .read(move |tx| {
-                let active = tx.tenant(&tenant)?.is_some_and(|found| {
-                    found.status == crate::domain::tenant::TenantStatus::Active
-                });
-                if active {
-                    tx.sign_in_issuer(&tenant)
-                } else {
-                    Ok(None)
-                }
-            })
-            .await?
-            .ok_or(Error::NotFound)?;
-        Ok(SignInConfig {
-            tenant,
-            issuer,
-            client_id: format!("oxabl-cache:{tenant}"),
-        })
     }
 }

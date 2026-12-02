@@ -80,8 +80,7 @@ where
                 Ok((user, tx.issuers_of(&tenant)?))
             })
             .await?;
-        let urls: Vec<String> = issuers.into_iter().map(|issuer| issuer.url).collect();
-        let identity = verifier.verify(&tenant, &urls, &id_token).await?;
+        let identity = verifier.verify(&issuers, &id_token).await?;
         if identity.issuer != user.issuer || identity.subject != user.subject {
             return Err(Error::Forbidden("the ID token names another person"));
         }

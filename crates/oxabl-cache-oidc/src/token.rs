@@ -64,21 +64,34 @@ fn seconds(claims: &Map<String, Value>, name: &str) -> Option<Option<i64>> {
     }
 }
 
-/// Whether `iss` is the given issuer, `aud` is exactly `audience`, and `exp`, `nbf`
-/// and `iat` hold within the skew at `now`. `exp` and `iat` are required.
-pub(crate) fn claims_hold(
-    claims: &Map<String, Value>,
-    issuer: &str,
-    audience: &str,
-    now: i64,
-) -> bool {
-    let audience_ok = match claims.get("aud") {
-        Some(Value::String(aud)) => aud == audience,
-        Some(Value::Array(list)) => {
-            matches!(list.as_slice(), [Value::String(aud)] if aud == audience)
-        }
-        _ => false,
+/// The token's single audience, when it is one of `audiences`. An `aud` array holds
+/// exactly one member.
+pub(crate) fn audience_in<'c>(
+    claims: &'c Map<String, Value>,
+    audiences: &[String],
+) -> Option<&'c str> {
+    let aud = match claims.get("aud") {
+        Some(Value::String(aud)) => aud,
+        Some(Value::Array(list)) => match list.as_slice() {
+            [Value::String(aud)] => aud,
+            _ => return None,
+        },
+        _ => return None,
     };
+    audiences
+        .iter()
+        .any(|accepted| accepted == aud)
+        .then_some(aud.as_str())
+}
+
+/// The token's `iat`, unix seconds.
+pub(crate) fn issued_at(claims: &Map<String, Value>) -> Option<i64> {
+    seconds(claims, "iat").flatten()
+}
+
+/// Whether `iss` is the given issuer, and `exp`, `nbf` and `iat` hold within the skew at
+/// `now`. `exp` and `iat` are required.
+pub(crate) fn claims_hold(claims: &Map<String, Value>, issuer: &str, now: i64) -> bool {
     let (Some(exp), Some(nbf), Some(iat)) = (
         seconds(claims, "exp").flatten(),
         seconds(claims, "nbf"),
@@ -87,7 +100,6 @@ pub(crate) fn claims_hold(
         return false;
     };
     claims.get("iss").and_then(Value::as_str) == Some(issuer)
-        && audience_ok
         && now <= exp.saturating_add(SKEW_SECS)
         && nbf.is_none_or(|nbf| nbf <= now + SKEW_SECS)
         && iat <= now + SKEW_SECS
