@@ -651,6 +651,7 @@ fetch.
 | `the cache server refused the credentials` | The token is wrong, expired or revoked, or the session ended. | Renew it ("Renewing tokens"), or run `login` again. |
 | `the cache does not exist or is not granted` | The cache id in `.oxabl/cache.toml` is wrong, or the token holds no grant on that cache. | Check the id. Make a token that names the cache. |
 | `the cache server is unreachable` | The server is down, the `server` URL is wrong, or the network or TLS failed. | `curl -i <server>/v1/health` answers 204 when it is up. For a private CA, pass `--ca-file`. |
+| `the identity provider is unreachable: <reason>` | `login` or `join` could not reach the issuer (or, for `join`, the cache server). The reason names the URL and the transport error. A `tunnel error` means the request went through the proxy in `HTTPS_PROXY` or `ALL_PROXY`, and the proxy failed. | Check the issuer URL. For a private CA, pass `--ca-file`. If the proxy cannot reach the issuer, add the issuer's host to `NO_PROXY`. |
 | `the server URL must be https, or http on a loopback address` | `server` is plain `http` for a non-loopback host. | Use `https`. |
 
 ### The repository's pins and the roster

@@ -347,6 +347,39 @@ async fn an_issuer_that_is_not_https_is_refused_before_anything_is_sent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_issuer_that_cannot_be_reached_is_reported_with_the_reason() {
+    if !netns::enter(&[]) {
+        return;
+    }
+    let world = World::start().await;
+    let mut person = Person::new("someone");
+    let checkout = world.checkout(&format!(
+        "server = \"{}\"\ntenant = \"{}\"\ncache = \"c_00000000000000000000000000\"\nowner_keys = [\"ed25519:{}\"]\nmin_roster_version = 0\n",
+        world.url(),
+        world.tenant,
+        "A".repeat(43),
+    ));
+    person.use_repo(checkout.path());
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind")
+        .local_addr()
+        .expect("address");
+    let issuer = format!("https://{closed}/people");
+    let refused = person
+        .cli(&["login", "--issuer", &issuer, "--client-id", CLIENT])
+        .exits(1);
+    assert!(
+        refused.stderr.contains("unreachable")
+            && refused
+                .stderr
+                .contains(&format!("{issuer}/.well-known/openid-configuration"))
+            && refused.stderr.contains("Connection refused"),
+        "the person is told which URL failed and why:\n{}",
+        refused.stderr
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn login_takes_the_issuer_and_client_from_the_committed_login_table() {
     if !netns::enter(&[ADDRESS]) {
         return;

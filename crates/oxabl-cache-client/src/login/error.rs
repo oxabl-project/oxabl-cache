@@ -11,8 +11,9 @@ pub enum LoginError {
     Config(ConfigError),
     /// The issuer's discovery document is missing, unreachable or inconsistent.
     Issuer(&'static str),
-    /// The identity provider or the cache server could not be reached.
-    Unreachable,
+    /// The identity provider or the cache server could not be reached. Carries the transport
+    /// error's text, which names the URL but never a header or a body.
+    Unreachable(String),
     /// The user denied the request.
     Denied,
     /// The code expired before it was approved.
@@ -35,7 +36,7 @@ impl fmt::Display for LoginError {
         match self {
             Self::Config(e) => e.fmt(f),
             Self::Issuer(what) => write!(f, "issuer: {what}"),
-            Self::Unreachable => f.write_str("the identity provider is unreachable"),
+            Self::Unreachable(cause) => write!(f, "the identity provider is unreachable: {cause}"),
             Self::Denied => f.write_str("the login was denied"),
             Self::Expired => f.write_str("the login code expired before it was approved"),
             Self::Protocol(what) => write!(f, "identity provider: {what}"),
@@ -53,6 +54,20 @@ impl fmt::Display for LoginError {
 }
 
 impl std::error::Error for LoginError {}
+
+impl LoginError {
+    /// [`Self::Unreachable`] with `error` and each of its sources.
+    pub(crate) fn unreachable(error: &(dyn std::error::Error + 'static)) -> Self {
+        let mut cause = error.to_string();
+        let mut source = error.source();
+        while let Some(inner) = source {
+            cause.push_str(": ");
+            cause.push_str(&inner.to_string());
+            source = inner.source();
+        }
+        Self::Unreachable(cause)
+    }
+}
 
 impl From<ConfigError> for LoginError {
     fn from(e: ConfigError) -> Self {
