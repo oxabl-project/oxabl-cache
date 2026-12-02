@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, policyTest as test } from './support/fixtures';
+import { panel } from './support/flows';
 import { newSubject, signInWith } from './support/members';
 import {
     ADD,
@@ -35,6 +36,18 @@ async function ownerPanelsText(page: Page): Promise<string> {
     );
     return [...texts, ...values.flat()].join('\n');
 }
+
+/** All the text of the document and the value of every field, the owner panels and the rest alike. */
+async function documentText(page: Page): Promise<string> {
+    return page.evaluate(() => {
+        const copy = document.body.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll('script, style, template').forEach((node) => node.remove());
+        const fields = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')];
+        return [document.body.innerText, copy.textContent ?? '', ...fields.map((field) => field.value)].join('\n');
+    });
+}
+
+const COPY = 'Copy cache.toml';
 
 test('a version 1 vault approves a request for the tenant’s default audience', async ({ page, app, world }) => {
     const { cache, subject } = await newCacheOwnedBy(page, app, world);
@@ -91,6 +104,8 @@ test('after the client id changes, approval fails until the owner re-pins from a
     await world.fileJoinRequest(dave, cache, GUID);
     const watch = watchChanges(page, cache);
     await page.goto(cachePage(app, cache));
+    await expect(page.getByTestId('cache-toml'), 'a locked vault leaves the file as it is').toContainText(GUID);
+    await expect(page.getByRole('button', { name: COPY })).toBeEnabled();
     await unlock(page, passphrase);
 
     await expect(ownerPanel(page).locator('[data-state=pins-differ]')).toBeVisible();
@@ -98,6 +113,12 @@ test('after the client id changes, approval fails until the owner re-pins from a
     await expect(page.getByRole('button', { name: ADD })).toHaveCount(0);
     await expect(page.getByTestId('pinned-client-id')).toHaveText(world.defaultClientId);
     expect(await ownerPanelsText(page), 'the server’s new client id is never shown').not.toContain(GUID);
+    expect(await documentText(page), 'the server’s new client id is nowhere in the page').not.toContain(GUID);
+    const file = panel(page, 'Repository file: .oxabl/cache.toml');
+    await expect(file.locator('[data-state=client-id-withheld]')).toContainText('sign-in changed');
+    await expect(file.getByTestId('cache-toml')).toContainText(`tenant = "${world.tenant}"`);
+    await expect(file.getByTestId('cache-toml')).toContainText(`issuer = "${world.idp.issuer}"`);
+    await expect(file.getByRole('button', { name: COPY })).toBeDisabled();
     expect(watch.changes).toEqual([]);
 
     const field = page.getByLabel('Client id from the identity provider');
@@ -110,6 +131,12 @@ test('after the client id changes, approval fails until the owner re-pins from a
 
     await expect(ownerPanel(page)).toContainText('The vault is re-pinned');
     await expect(page.getByTestId('pinned-client-id')).toHaveText(GUID);
+    await expect(file.locator('[data-state=client-id-withheld]')).toHaveCount(0);
+    await expect(file.getByTestId('cache-toml')).toContainText(`client_id = "${GUID}"`);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await file.getByRole('button', { name: COPY }).click();
+    await expect(page.getByText('Copied.')).toBeVisible();
+    expect(await page.evaluate(async () => navigator.clipboard.readText())).toContain(`client_id = "${GUID}"`);
     const [stored] = watch.requests
         .filter((request) => request.method() === 'PUT' && request.url().endsWith('/vault'))
         .map((request) => JSON.parse(request.postData() ?? '{}') as { version: number; vault: string });
@@ -118,6 +145,23 @@ test('after the client id changes, approval fails until the owner re-pins from a
     await expect(requestRow(page, dave)).toContainText('verified');
     await page.getByRole('button', { name: ADD }).click();
     await expect(page.locator(MESSAGE)).toContainText(`Added ${dave}`);
+});
+
+test('the file shows the server’s client id again after the owner locks the vault', async ({ page, app, world }) => {
+    const { cache } = await newOwnedCache(page, app, world);
+    const passphrase = await makeOwner(page, app, cache);
+    await world.setClientId(GUID);
+    await page.goto(cachePage(app, cache));
+    await unlock(page, passphrase);
+    const file = panel(page, 'Repository file: .oxabl/cache.toml');
+    await expect(file.locator('[data-state=client-id-withheld]')).toBeVisible();
+    expect(await documentText(page)).not.toContain(GUID);
+
+    await ownerPanel(page).getByRole('button', { name: 'Lock' }).click();
+
+    await expect(file.locator('[data-state=client-id-withheld]')).toHaveCount(0);
+    await expect(file.getByTestId('cache-toml')).toContainText(`client_id = "${GUID}"`);
+    await expect(file.getByRole('button', { name: COPY })).toBeEnabled();
 });
 
 test('the owner re-pins from a pasted cache.toml, and one of another cache is refused', async ({
