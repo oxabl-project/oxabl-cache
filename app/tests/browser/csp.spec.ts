@@ -49,17 +49,25 @@ policyTest('every page carries the headers and the one nonce of its request', as
 
         const nonce = nonceOf(policy);
         nonces.add(nonce);
-        expect(await response?.text()).toContain(`<script type="module" src="/build/assets/app-`);
-        expect(await response?.text()).not.toMatch(new RegExp(`<script(?![^>]*nonce="${nonce}")[^>]*src=`));
+        const body = (await response?.text()) ?? '';
+        expect(body).toContain(`<script type="module" src="/build/assets/app-`);
+        expect(body).not.toMatch(new RegExp(`<script(?![^>]*nonce="${nonce}")[^>]*src=`));
+        // Inertia's page data is an `application/json` data block, which the browser never runs.
+        const inlineScripts = (body.match(/<script\\b[^>]*>/g) ?? []).filter(
+            (script) => !/\bsrc\s*=/.test(script) && !/\btype\s*=\s*["']?application\/json\b/i.test(script),
+        );
+        for (const script of inlineScripts) {
+            expect(script, 'an inline script carries the nonce of its request').toContain(`nonce="${nonce}"`);
+        }
     }
     expect(nonces.size, 'a new nonce for every request').toBe(3);
 });
 
-policyTest('a guest sees the sign-in form and the owner module answers', async ({ page, app }) => {
+policyTest('a guest sees the sign-in form without the owner module', async ({ page, app }) => {
     await page.goto(`${app.origin}/caches`);
 
     await expect(page.getByRole('textbox', { name: 'Token' })).toBeVisible();
-    await expect(page.getByRole('status')).toHaveText(/Ready: the module drew a passphrase of 6 words\./);
+    await expect(page.getByRole('status')).toHaveCount(0);
 });
 
 policyTest('a member signs in, sees the quota meter and signs out', async ({ page, app }) => {

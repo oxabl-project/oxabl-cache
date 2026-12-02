@@ -41,7 +41,7 @@ export default function Caches({ me }: Props) {
                 {me && <Button onClick={() => router.delete('/session')}>Sign out</Button>}
             </header>
             {me ? <CacheList me={me} /> : <SignIn />}
-            <OwnerPanel />
+            {me && <OwnerPanel />}
         </main>
     );
 }

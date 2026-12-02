@@ -3,7 +3,7 @@ import workerUrl from './worker.ts?worker&url';
 import { decodeReplyMessage, type RequestMessage, type WorkerReply, type WorkerRequest } from './messages';
 
 const POLICY_NAME = 'oxabl-worker';
-const CALL_TIMEOUT_MS = 10_000;
+const CALL_TIMEOUT_MS = 60_000;
 
 let policy: TrustedTypePolicy | undefined;
 
@@ -34,12 +34,13 @@ export interface OwnerWorker {
 
 export function startOwnerWorker(): OwnerWorker {
     const worker = new Worker(workerScript() as string, { type: 'module' });
-    const pending = new Map<number, (reply: WorkerReply) => void>();
+    const pending = new Map<number, { timer: ReturnType<typeof setTimeout>; settle: (reply: WorkerReply) => void }>();
     let nextId = 0;
 
     const stop = (message: string): void => {
         worker.terminate();
-        for (const settle of pending.values()) {
+        for (const { timer, settle } of pending.values()) {
+            clearTimeout(timer);
             settle({ kind: 'failed', message });
         }
         pending.clear();
@@ -47,10 +48,11 @@ export function startOwnerWorker(): OwnerWorker {
 
     worker.addEventListener('message', (event: MessageEvent<unknown>) => {
         const message = decodeReplyMessage(event.data);
-        const settle = message === null ? undefined : pending.get(message.id);
-        if (message !== null && settle !== undefined) {
+        const call = message === null ? undefined : pending.get(message.id);
+        if (message !== null && call !== undefined) {
             pending.delete(message.id);
-            settle(message.reply);
+            clearTimeout(call.timer);
+            call.settle(message.reply);
         }
     });
     worker.addEventListener('error', () => stop('The owner module stopped.'));
@@ -61,10 +63,7 @@ export function startOwnerWorker(): OwnerWorker {
                 nextId += 1;
                 const message: RequestMessage = { id: nextId, request };
                 const timer = setTimeout(() => stop('The owner module did not answer in time.'), CALL_TIMEOUT_MS);
-                pending.set(message.id, (reply) => {
-                    clearTimeout(timer);
-                    resolve(reply);
-                });
+                pending.set(message.id, { timer, settle: (reply) => resolve(reply) });
                 worker.postMessage(message);
             }),
         close: () => stop('The owner module was closed.'),

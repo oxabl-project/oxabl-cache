@@ -4,12 +4,12 @@ import { startApp, type RunningApp } from './app';
 const POLICY_MESSAGE = /content security policy|trusted ?type|trustedscript|refused to|violat/i;
 
 /** Collects every sign that the page broke its own policy, on every document the page loads. */
-function watchPolicy(page: Page): string[] {
+async function watchPolicy(page: Page): Promise<string[]> {
     const found: string[] = [];
-    void page.exposeFunction('reportViolation', (description: string) =>
+    await page.exposeFunction('reportViolation', (description: string) =>
         found.push(`securitypolicyviolation: ${description}`),
     );
-    void page.addInitScript(() => {
+    await page.addInitScript(() => {
         document.addEventListener('securitypolicyviolation', (event) => {
             const report = (window as unknown as { reportViolation: (text: string) => void }).reportViolation;
             report(`${event.effectiveDirective} blocked ${event.blockedURI || 'inline'} (${event.sample})`);
@@ -47,7 +47,7 @@ export const test = base.extend<object, WorkerFixtures>({
 /** The same test, with a page that fails the test on any CSP or Trusted Types violation. */
 export const policyTest = test.extend({
     page: async ({ page }, use) => {
-        const found = watchPolicy(page);
+        const found = await watchPolicy(page);
         await use(page);
         expect(found, 'CSP and Trusted Types violations').toEqual([]);
     },
