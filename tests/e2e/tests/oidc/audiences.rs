@@ -145,6 +145,17 @@ async fn the_sign_in_issuer_accepts_its_client_id_and_workloads_keep_the_default
         "a token for the client id signs in: {}",
         staff.body
     );
+    let defaulted = exchange(
+        &env,
+        tenant,
+        &tokens::sign(&signing, &person(&tenant.audience(), "ben")),
+    )
+    .await;
+    assert_eq!(
+        defaulted.status, 200,
+        "the sign-in issuer still accepts the default: {}",
+        defaulted.body
+    );
     let session = token_of(&staff);
     let info = format!("/v1/caches/{}", tenant.cache);
     assert_eq!(
