@@ -38,7 +38,7 @@ pub(crate) async fn init(config: &Config) -> Result<(), String> {
     }
     let token = app
         .engine
-        .create_operator_token("bootstrap".to_owned(), None)
+        .create_operator_token("bootstrap".to_owned(), None, None)
         .await
         .map_err(|error| error.to_string())?;
     println!("{}", token.secret);

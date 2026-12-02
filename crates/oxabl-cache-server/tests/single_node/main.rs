@@ -23,6 +23,7 @@ mod logs;
 mod me_and_telemetry;
 mod migrate;
 mod object_urls;
+mod operator_scopes;
 mod operator_tokens;
 mod owner_vault;
 mod roster_rules;

@@ -5,6 +5,7 @@ use crate::domain::oidc::Issuer;
 use crate::encoding::hex_encode;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
+use crate::ids::TenantId;
 use crate::ports::metadata::MetaTx;
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler};
 
@@ -20,16 +21,23 @@ pub(crate) struct Proof {
     issuer: String,
     token_id: String,
     expires_at: i64,
+    /// The subject the token names.
+    pub(crate) subject: String,
 }
 
 impl Proof {
-    /// Records the token as used; `Forbidden` when it was used before.
-    pub(crate) fn consume(&self, tx: &mut dyn MetaTx, now: i64) -> Result<()> {
-        if tx.consume_id_token(&self.issuer, &self.token_id, self.expires_at, now)? {
+    /// Records the token as used for `tenant`; `Forbidden` when it was used before.
+    pub(crate) fn consume(&self, tx: &mut dyn MetaTx, tenant: &TenantId, now: i64) -> Result<()> {
+        if tx.consume_id_token(tenant, &self.issuer, &self.token_id, self.expires_at, now)? {
             Ok(())
         } else {
             Err(Error::Forbidden("the ID token was used before"))
         }
+    }
+
+    /// The tenant the token was used for, when it was used.
+    pub(crate) fn used_for(&self, tx: &dyn MetaTx) -> Result<Option<TenantId>> {
+        tx.id_token_tenant(&self.issuer, &self.token_id)
     }
 }
 
@@ -83,6 +91,7 @@ where
             ),
         };
         Ok(Proof {
+            subject: identity.subject,
             issuer: identity.issuer,
             token_id,
             expires_at: identity.issued_at + MAX_PROOF_AGE_SECS + PROOF_SKEW_SECS,

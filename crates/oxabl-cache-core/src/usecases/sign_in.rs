@@ -72,7 +72,7 @@ where
             .transact_in(TxScope::Global, move |tx| {
                 tx.issuer(&tenant, &wanted.issuer)?
                     .ok_or_else(unregistered)?;
-                proof.consume(tx, now)?;
+                proof.consume(tx, &tenant, now)?;
                 let current = tx.sign_in(&tenant)?;
                 if current.as_ref() == Some(&wanted) {
                     return Ok(());
@@ -134,7 +134,12 @@ fn unregistered() -> Error {
 
 /// Makes the tenant's issuer accept the client id, unless another tenant holds the pair
 /// or released it within the reservation.
-fn claim(tx: &mut dyn MetaTx, tenant: &TenantId, wanted: &SignIn, now: i64) -> Result<()> {
+pub(crate) fn claim(
+    tx: &mut dyn MetaTx,
+    tenant: &TenantId,
+    wanted: &SignIn,
+    now: i64,
+) -> Result<()> {
     if wanted.client_id == default_audience(tenant) {
         return Ok(());
     }
@@ -161,7 +166,7 @@ fn claim(tx: &mut dyn MetaTx, tenant: &TenantId, wanted: &SignIn, now: i64) -> R
 }
 
 /// Releases the client id of a sign-in into the reservation, keeping it for the tenant.
-fn release(tx: &mut dyn MetaTx, tenant: &TenantId, old: SignIn, now: i64) -> Result<()> {
+pub(crate) fn release(tx: &mut dyn MetaTx, tenant: &TenantId, old: SignIn, now: i64) -> Result<()> {
     if old.client_id == default_audience(tenant) {
         return Ok(());
     }

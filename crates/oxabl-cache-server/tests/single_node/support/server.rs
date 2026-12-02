@@ -26,6 +26,9 @@ pub struct Options {
     pub metadata_url: Option<String>,
     /// Freezes the server's clock at the moment it starts.
     pub frozen_clock: bool,
+    /// Runs the server's clock from this file: a UTC time, `YYYY-MM-DD hh:mm:ss`, which
+    /// freezes the clock there until the test writes another.
+    pub clock_file: Option<PathBuf>,
     /// Configures a claim hash key file, `claim.key`, which `init` creates.
     pub claim_key: bool,
 }
@@ -42,6 +45,7 @@ impl Default for Options {
             tls: false,
             metadata_url: None,
             frozen_clock: false,
+            clock_file: None,
             claim_key: false,
         }
     }
@@ -59,6 +63,7 @@ pub struct Server {
     config: PathBuf,
     runs: u32,
     frozen_clock: bool,
+    clock_file: Option<PathBuf>,
 }
 
 const BIN: &str = env!("CARGO_BIN_EXE_oxabl-cache-server");
@@ -141,6 +146,7 @@ impl Server {
             config,
             runs: 0,
             frozen_clock: options.frozen_clock,
+            clock_file: options.clock_file,
         };
         server.spawn();
         server
@@ -165,6 +171,11 @@ impl Server {
             command.envs(oxabl_cache_e2e::faketime::environment(
                 &oxabl_cache_e2e::faketime::frozen_now(),
             ));
+        }
+        if let Some(file) = &self.clock_file {
+            command
+                .envs(oxabl_cache_e2e::faketime::adjustable(file))
+                .env("TZ", "UTC");
         }
         let mut child = command.spawn().expect("spawn server");
         let stdout = child.stdout.take().expect("stdout");

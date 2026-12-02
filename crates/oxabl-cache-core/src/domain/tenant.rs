@@ -30,7 +30,12 @@ pub struct Tenant {
     pub burst: u32,
     /// Creation time, unix seconds.
     pub created_at: i64,
+    /// When the tenant went from active to suspended, unix seconds; `None` while active.
+    pub suspended_at: Option<i64>,
 }
+
+/// Seconds a tenant stays suspended before a scoped operator token may delete it.
+pub const DELETE_HOLD_SECS: i64 = 30 * 24 * 60 * 60;
 
 /// The limits an operator can change on a live tenant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

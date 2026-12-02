@@ -506,7 +506,7 @@ in the region whose admin endpoint created it.
 ```
 oxabl-cache-admin tenant create acme --hard-quota 20GiB --egress 500GiB
 oxabl-cache-admin tenant list | show <t> | suspend <t> | resume <t> | delete <t>
-oxabl-cache-admin operator-token create | list | revoke <id>
+oxabl-cache-admin operator-token create [--scopes tenants:read,usage] [--expires 90d] | list | revoke <id>
 oxabl-cache-admin tenant quota <t> --hard-quota 50GiB --rate 100 --egress none
 oxabl-cache-admin tenant bootstrap-admin <t> --issuer https://idp.example --subject <sub>
 oxabl-cache-admin token create --tenant <t> --scopes tenant:admin --expires 30d
@@ -544,6 +544,21 @@ Settings and conventions:
 - `operator-token revoke` refuses to revoke the last valid operator token (409
   `last_operator_token`). Mint a second token first, because `init` never mints
   again once a token exists.
+- `operator-token create --scopes` takes a comma-separated list of operator scopes
+  (protocol.md, "Operator administration"); without it the token is unscoped. Give a
+  service such as a hosted app a scoped token with only what it calls (for the app:
+  `tenants:read,tenants:write,tenants:delete,usage,health`), and keep the unscoped
+  token from `init` for the operator. A scoped token creates a tenant only together
+  with its first administrator (`POST /admin/v1/tenants` with `admin`), cannot use
+  `tenant create` or `tenant bootstrap-admin`, and deletes only a tenant suspended for
+  30 days. `operator-token list` shows each token's scopes; `-` is an unscoped token.
+- `tenant show` and `--json` output carry `suspended_at`: when the tenant was suspended,
+  by the server's clock. A scoped `tenant delete` before 30 days of suspension fails
+  with `conflict: delete_hold`; a resume and a new suspension start the 30 days again.
+  A tenant already suspended when the server is upgraded to this release counts from
+  the upgrade.
+- A disputed client id is released with `POST /admin/v1/audiences/release` and a token
+  with `audiences:write`, after suspending the tenant that holds it (protocol.md).
 
 Customers then manage their own caches, tokens, users, grants and OIDC policies
 through the tenant API (protocol.md) or the `oxabl-cache` CLI.
@@ -697,5 +712,7 @@ The protocol's error table lists every status and code (protocol.md, "Error enve
 | `database schema version N is newer than this release knows` | An older binary meets a database that a newer release wrote. | Run the newer release, or restore a database backup from before the upgrade. |
 | `bad request: <file> already exists` (from `backup`) | The target exists. | Name the file by date. |
 | `oxabl-cache-admin: unauthenticated` (exit 1) | The operator token is wrong, expired or revoked. | Use a valid token file. |
+| `oxabl-cache-admin: forbidden: the operator token lacks the scope` (exit 1) | A scoped operator token called a route outside its scopes. | Use a token with the scope, or the unscoped token. |
+| `oxabl-cache-admin: forbidden: this needs an unscoped operator token` (exit 1) | A scoped token tried `tenant create` without an administrator, or `tenant bootstrap-admin`. | Use the unscoped token on the admin listener. |
 | `oxabl-cache-admin: server unreachable` (exit 3) | Wrong `--server`, or the admin listener (loopback by default) is out of reach. | Run it on the host, or through a tunnel. |
 | `/readyz` answers 503 | The database or the object store failed its 2 s probe. The body names which. | Fix that dependency. The server recovers on its own. |

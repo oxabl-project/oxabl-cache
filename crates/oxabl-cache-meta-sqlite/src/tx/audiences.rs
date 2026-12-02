@@ -113,8 +113,18 @@ impl AudiencesTx for SqliteTx<'_> {
         Ok(())
     }
 
+    fn forget_audience_release(&mut self, pair: &AudiencePair) -> Result<()> {
+        self.conn
+            .prepare_cached("DELETE FROM audience_releases WHERE issuer = ?1 AND audience = ?2")
+            .db()?
+            .execute(params![pair.issuer, pair.audience])
+            .db()?;
+        Ok(())
+    }
+
     fn consume_id_token(
         &mut self,
+        tenant: &TenantId,
         issuer: &str,
         token_id: &str,
         expires_at: i64,
@@ -128,12 +138,31 @@ impl AudiencesTx for SqliteTx<'_> {
         let changed = self
             .conn
             .prepare_cached(
-                "INSERT INTO consumed_id_tokens (issuer, token_id, expires_at) VALUES (?1, ?2, ?3)
+                "INSERT INTO consumed_id_tokens (issuer, token_id, expires_at, tenant_id)
+                 VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (issuer, token_id) DO NOTHING",
             )
             .db()?
-            .execute(params![issuer, token_id, expires_at])
+            .execute(params![
+                issuer,
+                token_id,
+                expires_at,
+                tenant.as_bytes().as_slice()
+            ])
             .db()?;
         Ok(changed == 1)
+    }
+
+    fn id_token_tenant(&self, issuer: &str, token_id: &str) -> Result<Option<TenantId>> {
+        let found = self
+            .conn
+            .prepare_cached(
+                "SELECT tenant_id FROM consumed_id_tokens WHERE issuer = ?1 AND token_id = ?2",
+            )
+            .db()?
+            .query_row(params![issuer, token_id], |row| row.opt_blob(0))
+            .optional()
+            .db()?;
+        Ok(found.flatten().map(TenantId::from_bytes))
     }
 }

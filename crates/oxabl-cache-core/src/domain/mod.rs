@@ -7,6 +7,7 @@ pub mod entry;
 pub mod join;
 pub mod namespace;
 pub mod oidc;
+pub mod operator;
 pub mod pack;
 pub mod principal;
 pub mod roster;

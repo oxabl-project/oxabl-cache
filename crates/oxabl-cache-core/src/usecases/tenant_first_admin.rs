@@ -1,0 +1,101 @@
+//! A tenant created together with its first administrator and its sign-in pair.
+
+use crate::domain::oidc::{AUDIENCE_RESERVATION_SECS, SignIn};
+use crate::domain::tenant::{Tenant, TenantStatus};
+use crate::engine::Engine;
+use crate::error::{Conflict, Error, Result};
+use crate::ids::TenantId;
+use crate::ports::metadata::MetaTx;
+use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler, TxScope};
+use crate::usecases::oidc_rules::{check_client_id, check_issuer_url};
+use crate::usecases::sign_in::claim;
+use crate::usecases::sign_in_proof::Proof;
+use crate::usecases::tenant_bootstrap::{AdminProof, admin_issuer, bind_admin};
+use crate::usecases::tenant_create::TenantSpec;
+
+impl<M, S, A, C> Engine<M, S, A, C>
+where
+    M: MetadataStore,
+    S: ObjectStore,
+    A: PackAssembler,
+    C: Clock,
+{
+    /// Creates a tenant with its limits, registers the proof's issuer, makes the proven
+    /// (issuer, client id) pair its sign-in and binds the token's subject as
+    /// `tenant:admin`, all in one transaction; returns the tenant and whether it is new.
+    /// The same request with the same token again returns the tenant that token created.
+    /// The token used for another name is `Forbidden`; a name taken by another request
+    /// is `Conflict(Exists)`. For operators; the caller authenticated as one.
+    pub async fn create_tenant_with_admin<V: IdentityVerifier>(
+        &self,
+        verifier: &V,
+        spec: TenantSpec,
+        admin: AdminProof,
+    ) -> Result<(Tenant, bool)> {
+        if spec.name.is_empty() {
+            return Err(Error::bad_request("a tenant needs a name"));
+        }
+        let id = TenantId::random();
+        check_issuer_url(&admin.issuer)?;
+        check_client_id(&id, &admin.client_id)?;
+        let now = self.now();
+        verifier.probe_issuer(&admin.issuer).await?;
+        let issuer = admin_issuer(id, admin.issuer, now);
+        let proof = self
+            .prove_pair(verifier, &issuer, &admin.client_id, &admin.id_token)
+            .await?;
+        let tenant = Tenant {
+            id,
+            name: spec.name,
+            status: TenantStatus::Active,
+            hard_bytes: spec.hard_bytes,
+            egress_bytes: spec.egress_bytes,
+            rate: spec.rate,
+            burst: spec.burst,
+            created_at: now,
+            suspended_at: None,
+        };
+        let wanted = SignIn {
+            issuer: issuer.url.clone(),
+            client_id: admin.client_id,
+        };
+        self.meta
+            .transact_in(TxScope::Global, move |tx| {
+                if tx.tenant_name_taken(&tenant.name)? {
+                    return retried(tx, &proof, &tenant).map(|found| (found, false));
+                }
+                proof.consume(tx, &id, now)?;
+                if !tx.insert_tenant(&tenant)? || !tx.insert_issuer(&issuer)? {
+                    return Err(Error::internal("a new tenant id collided"));
+                }
+                claim(tx, &id, &wanted, now)?;
+                tx.purge_audience_releases(now - AUDIENCE_RESERVATION_SECS)?;
+                tx.set_sign_in(&id, Some(&wanted))?;
+                bind_admin(tx, &id, &wanted.issuer, &proof.subject, now)?;
+                Ok((tenant, true))
+            })
+            .await
+    }
+}
+
+/// The tenant an earlier attempt of the same request created with this token, when
+/// its name and limits are the ones asked for.
+fn retried(tx: &dyn MetaTx, proof: &Proof, wanted: &Tenant) -> Result<Tenant> {
+    let created = proof
+        .used_for(tx)?
+        .map(|tenant| tx.tenant(&tenant))
+        .transpose()?
+        .flatten();
+    match created {
+        Some(found)
+            if found.name == wanted.name
+                && found.hard_bytes == wanted.hard_bytes
+                && found.egress_bytes == wanted.egress_bytes
+                && found.rate == wanted.rate
+                && found.burst == wanted.burst =>
+        {
+            Ok(found)
+        }
+        _ => Err(Error::Conflict(Conflict::Exists)),
+    }
+}

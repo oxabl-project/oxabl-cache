@@ -1,11 +1,12 @@
 //! Listings and operator-level writes.
 
 use super::SqliteTx;
+use super::accounts::{TENANT_COLUMNS, tenant_of};
 use crate::db::{DbResult, RowExt, int};
 use oxabl_cache_core::domain::cache::Cache;
 use oxabl_cache_core::domain::credential::TokenSummary;
 use oxabl_cache_core::domain::scope::{Grant, ScopeSet};
-use oxabl_cache_core::domain::tenant::{Tenant, TenantLimits, TenantStatus};
+use oxabl_cache_core::domain::tenant::{Tenant, TenantLimits};
 use oxabl_cache_core::ids::{CacheId, CredentialId, PrincipalId, TenantId};
 use oxabl_cache_core::ports::metadata::{AdminTx, User};
 use oxabl_cache_core::{Error, Result};
@@ -28,29 +29,11 @@ impl AdminTx for SqliteTx<'_> {
     fn all_tenants(&self) -> Result<Vec<Tenant>> {
         let mut statement = self
             .conn
-            .prepare_cached(
-                "SELECT tenant_id, name, status, hard_bytes, egress_bytes, rate, burst, created_at
-                 FROM tenants WHERE deleted_at IS NULL ORDER BY tenant_id",
-            )
+            .prepare_cached(&format!(
+                "SELECT {TENANT_COLUMNS} FROM tenants WHERE deleted_at IS NULL ORDER BY tenant_id"
+            ))
             .db()?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok(Tenant {
-                    id: TenantId::from_bytes(row.blob(0)?),
-                    name: row.get(1)?,
-                    status: if row.get::<_, i64>(2)? == 0 {
-                        TenantStatus::Active
-                    } else {
-                        TenantStatus::Suspended
-                    },
-                    hard_bytes: row.opt_unsigned(3)?,
-                    egress_bytes: row.opt_unsigned(4)?,
-                    rate: row.small(5)?,
-                    burst: row.small(6)?,
-                    created_at: row.get(7)?,
-                })
-            })
-            .db()?;
+        let rows = statement.query_map([], tenant_of).db()?;
         rows.collect::<rusqlite::Result<_>>().db()
     }
 

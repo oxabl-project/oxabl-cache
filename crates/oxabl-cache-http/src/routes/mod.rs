@@ -30,8 +30,10 @@ use crate::app::{App, Backend};
 use crate::envelope::{envelope, label_route};
 use axum::Router;
 use axum::middleware::{from_fn, from_fn_with_state};
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{delete, get, post, put};
 use std::sync::Arc;
+
+pub(crate) use admin::scope_of as admin_scope_of;
 
 /// An explicit fallback keeps unmatched paths inside the envelope: a router merged with this
 /// one would otherwise answer them with its own bare 404.
@@ -162,7 +164,9 @@ pub fn admin_router<B: Backend>(app: Arc<App<B>>) -> Router {
         )
         .route(
             "/admin/v1/tenants/{tenant}",
-            patch(admin::tenants::patch::<B>).delete(admin::tenants::delete::<B>),
+            get(admin::tenants::get::<B>)
+                .patch(admin::tenants::patch::<B>)
+                .delete(admin::tenants::delete::<B>),
         )
         .route(
             "/admin/v1/tenants/{tenant}/quota",
@@ -189,7 +193,11 @@ pub fn admin_router<B: Backend>(app: Arc<App<B>>) -> Router {
             "/admin/v1/caches/{cache}/scrub",
             post(admin::scrub::post::<B>),
         )
-        .route("/admin/v1/health", get(admin::health::get::<B>));
+        .route("/admin/v1/health", get(admin::health::get::<B>))
+        .route(
+            "/admin/v1/audiences/release",
+            post(admin::audiences::release::<B>),
+        );
     wrap(routes, app)
 }
 

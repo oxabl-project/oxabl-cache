@@ -1,13 +1,26 @@
 //! Operator credentials.
 
 use super::{PgTx, RowExt, args};
-use oxabl_cache_core::Result;
 use oxabl_cache_core::domain::credential::OperatorToken;
+use oxabl_cache_core::domain::operator::OperatorScopes;
 use oxabl_cache_core::ids::CredentialId;
 use oxabl_cache_core::ports::metadata::OperatorTokensTx;
+use oxabl_cache_core::{Error, Result};
 use tokio_postgres::Row;
 
-const COLUMNS: &str = "credential_id, name, secret_hash, created_at, expires_at, revoked_at";
+const COLUMNS: &str =
+    "credential_id, name, secret_hash, created_at, expires_at, revoked_at, scopes";
+
+fn scopes_of(row: &Row, index: usize) -> Result<Option<OperatorScopes>> {
+    let Some(bits) = row.opt_int(index)? else {
+        return Ok(None);
+    };
+    u16::try_from(bits)
+        .ok()
+        .and_then(OperatorScopes::from_bits)
+        .map(Some)
+        .ok_or_else(|| Error::internal("stored operator scopes are malformed"))
+}
 
 fn token_of(row: &Row) -> Result<OperatorToken> {
     Ok(OperatorToken {
@@ -17,6 +30,7 @@ fn token_of(row: &Row) -> Result<OperatorToken> {
         created_at: row.int(3)?,
         expires_at: row.int(4)?,
         revoked_at: row.opt_int(5)?,
+        scopes: scopes_of(row, 6)?,
     })
 }
 
@@ -24,8 +38,8 @@ impl OperatorTokensTx for PgTx<'_> {
     fn insert_operator_token(&mut self, token: &OperatorToken) -> Result<bool> {
         let changed = self.execute(
             "INSERT INTO operator_tokens
-               (credential_id, name, secret_hash, created_at, expires_at, revoked_at)
-             VALUES ($1, $2, $3, $4, $5, $6)
+               (credential_id, name, secret_hash, created_at, expires_at, revoked_at, scopes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (credential_id) DO NOTHING",
             args![
                 token.id.as_bytes().as_slice(),
@@ -34,6 +48,7 @@ impl OperatorTokensTx for PgTx<'_> {
                 token.created_at,
                 token.expires_at,
                 token.revoked_at,
+                token.scopes.map(|scopes| i64::from(scopes.bits())),
             ],
         )?;
         Ok(changed == 1)

@@ -16,6 +16,8 @@ pub struct ApiError {
     pub(crate) retry_after: Option<u64>,
     pub(crate) reason: Option<&'static str>,
     pub(crate) detail: Option<String>,
+    /// A field the envelope carries next to the reason.
+    pub(crate) field: Option<Box<(&'static str, serde_json::Value)>>,
 }
 
 impl ApiError {
@@ -28,6 +30,7 @@ impl ApiError {
             retry_after: None,
             reason: None,
             detail: None,
+            field: None,
         }
     }
 
@@ -94,6 +97,9 @@ impl From<Error> for ApiError {
                     Conflict::PackIncomplete => "pack_incomplete",
                     Conflict::LastOperatorToken => "last_operator_token",
                     Conflict::AudienceHeld => "audience_held",
+                    Conflict::HolderMismatch => "holder_mismatch",
+                    Conflict::HolderActive => "holder_active",
+                    Conflict::DeleteHold { .. } => "delete_hold",
                     Conflict::VaultVersion { .. } => "vault_version",
                 };
                 let message = match kind {
@@ -103,10 +109,25 @@ impl From<Error> for ApiError {
                     Conflict::AudienceHeld => {
                         "another tenant holds or has reserved the issuer and client id".to_owned()
                     }
+                    Conflict::HolderMismatch => {
+                        "the pair is held by another tenant than the one named".to_owned()
+                    }
+                    Conflict::HolderActive => {
+                        "the tenant holding the pair is active; suspend it first".to_owned()
+                    }
+                    Conflict::DeleteHold { .. } => {
+                        "the tenant is not suspended for long enough to be deleted".to_owned()
+                    }
                     _ => reason.to_owned(),
                 };
                 let mut conflict = Self::new(StatusCode::CONFLICT, "conflict", message);
                 conflict.reason = Some(reason);
+                if let Conflict::DeleteHold { deletable_at } = kind {
+                    conflict.field = Some(Box::new((
+                        "deletable_at",
+                        serde_json::Value::from(deletable_at),
+                    )));
+                }
                 conflict
             }
             Error::PreconditionFailed => Self::new(

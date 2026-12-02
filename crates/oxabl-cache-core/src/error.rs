@@ -51,6 +51,16 @@ pub enum Conflict {
     /// Another tenant holds the (issuer, audience) pair, or released it less than
     /// [`AUDIENCE_RESERVATION_SECS`](crate::domain::oidc::AUDIENCE_RESERVATION_SECS) ago.
     AudienceHeld,
+    /// A disputed (issuer, audience) pair is held by another tenant than the one named.
+    HolderMismatch,
+    /// A disputed (issuer, audience) pair is held by an active tenant.
+    HolderActive,
+    /// A scoped delete of a tenant not suspended for
+    /// [`DELETE_HOLD_SECS`](crate::domain::tenant::DELETE_HOLD_SECS).
+    DeleteHold {
+        /// When the tenant may be deleted, unix seconds; `None` while it is active.
+        deletable_at: Option<i64>,
+    },
     /// An owner vault put did not name the next version; the stored version is `current`.
     VaultVersion {
         /// The stored version, 0 when there is none.

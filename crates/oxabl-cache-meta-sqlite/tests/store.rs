@@ -41,6 +41,7 @@ fn tenant() -> Tenant {
         rate: 50,
         burst: 200,
         created_at: 1,
+        suspended_at: None,
     }
 }
 
@@ -292,4 +293,68 @@ async fn an_upgrade_stores_the_default_audience_of_every_issuer_and_sign_in() {
         }),
         "the sign-in's client id is the audience it required before"
     );
+}
+
+#[tokio::test]
+async fn an_upgrade_starts_the_delete_hold_of_a_suspended_tenant_and_keeps_tokens_unscoped() {
+    let dir = Scratch::new();
+    let raw = rusqlite::Connection::open(dir.db()).expect("raw");
+    raw.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+    )
+    .expect("migrations table");
+    let before = BEFORE_AUDIENCES
+        .iter()
+        .chain([&include_str!("../schema/0008_audiences.sql")]);
+    for (index, sql) in before.enumerate() {
+        raw.execute_batch(sql).expect("old schema");
+        raw.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
+            [index as i64 + 1],
+        )
+        .expect("old version");
+    }
+    let (active, suspended) = (TenantId::random(), TenantId::random());
+    for (tenant, status) in [(active, 0), (suspended, 1)] {
+        raw.execute(
+            "INSERT INTO tenants (tenant_id, name, status, rate, burst, created_at)
+             VALUES (?1, ?2, ?3, 50, 200, 1)",
+            rusqlite::params![tenant.as_bytes().as_slice(), tenant.to_string(), status],
+        )
+        .expect("tenant");
+    }
+    raw.execute(
+        "INSERT INTO operator_tokens (credential_id, name, secret_hash, created_at, expires_at)
+         VALUES (?1, 'bootstrap', ?2, 1, 9999999999)",
+        rusqlite::params![[1u8; 10].as_slice(), [2u8; 32].as_slice()],
+    )
+    .expect("operator token");
+    drop(raw);
+
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs() as i64;
+    let store = SqliteStore::open(&dir.db()).expect("upgrade");
+    let (active, suspended, tokens) = store
+        .read(move |tx| {
+            Ok((
+                tx.tenant(&active)?,
+                tx.tenant(&suspended)?,
+                tx.operator_tokens()?,
+            ))
+        })
+        .await
+        .expect("read");
+    assert_eq!(active.expect("active").suspended_at, None);
+    let stamped = suspended
+        .expect("suspended")
+        .suspended_at
+        .expect("a suspended tenant gets a suspension time");
+    assert!(
+        stamped >= before,
+        "the hold starts at the upgrade: {stamped}"
+    );
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].scopes, None, "an existing token stays unscoped");
 }
