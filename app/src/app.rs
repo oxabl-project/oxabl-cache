@@ -1,6 +1,8 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
+use crate::cache::{self, CacheClient};
+use crate::config::mode::AppMode;
 use crate::http::envelope;
 use crate::http::middleware::{HandleInertiaRequests, content_security_policy, example_middleware};
 use crate::models::User;
@@ -13,6 +15,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_schema(laravel::db::schema!("database/schema"))
         .with_services(|app| {
             app.singleton(async |app| caches::open(app.config().section::<CacheConfig>(), &app.config().app.url));
+            app.singleton::<CacheClient, _, _>(async |app| cache::from_mode(app.config().section::<AppMode>()));
         })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
