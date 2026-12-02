@@ -427,7 +427,7 @@ async fn the_entra_issuers_that_name_no_tenant_are_refused() {
         );
     }
     let tenant_issuer =
-        "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0";
+        "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0";
     let fetched = env.register(tenant_issuer, "custom", &["sub"]).await;
     assert_eq!(fetched.status, 400, "{}", fetched.body);
     assert_eq!(
