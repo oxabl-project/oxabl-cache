@@ -2,7 +2,7 @@
 
 use oxabl_cache_core::Error;
 use oxabl_cache_core::domain::cache::Cache;
-use oxabl_cache_core::domain::oidc::SignIn;
+use oxabl_cache_core::domain::oidc::{ClaimCondition, SignIn};
 use oxabl_cache_core::domain::pack::{Pack, PackState};
 use oxabl_cache_core::domain::segment::{Segment, SegmentKind};
 use oxabl_cache_core::domain::tenant::{Tenant, TenantStatus};
@@ -357,4 +357,73 @@ async fn an_upgrade_starts_the_delete_hold_of_a_suspended_tenant_and_keeps_token
     );
     assert_eq!(tokens.len(), 1);
     assert_eq!(tokens[0].scopes, None, "an existing token stays unscoped");
+}
+
+#[tokio::test]
+async fn an_upgrade_leaves_every_issuer_without_a_required_claim_and_one_round_trips() {
+    let dir = Scratch::new();
+    let raw = rusqlite::Connection::open(dir.db()).expect("raw");
+    raw.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+    )
+    .expect("migrations table");
+    let before = BEFORE_AUDIENCES.iter().chain([
+        &include_str!("../schema/0008_audiences.sql"),
+        &include_str!("../schema/0009_operator_scopes.sql"),
+    ]);
+    for (index, sql) in before.enumerate() {
+        raw.execute_batch(sql).expect("old schema");
+        raw.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
+            [index as i64 + 1],
+        )
+        .expect("old version");
+    }
+    let tenant = TenantId::random();
+    let issuer = "https://sso.example.com/realms/dev";
+    let id = tenant.as_bytes().as_slice();
+    raw.execute(
+        "INSERT INTO tenants (tenant_id, name, status, rate, burst, created_at)
+         VALUES (?1, 'acme', 0, 50, 200, 1)",
+        [id],
+    )
+    .expect("tenant");
+    raw.execute(
+        "INSERT INTO oidc_issuers (tenant_id, issuer, shape, created_at) VALUES (?1, ?2, 2, 1)",
+        rusqlite::params![id, issuer],
+    )
+    .expect("issuer");
+    drop(raw);
+
+    let store = SqliteStore::open(&dir.db()).expect("upgrade");
+    let found = store
+        .read(move |tx| tx.issuer(&tenant, issuer))
+        .await
+        .expect("read")
+        .expect("the issuer survives");
+    assert_eq!(
+        found.required_claim, None,
+        "no issuer gains a required claim"
+    );
+    let condition = ClaimCondition {
+        claim: "hd".to_owned(),
+        value_hash: [7; 32],
+    };
+    let wanted = condition.clone();
+    let stored = store
+        .transact(move |tx| {
+            tx.set_required_claim(&tenant, issuer, Some(&wanted))?;
+            tx.issuer(&tenant, issuer)
+        })
+        .await
+        .expect("set");
+    assert_eq!(stored.expect("issuer").required_claim, Some(condition));
+    let cleared = store
+        .transact(move |tx| {
+            tx.set_required_claim(&tenant, issuer, None)?;
+            tx.issuer(&tenant, issuer)
+        })
+        .await
+        .expect("clear");
+    assert_eq!(cleared.expect("issuer").required_claim, None);
 }

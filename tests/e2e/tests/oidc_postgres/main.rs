@@ -5,6 +5,8 @@ use oxabl_cache_e2e::cache_server::Metadata;
 /// The metadata database this target runs on.
 pub const BACKEND: Metadata = Metadata::Postgres;
 
+#[path = "../oidc/admin_invites.rs"]
+mod admin_invites;
 #[path = "../oidc/audiences.rs"]
 mod audiences;
 #[path = "../oidc/bootstrap_cli.rs"]
@@ -25,6 +27,8 @@ mod policies;
 mod rebinding;
 #[path = "../oidc/rejections.rs"]
 mod rejections;
+#[path = "../oidc/required_claim.rs"]
+mod required_claim;
 #[path = "../oidc/sign_in.rs"]
 mod sign_in;
 #[path = "../oidc/ssrf.rs"]

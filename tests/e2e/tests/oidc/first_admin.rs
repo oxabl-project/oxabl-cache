@@ -209,8 +209,8 @@ async fn a_proof_that_fails_creates_nothing() {
     )
     .await;
     assert_eq!(
-        restricted.status, 400,
-        "required_claim is not known yet: {}",
+        restricted.status, 403,
+        "a proof without the required claim's value: {}",
         restricted.body
     );
     let bare = create(&env, &app, &json!({"name": "hooli"})).await;

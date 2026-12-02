@@ -296,7 +296,7 @@ async fn a_released_client_id_is_free_for_another_tenant_after_fourteen_days() {
     }
     let clock = TestDir::new("clock").expect("clock dir");
     let offset = clock.path().join("offset");
-    std::fs::write(&offset, "+0").expect("clock offset");
+    faketime::set_offset(&offset, "+0");
     let env = Env::with_environment("", &faketime::adjustable(&offset)).await;
     let other = env.server.tenant("globex").await;
     let signing = key(Alg::Es256, "people-1");
@@ -315,7 +315,7 @@ async fn a_released_client_id_is_free_for_another_tenant_after_fourteen_days() {
     assert_eq!(cleared.status, 204, "{}", cleared.body);
 
     let at = |days: i64| {
-        std::fs::write(&offset, format!("+{}", days * DAY_SECS - 60)).expect("clock offset");
+        faketime::set_offset(&offset, &format!("+{}", days * DAY_SECS - 60));
         let mut claims = tokens::generic(PEOPLE, CLIENT_ID, "admin-person");
         let now = tokens::now() + days * DAY_SECS - 60;
         claims["iat"] = json!(now);
@@ -335,7 +335,7 @@ async fn a_released_client_id_is_free_for_another_tenant_after_fourteen_days() {
     );
     let late = {
         let token = at(14);
-        std::fs::write(&offset, format!("+{}", 14 * DAY_SECS + 60)).expect("clock offset");
+        faketime::set_offset(&offset, &format!("+{}", 14 * DAY_SECS + 60));
         token
     };
     let free = env

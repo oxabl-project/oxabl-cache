@@ -2,7 +2,7 @@
 
 use crate::support::{fresh, options};
 use oxabl_cache_core::Error;
-use oxabl_cache_core::domain::oidc::SignIn;
+use oxabl_cache_core::domain::oidc::{ClaimCondition, SignIn};
 use oxabl_cache_core::ids::TenantId;
 use oxabl_cache_core::ports::MetadataStore;
 use oxabl_cache_e2e::postgres::Postgres;
@@ -37,7 +37,7 @@ async fn nodes_starting_together_migrate_once() {
         .iter()
         .map(|row| row.get(0))
         .collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -236,4 +236,94 @@ async fn an_upgrade_starts_the_delete_hold_of_a_suspended_tenant_and_keeps_token
     );
     assert_eq!(tokens.len(), 1);
     assert_eq!(tokens[0].scopes, None, "an existing token stays unscoped");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upgrade_leaves_every_issuer_without_a_required_claim_and_one_round_trips() {
+    let database = tokio::task::spawn_blocking(Postgres::shared)
+        .await
+        .expect("cluster")
+        .create_database()
+        .await
+        .expect("create database");
+    let client = database.connect().await.expect("sql");
+    client
+        .batch_execute(
+            "CREATE TABLE schema_migrations (version BIGINT PRIMARY KEY, applied_at BIGINT NOT NULL)",
+        )
+        .await
+        .expect("migrations table");
+    let before = BEFORE_AUDIENCES.iter().chain([
+        &include_str!("../../schema/0008_audiences.sql"),
+        &include_str!("../../schema/0009_operator_scopes.sql"),
+    ]);
+    for (index, sql) in before.enumerate() {
+        client.batch_execute(sql).await.expect("old schema");
+        client
+            .execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES ($1, 0)",
+                &[&(index as i64 + 1)],
+            )
+            .await
+            .expect("old version");
+    }
+    let tenant = TenantId::random();
+    let issuer = "https://sso.example.com/realms/dev";
+    let id = tenant.as_bytes().as_slice();
+    client
+        .execute(
+            "INSERT INTO tenants (tenant_id, name, status, rate, burst, created_at)
+             VALUES ($1, 'acme', 0, 50, 200, 1)",
+            &[&id],
+        )
+        .await
+        .expect("tenant");
+    client
+        .execute(
+            "INSERT INTO oidc_issuers (tenant_id, issuer, shape, created_at) VALUES ($1, $2, 2, 1)",
+            &[&id, &issuer],
+        )
+        .await
+        .expect("issuer");
+
+    let store = PostgresStore::connect(&options(&database))
+        .await
+        .expect("upgrade");
+    let found = store
+        .read(move |tx| tx.issuer(&tenant, issuer))
+        .await
+        .expect("read")
+        .expect("the issuer survives");
+    assert_eq!(
+        found.required_claim, None,
+        "no issuer gains a required claim"
+    );
+    let condition = ClaimCondition {
+        claim: "hd".to_owned(),
+        value_hash: [7; 32],
+    };
+    let wanted = condition.clone();
+    let stored = store
+        .transact(move |tx| {
+            tx.set_required_claim(&tenant, issuer, Some(&wanted))?;
+            tx.issuer(&tenant, issuer)
+        })
+        .await
+        .expect("set");
+    assert_eq!(stored.expect("issuer").required_claim, Some(condition));
+    let cleared = store
+        .transact(move |tx| {
+            tx.set_required_claim(&tenant, issuer, None)?;
+            tx.issuer(&tenant, issuer)
+        })
+        .await
+        .expect("clear");
+    assert_eq!(cleared.expect("issuer").required_claim, None);
+    let half = client
+        .execute(
+            "UPDATE oidc_issuers SET required_claim = 'hd' WHERE tenant_id = $1",
+            &[&id],
+        )
+        .await;
+    assert!(half.is_err(), "a claim without its hash is refused");
 }
