@@ -120,7 +120,7 @@ test('a tenant admin and cache owner sees every panel, and cache.toml matches th
     await expect(panel(page, 'OIDC issuers')).toContainText(world.idp.issuer);
     await expect(panel(page, 'OIDC issuers')).toContainText('custom');
     await expect(panel(page, 'OIDC policies')).toContainText('main-branch');
-    await expect(panel(page, 'Owner key')).toContainText('No owner key vault is stored');
+    await expect(panel(page, 'Owner key').getByRole('button', { name: 'Make the owner key' })).toBeVisible();
     await expect(panel(page, 'Join requests')).toContainText('No join request is pending.');
     await expect(page.getByTestId('pending-badge')).toHaveCount(0);
 

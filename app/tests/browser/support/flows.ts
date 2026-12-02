@@ -20,11 +20,11 @@ export async function signIn(page: Page, app: RunningApp, world: World): Promise
     await expect(page.getByRole('rowheader', { name: 'Monorepo main' })).toBeVisible();
 }
 
-/** The cache page of `name`, through its link on the caches page, with the owner module's worker running. */
+/** The cache page of `name`, through its link on the caches page, with its owner panels drawn. */
 export async function openCache(page: Page, name: CacheName = 'Monorepo main'): Promise<void> {
     await page.getByRole('link', { name, exact: true }).click();
     await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
-    await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
+    await expect(panel(page, 'Owner key')).toBeVisible();
 }
 
 /** One titled section of the cache page. */

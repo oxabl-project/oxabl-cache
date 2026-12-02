@@ -108,6 +108,14 @@ impl CacheClient {
             .await
     }
 
+    /// Replaces the owner keys of a cache, which a tenant admin may do.
+    pub async fn put_owner_keys(&self, token: &SessionToken, cache: &CacheId, keys: &[OwnerKey]) -> Result<(), Error> {
+        let path = format!("/v1/tenant/caches/{cache}/owner-keys");
+        let request = self.request(Method::PUT, &path, Some(token));
+
+        self.empty(request.json(json!({ "owner_keys": keys }))).await
+    }
+
     pub async fn tokens(&self, token: &SessionToken) -> Result<Vec<ApiToken>, Error> {
         self.list(self.request(Method::GET, "/v1/tenant/tokens", Some(token)), "tokens")
             .await

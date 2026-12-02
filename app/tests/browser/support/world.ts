@@ -38,6 +38,15 @@ export interface IdentityProvider {
     readonly authorizations: () => Promise<URLSearchParams[]>;
 }
 
+/** How a stored join request is changed behind the owner's back, as a lying server would. */
+export type Tampering = 'forged-signature' | 'other-device';
+
+/** A cache's roster as the server keeps it, checked against the cache's owner keys. */
+export interface RosterFacts {
+    readonly version: number;
+    readonly members: readonly { readonly label: string; readonly role: string }[];
+}
+
 /** A real cache server built from the workspace, its tenant, and the identity provider. */
 export interface World {
     readonly server: string;
@@ -56,6 +65,31 @@ export interface World {
     readonly grant: (subject: string, cache: string | null, scopes: readonly string[]) => Promise<void>;
     /** Disables a member on the server, as a tenant admin would: its sessions stop working. */
     readonly disableMember: (subject: string) => Promise<void>;
+    /** A new cache with no roster, so a test can make its first owner. Returns its id. */
+    readonly newCache: (name: string) => Promise<string>;
+    /** Sets the tenant's sign-in pair to the provider's issuer and `clientId`, with a proof. */
+    readonly setClientId: (clientId: string) => Promise<void>;
+    /**
+     * A member's device asks to join `cache`, as `oxabl-cache join` does: the member signs in with
+     * `clientId` (the tenant's current one by default), holds `read` on the cache, and files a
+     * request whose ID token binds a new device. Returns the request's descriptor.
+     */
+    readonly fileJoinRequest: (subject: string, cache: string, clientId?: string) => Promise<string>;
+    /** Changes the stored join request of `descriptor` in the server's metadata. */
+    readonly tamperJoinRequest: (descriptor: string, how: Tampering, subject: string, cache: string) => Promise<void>;
+    /**
+     * Makes the first owner of `cache` with a vault of format version 1 (no pinned client id),
+     * stored as the member's own vault under `passphrase`.
+     */
+    readonly seedVersion1Owner: (subject: string, cache: string, passphrase: string) => Promise<void>;
+    /** Stores, as the member's vault for `cache`, an owner vault that belongs to another cache. */
+    readonly storeVaultOfAnotherCache: (subject: string, cache: string, passphrase: string) => Promise<void>;
+    /** Publishes a next roster that a stranger signed, with the stranger's key registered. */
+    readonly swapRoster: (cache: string) => Promise<void>;
+    /** The roster the server holds, checked against the cache's owner keys. */
+    readonly roster: (cache: string) => Promise<RosterFacts>;
+    /** The roster high-water mark and the client id of a sealed vault. */
+    readonly openVault: (sealed: string, passphrase: string) => Promise<{ high_water: number; client_id: string }>;
     /** Sets a cache's quota in the server's metadata, as uploads and commits would. */
     readonly setUsage: (name: string, usage: { hard: number; live: number; pending: number }) => void;
     readonly stop: () => Promise<void>;
@@ -243,7 +277,10 @@ async function startServer(dir: string, ready: Ready) {
 async function call(origin: string, token: string, method: string, route: string, body?: unknown): Promise<unknown> {
     const response = await fetch(`${origin}${route}`, {
         method,
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        headers: {
+            ...(token === '' ? {} : { authorization: `Bearer ${token}` }),
+            'content-type': 'application/json',
+        },
         body: body === undefined ? null : JSON.stringify(body),
     });
     const text = await response.text();
@@ -254,6 +291,39 @@ async function call(origin: string, token: string, method: string, route: string
 }
 
 type Ask = (command: unknown) => Promise<unknown>;
+
+const BINARY = 'application/vnd.oxabl-cache.v1';
+
+/** Asks the world process and fails on its error answer. */
+async function askFor<T>(ask: Ask, command: unknown): Promise<T> {
+    const answer = (await ask(command)) as { error?: string };
+    if (answer.error !== undefined) {
+        throw new Error(`the world refused ${JSON.stringify(command).slice(0, 80)}: ${answer.error}`);
+    }
+    return answer as T;
+}
+
+async function getRoster(origin: string, token: string, cache: string): Promise<{ version: number; bytes: Buffer }> {
+    const response = await fetch(`${origin}/v1/caches/${cache}/roster`, {
+        headers: { authorization: `Bearer ${token}`, accept: BINARY },
+    });
+    if (!response.ok) {
+        throw new Error(`GET roster answered ${String(response.status)}`);
+    }
+    const version = Number(/^"v(\d+)"$/u.exec(response.headers.get('etag') ?? '')?.[1]);
+    return { version, bytes: Buffer.from(await response.arrayBuffer()) };
+}
+
+async function putRoster(origin: string, token: string, cache: string, current: number, roster: Buffer) {
+    const response = await fetch(`${origin}/v1/caches/${cache}/roster`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${token}`, 'content-type': BINARY, 'if-match': `"v${String(current)}"` },
+        body: new Uint8Array(roster),
+    });
+    if (!response.ok) {
+        throw new Error(`PUT roster answered ${String(response.status)}: ${await response.text()}`);
+    }
+}
 
 /** `PUT /v1/tenant/sign-in` with a fresh proof of the pair from the provider. */
 async function setSignIn(listening: Listening, admin: string, issuer: string, clientId: string, ask: Ask) {
@@ -363,6 +433,54 @@ export async function startWorld(parallelIndex: number): Promise<World> {
         };
         await signInWith('echo');
         const metadata = path.join(dir, 'meta.db');
+        const server = started.listening.public;
+        const currentClientId = async (): Promise<string> =>
+            ((await call(server, made.admin, 'GET', '/v1/tenant/sign-in')) as { client_id: string }).client_id;
+        const memberToken = async (subject: string, clientId: string, nonce?: string, signer = 'issuer') =>
+            (
+                await askFor<{ id_token: string }>(provider.ask, {
+                    member_token: { client_id: clientId, subject, nonce, signer },
+                })
+            ).id_token;
+        const sessionOf = async (subject: string, clientId: string): Promise<string> => {
+            const idToken = await memberToken(subject, clientId);
+            const session = (await call(server, '', 'POST', '/v1/auth/oidc', {
+                tenant: made.tenant,
+                id_token: idToken,
+            })) as { token: string };
+            return session.token;
+        };
+        /** A session of `subject` that holds `scopes` on `cache`, granted by the tenant admin. */
+        const grantedSession = async (subject: string, cache: string, scopes: string[]): Promise<string> => {
+            const audience = await currentClientId();
+            await sessionOf(subject, audience);
+            await call(server, made.admin, 'PUT', '/v1/tenant/grants', {
+                principal: (await userOf(subject)).id,
+                cache,
+                scopes,
+            });
+            return sessionOf(subject, audience);
+        };
+        const ownerKeys = async (cache: string): Promise<string[]> =>
+            (
+                (await call(server, made.admin, 'GET', `/v1/tenant/caches/${cache}/owner-keys`)) as {
+                    owner_keys: string[];
+                }
+            ).owner_keys;
+        const updateJoinRequest = (column: 'id_token' | 'descriptor', value: string, descriptor: string): void => {
+            const database = new DatabaseSync(metadata);
+            try {
+                database.exec('PRAGMA busy_timeout = 5000');
+                const changed = database
+                    .prepare(`UPDATE join_requests SET ${column} = ? WHERE descriptor = ?`)
+                    .run(value, descriptor);
+                if (changed.changes !== 1) {
+                    throw new Error(`no join request for ${descriptor}`);
+                }
+            } finally {
+                database.close();
+            }
+        };
         return {
             server: started.listening.public,
             tenant: made.tenant,
@@ -383,6 +501,87 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                 });
             },
             caches: made.caches as World['caches'],
+            newCache: async (name) =>
+                (
+                    (await call(server, made.admin, 'POST', '/v1/tenant/caches', {
+                        display_name: name,
+                        owner_keys: ['07'.repeat(32)],
+                    })) as { id: string }
+                ).id,
+            setClientId: async (clientId) => setSignIn(started.listening, made.admin, issuer, clientId, provider.ask),
+            fileJoinRequest: async (subject, cache, clientId) => {
+                const audience = clientId ?? (await currentClientId());
+                const session = await grantedSession(subject, cache, ['read']);
+                const device = await askFor<{ descriptor: string; nonce: string }>(provider.ask, { device: { cache } });
+                await call(server, session, 'POST', `/v1/caches/${cache}/join-requests`, {
+                    descriptor: device.descriptor,
+                    id_token: await memberToken(subject, audience, device.nonce),
+                });
+                return device.descriptor;
+            },
+            tamperJoinRequest: async (descriptor, how, subject, cache) => {
+                if (how === 'other-device') {
+                    const other = await askFor<{ descriptor: string }>(provider.ask, { device: { cache } });
+                    updateJoinRequest('descriptor', other.descriptor, descriptor);
+                    return;
+                }
+                // The same claims as the filed request, but a stranger's key signed them.
+                const { nonce } = await askFor<{ nonce: string }>(provider.ask, { join_nonce: { cache, descriptor } });
+                const forged = await memberToken(subject, await currentClientId(), nonce, 'stranger');
+                updateJoinRequest('id_token', forged, descriptor);
+            },
+            seedVersion1Owner: async (subject, cache, passphrase) => {
+                const owner = await askFor<{ vault: string; roster: string; signing_key: string }>(provider.ask, {
+                    version_1_owner: { tenant: made.tenant, cache, issuer, label: subject, passphrase },
+                });
+                await call(server, made.admin, 'PUT', `/v1/tenant/caches/${cache}/owner-keys`, {
+                    owner_keys: [...(await ownerKeys(cache)), owner.signing_key],
+                });
+                const session = await grantedSession(subject, cache, ['read', 'cache:admin']);
+                await putRoster(server, session, cache, 0, Buffer.from(owner.roster, 'base64'));
+                await call(server, session, 'PUT', `/v1/caches/${cache}/vault`, { version: 1, vault: owner.vault });
+            },
+            storeVaultOfAnotherCache: async (subject, cache, passphrase) => {
+                const other = (
+                    (await call(server, made.admin, 'POST', '/v1/tenant/caches', {
+                        display_name: `Other of ${cache}`,
+                        owner_keys: ['07'.repeat(32)],
+                    })) as { id: string }
+                ).id;
+                const owner = await askFor<{ vault: string }>(provider.ask, {
+                    version_1_owner: { tenant: made.tenant, cache: other, issuer, label: subject, passphrase },
+                });
+                const session = await sessionOf(subject, await currentClientId());
+                await call(server, session, 'PUT', `/v1/caches/${cache}/vault`, { version: 1, vault: owner.vault });
+            },
+            swapRoster: async (cache) => {
+                const reader = await grantedSession(`reader-${cache}`, cache, ['read']);
+                const current = await getRoster(server, reader, cache);
+                const keys = await ownerKeys(cache);
+                const swapped = await askFor<{ roster: string; key: string }>(provider.ask, {
+                    stranger_roster: { cache, roster: current.bytes.toString('base64'), owner_keys: keys },
+                });
+                await call(server, made.admin, 'PUT', `/v1/tenant/caches/${cache}/owner-keys`, {
+                    owner_keys: [...keys, swapped.key],
+                });
+                const stranger = await grantedSession(`stranger-${cache}`, cache, ['read', 'cache:admin']);
+                await putRoster(server, stranger, cache, current.version, Buffer.from(swapped.roster, 'base64'));
+            },
+            roster: async (cache) => {
+                const reader = await grantedSession(`reader-${cache}`, cache, ['read']);
+                const current = await getRoster(server, reader, cache);
+                return askFor<RosterFacts>(provider.ask, {
+                    describe_roster: {
+                        cache,
+                        roster: current.bytes.toString('base64'),
+                        owner_keys: await ownerKeys(cache),
+                    },
+                });
+            },
+            openVault: async (sealed, passphrase) =>
+                askFor<{ high_water: number; client_id: string }>(provider.ask, {
+                    high_water: { vault: sealed, passphrase },
+                }),
             idp: {
                 issuer,
                 name,

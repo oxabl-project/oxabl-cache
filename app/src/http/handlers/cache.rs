@@ -13,6 +13,7 @@ use crate::cache::{
 use crate::config::mode::{AppMode, ServerUrl};
 use crate::http::handlers::caches::Panel;
 use crate::http::member::{Member, refused};
+use crate::http::sign_in::{login_origins, with_connect_src};
 
 const CACHE_ADMIN: &str = "cache:admin";
 
@@ -32,6 +33,16 @@ struct Overview {
     quota: Quota,
     /// Unix seconds, so a token's expiry reads the same on every panel.
     now: i64,
+    /// Whether the member may register an owner key, which a new owner needs.
+    tenant_admin: bool,
+}
+
+/// The tenant's sign-in pair, which a new owner vault pins and an unlocked one is compared with.
+/// `None` when the tenant has none.
+#[derive(Serialize)]
+struct SignInView {
+    issuer: String,
+    client_id: String,
 }
 
 #[derive(Serialize)]
@@ -110,14 +121,22 @@ struct OwnerResults {
 /// The page is fetched in two steps and rendered once. First `me`, the cache and the login
 /// configuration; then, from the member's scopes, the calls they allow, all at once. A 401 from any
 /// call ends the session; a call that failed otherwise leaves its panel with its message.
+///
+/// The page may reach the tenant's sign-in issuer, its token endpoint and its key set, where an
+/// unlocked owner key reads the keys that sign join requests. A visit from another page is a full
+/// page load, so the page's policy follows.
 pub async fn show(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
     Params(address): Params<String>,
-) -> laravel::Result<Page> {
+    request: Request,
+) -> laravel::Result<Response> {
     let Ok(id) = address.parse::<CacheId>() else {
         return Err(not_found());
     };
+    if request.header("x-inertia").is_some() {
+        return Ok(Response::new(inertia::location(format!("/caches/{id}"))?));
+    }
     let (me, info, login) = task::join!(
         client.me(&member.token),
         client.cache(&member.token, &id),
@@ -127,13 +146,25 @@ pub async fn show(
         Err(error) if error.is_not_found() => return Err(not_found()),
         other => other,
     };
+    let connect_src = match &login {
+        Ok(Some(config)) => login_origins(config),
+        _ => Vec::new(),
+    };
+    let sign_in = Panel::from_result(login.clone().map(|config| {
+        config.map(|config| SignInView {
+            issuer: config.issuer,
+            client_id: config.client_id,
+        })
+    }))
+    .map_err(refused)?;
     let (me, info) = match (me, info) {
         (Ok(me), Ok(info)) => (me, info),
         (me, info) => {
             let failure = me.err().or(info.err()).expect("one of the two failed");
             let overview = Panel::<Overview>::from_result(Err(failure)).map_err(refused)?;
+            let page = render(overview, Panels::default(), sign_in, &connect_src);
 
-            return Ok(render(overview, Panels::default()));
+            return Ok(with_connect_src(Response::new(page), connect_src));
         }
     };
     let server = public_server()?;
@@ -159,9 +190,11 @@ pub async fn show(
         store_kind: info.store.kind.clone(),
         quota: info.quota,
         now: laravel::now().timestamp().as_second(),
+        tenant_admin,
     };
+    let page = render(Panel::Ready { value: overview }, panels, sign_in, &connect_src);
 
-    Ok(render(Panel::Ready { value: overview }, panels))
+    Ok(with_connect_src(Response::new(page), connect_src))
 }
 
 /// The address people's clients reach, which is also the app's own server address unless the
@@ -463,7 +496,7 @@ fn access_here(grants: &[PrincipalGrant], principal: &str, here: &CacheId) -> St
     }
 }
 
-fn render(overview: Panel<Overview>, panels: Panels) -> Page {
+fn render(overview: Panel<Overview>, panels: Panels, sign_in: Panel<Option<SignInView>>, reachable: &[String]) -> Page {
     let Panels {
         owner_keys,
         cache_toml,
@@ -489,6 +522,8 @@ fn render(overview: Panel<Overview>, panels: Panels) -> Page {
             grants => grants,
             issuers => issuers,
             policies => policies,
+            sign_in => sign_in,
+            reachable => reachable,
         },
     )
 }

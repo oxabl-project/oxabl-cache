@@ -51,7 +51,7 @@ const SCENARIOS: readonly Scenario[] = [
             await signIn(page, app, world);
             return `${app.origin}/caches/${world.caches['Monorepo main']}`;
         },
-        ready: async (page) => expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible(),
+        ready: async (page) => expect(page.getByText('This needs a cache owner').first()).toBeVisible(),
     },
     {
         name: 'cache, signed in as a tenant admin and owner',
@@ -63,7 +63,7 @@ const SCENARIOS: readonly Scenario[] = [
             ]);
             return `${app.origin}/caches/${main}`;
         },
-        ready: async (page) => expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible(),
+        ready: async (page) => expect(page.getByRole('button', { name: 'Make the owner key' })).toBeVisible(),
     },
     {
         name: 'error',

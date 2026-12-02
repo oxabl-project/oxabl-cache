@@ -2,7 +2,7 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    access_policies, cache, caches, sessions, sign_in, sign_in_callback, sign_in_proof, sign_in_proof_token,
+    access_policies, cache, caches, owner, sessions, sign_in, sign_in_callback, sign_in_proof, sign_in_proof_token,
     sign_in_settings, welcome,
 };
 use crate::http::member::MemberSession;
@@ -21,6 +21,16 @@ pub fn routes(route: &mut Router) {
     route.middleware(Authenticate::via::<MemberSession>()).group(|route| {
         route.get("/caches", caches::index);
         route.get("/caches/{cache}", cache::show);
+        route.get("/caches/{cache}/owner/join-requests", owner::join_requests::index);
+        route.post(
+            "/caches/{cache}/owner/join-requests/{id}/state",
+            owner::join_request_state::store,
+        );
+        route.get("/caches/{cache}/owner/roster", owner::roster::show);
+        route.put("/caches/{cache}/owner/roster", owner::roster::update);
+        route.get("/caches/{cache}/owner/vault", owner::vault::show);
+        route.put("/caches/{cache}/owner/vault", owner::vault::update);
+        route.post("/caches/{cache}/owner/owner-keys", owner::owner_keys::store);
         route.delete("/session", sessions::destroy);
 
         route.get("/settings/sign-in", sign_in_settings::show);

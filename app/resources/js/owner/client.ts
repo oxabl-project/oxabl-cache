@@ -1,9 +1,25 @@
-// The page's end of the owner worker: it starts the worker and sends typed requests.
+// The page's end of the owner worker: it starts the worker and sends typed requests. The page
+// never holds the vault or a join request's ID token; it holds this handle.
+import { err, ok, type Result } from '../sign-in/result';
 import workerUrl from './worker.ts?worker&url';
-import { decodeReplyMessage, type RequestMessage, type WorkerReply, type WorkerRequest } from './messages';
+import { OWNER_CALL_TIMEOUT_MS } from './limits';
+import {
+    type ChosenRole,
+    decodeReplyMessage,
+    fitsMessage,
+    type PassReport,
+    type RequestMessage,
+    type Review,
+    type SignInPair,
+    type VaultFacts,
+    type WorkerReply,
+    type WorkerRequest,
+} from './messages';
 
 const POLICY_NAME = 'oxabl-worker';
-const CALL_TIMEOUT_MS = 60_000;
+const UNAVAILABLE = 'The owner module is not running. Unlock the vault again.';
+const TIMED_OUT = 'The owner module did not answer in time. The vault is locked.';
+const UNEXPECTED = 'The owner module answered something else than was asked.';
 
 let policy: TrustedTypePolicy | undefined;
 
@@ -27,45 +43,129 @@ function workerScript(): TrustedScriptURL | string {
     return policy.createScriptURL(allowed);
 }
 
-export interface OwnerWorker {
-    readonly call: (request: WorkerRequest) => Promise<WorkerReply>;
-    readonly close: () => void;
+/** The CSRF token the app left in its `XSRF-TOKEN` cookie, for the worker's changes. */
+function csrfToken(): string {
+    const cookie = document.cookie.split('; ').find((entry) => entry.startsWith('XSRF-TOKEN='));
+    return cookie === undefined ? '' : decodeURIComponent(cookie.slice('XSRF-TOKEN='.length));
 }
 
-export function startOwnerWorker(): OwnerWorker {
-    const worker = new Worker(workerScript() as string, { type: 'module' });
-    const pending = new Map<number, { timer: ReturnType<typeof setTimeout>; settle: (reply: WorkerReply) => void }>();
-    let nextId = 0;
+export interface NewOwnerInput {
+    readonly tenant: string;
+    readonly cache: string;
+    readonly label: string;
+    readonly pair: SignInPair;
+}
 
-    const stop = (message: string): void => {
+export interface Created {
+    readonly facts: VaultFacts;
+    /** Shown once; the page forgets it when the owner says it is kept. */
+    readonly passphrase: string;
+    /** A step after the vault was stored that failed. */
+    readonly problem: string | null;
+}
+
+/** The worker's calls. Every failure is a sentence for the person, never a secret. */
+export interface OwnerWorker {
+    readonly unlock: (cache: string, passphrase: string) => Promise<Result<VaultFacts, string>>;
+    readonly create: (input: NewOwnerInput) => Promise<Result<Created, string>>;
+    readonly review: (jwks: Uint8Array | null, expected: SignInPair) => Promise<Result<Review, string>>;
+    readonly approve: (
+        jwks: Uint8Array,
+        chosen: readonly ChosenRole[],
+        expected: SignInPair,
+    ) => Promise<Result<PassReport, string>>;
+    readonly repin: (pair: SignInPair) => Promise<Result<VaultFacts, string>>;
+    /** Frees the vault in the worker and ends the worker. */
+    readonly lock: () => Promise<void>;
+}
+
+type Call = (request: WorkerRequest) => Promise<Result<WorkerReply, string>>;
+
+function caller(worker: Worker): { call: Call; stop: (reason: string) => void } {
+    const pending = new Map<number, (answer: Result<WorkerReply, string>) => void>();
+    let nextId = 0;
+    let running = true;
+    const stop = (reason: string): void => {
+        running = false;
         worker.terminate();
-        for (const { timer, settle } of pending.values()) {
-            clearTimeout(timer);
-            settle({ kind: 'failed', message });
+        for (const settle of pending.values()) {
+            settle(err(reason));
         }
         pending.clear();
     };
-
     worker.addEventListener('message', (event: MessageEvent<unknown>) => {
         const message = decodeReplyMessage(event.data);
-        const call = message === null ? undefined : pending.get(message.id);
-        if (message !== null && call !== undefined) {
+        const settle = message === null ? undefined : pending.get(message.id);
+        if (message !== null && settle !== undefined) {
             pending.delete(message.id);
-            clearTimeout(call.timer);
-            call.settle(message.reply);
+            settle(message.reply.kind === 'failed' ? err(message.reply.message) : ok(message.reply));
         }
     });
-    worker.addEventListener('error', () => stop('The owner module stopped.'));
-
-    return {
-        call: (request) =>
-            new Promise((resolve) => {
-                nextId += 1;
-                const message: RequestMessage = { id: nextId, request };
-                const timer = setTimeout(() => stop('The owner module did not answer in time.'), CALL_TIMEOUT_MS);
-                pending.set(message.id, { timer, settle: (reply) => resolve(reply) });
-                worker.postMessage(message);
-            }),
-        close: () => stop('The owner module was closed.'),
+    worker.addEventListener('error', () => stop(UNAVAILABLE));
+    const call: Call = async (request) => {
+        if (!running) {
+            return err(UNAVAILABLE);
+        }
+        if (!fitsMessage(request)) {
+            return err('The request is too large for the owner module.');
+        }
+        nextId += 1;
+        const message: RequestMessage = { id: nextId, request };
+        const answer = new Promise<Result<WorkerReply, string>>((resolve) => pending.set(message.id, resolve));
+        const timer = setTimeout(() => stop(TIMED_OUT), OWNER_CALL_TIMEOUT_MS);
+        worker.postMessage(message);
+        try {
+            return await answer;
+        } finally {
+            clearTimeout(timer);
+        }
     };
+    return { call, stop };
+}
+
+function expect<K extends WorkerReply['kind'], T>(
+    answer: Result<WorkerReply, string>,
+    kind: K,
+    read: (reply: Extract<WorkerReply, { kind: K }>) => T,
+): Result<T, string> {
+    if (!answer.ok) {
+        return answer;
+    }
+    return answer.value.kind === kind ? ok(read(answer.value as Extract<WorkerReply, { kind: K }>)) : err(UNEXPECTED);
+}
+
+/** Starts the owner worker, once for each unlock or new owner. */
+export function startOwnerWorker(): Result<OwnerWorker, string> {
+    let worker: Worker;
+    try {
+        worker = new Worker(workerScript() as string, { type: 'module' });
+    } catch {
+        return err('The browser refused to start the owner module.');
+    }
+    const { call, stop } = caller(worker);
+
+    return ok({
+        unlock: async (cache, passphrase) =>
+            expect(await call({ kind: 'unlock', cache, passphrase }), 'vault', (reply) => reply.facts),
+        create: async (input) =>
+            expect(await call({ kind: 'create', ...input, csrf: csrfToken() }), 'created', (reply) => ({
+                facts: reply.facts,
+                passphrase: reply.passphrase,
+                problem: reply.problem,
+            })),
+        review: async (jwks, expected) =>
+            expect(await call({ kind: 'review', jwks, expected }), 'review', (reply) => reply.review),
+        approve: async (jwks, chosen, expected) =>
+            expect(
+                await call({ kind: 'approve', jwks, chosen, expected, csrf: csrfToken() }),
+                'approved',
+                (reply) => reply.report,
+            ),
+        repin: async (pair) =>
+            expect(await call({ kind: 'repin', pair, csrf: csrfToken() }), 'vault', (reply) => reply.facts),
+        lock: async () => {
+            await call({ kind: 'lock' });
+            stop(UNAVAILABLE);
+        },
+    });
 }

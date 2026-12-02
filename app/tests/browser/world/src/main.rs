@@ -12,6 +12,13 @@
 //! - `{"proof": {"client_id": "…"}}` answers `{"id_token": "…"}`: a fresh ID token of the issuer
 //!   for that client id, with a `jti` of its own, as a tenant admin's sign-in change needs.
 //! - `{"authorizations": true}` lists the query strings of the authorization requests.
+//! - `{"member_token": {"client_id": "…", "subject": "…", "nonce": "…", "signer": "issuer" |
+//!   "stranger"}}` answers `{"id_token": "…"}`: a person's ID token for that client id, with the
+//!   groups of the access policies and the nonce when one is given. A stranger's key signs it under
+//!   the issuer's key id when `signer` is `stranger`, as a forger would.
+//! - `{"device": {"cache": "c_…"}}`, `{"join_nonce": {…}}`, `{"version_1_owner": {…}}`,
+//!   `{"stranger_roster": {…}}`, `{"describe_roster": {…}}` and `{"high_water": {…}}`: see
+//!   `owner.rs`.
 //!
 //! It stops when stdin closes.
 
@@ -30,6 +37,8 @@ use oxabl_cache_e2e::idp::tokens;
 use oxabl_cache_e2e::random;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
+
+mod owner;
 
 const ISSUER_PATH: &str = "/people";
 const PEM_LINE_CHARS: usize = 64;
@@ -94,6 +103,29 @@ fn proof(issuer: &str, key: &SigningKey, command: &Value) -> Value {
     json!({"id_token": tokens::sign(key, &claims)})
 }
 
+/// A person's ID token, as `oxabl-cache login` and `join` present it to the cache server.
+fn member_token(issuer: &str, key: &SigningKey, stranger: &SigningKey, command: &Value) -> Value {
+    let (Some(client_id), Some(subject)) = (command["client_id"].as_str(), command["subject"].as_str()) else {
+        return json!({"error": "member_token needs a client_id and a subject"});
+    };
+    let mut claims = tokens::generic(issuer, client_id, subject);
+    claims["jti"] = json!(random::hex(16));
+    claims["preferred_username"] = json!(subject);
+    claims["groups"] = json!(["/oxabl-readers"]);
+    if let Some(nonce) = command["nonce"].as_str() {
+        claims["nonce"] = json!(nonce);
+    }
+    let id_token = match command["signer"].as_str() {
+        Some("stranger") => tokens::sign_as(stranger, &key.kid, &claims),
+        _ => tokens::sign(key, &claims),
+    };
+    json!({"id_token": id_token})
+}
+
+fn answer_of(result: Result<Value, String>) -> Value {
+    result.unwrap_or_else(|error| json!({"error": error}))
+}
+
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
     let mut arguments = std::env::args().skip(1);
@@ -115,6 +147,7 @@ async fn main() {
     let idp = Idp::start(idp_address, &ca, &[name.as_str()]).await;
     let signing = Arc::new(SigningKey::generate(Alg::Es256, "people-1"));
     idp.publish(ISSUER_PATH, vec![Arc::clone(&signing)]);
+    let stranger = SigningKey::generate(Alg::Es256, "stranger-1");
 
     let issuer = format!("https://{name}{ISSUER_PATH}");
     println!(
@@ -138,6 +171,20 @@ async fn main() {
             proof(&issuer, &signing, &command["proof"])
         } else if command.get("authorizations").is_some() {
             json!({"authorizations": idp.authorizations(ISSUER_PATH)})
+        } else if command.get("member_token").is_some() {
+            member_token(&issuer, &signing, &stranger, &command["member_token"])
+        } else if command.get("join_nonce").is_some() {
+            answer_of(owner::join_nonce(&command["join_nonce"]))
+        } else if command.get("device").is_some() {
+            answer_of(owner::device(&command["device"]))
+        } else if command.get("version_1_owner").is_some() {
+            answer_of(owner::version_1_owner(&command["version_1_owner"]))
+        } else if command.get("stranger_roster").is_some() {
+            answer_of(owner::stranger_roster(&command["stranger_roster"]))
+        } else if command.get("describe_roster").is_some() {
+            answer_of(owner::describe_roster(&command["describe_roster"]))
+        } else if command.get("high_water").is_some() {
+            answer_of(owner::high_water(&command["high_water"]))
         } else {
             json!({"error": format!("unknown command {line}")})
         };
