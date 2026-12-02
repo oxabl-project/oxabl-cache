@@ -1,6 +1,7 @@
 //! `GET|PUT /v1/tenant/grants`.
 
 use crate::app::{App, Backend};
+use crate::audit;
 use crate::auth::Authed;
 use crate::error::ApiError;
 use crate::json::{empty, json_response, parse_scopes, read_json, scope_names};
@@ -40,6 +41,7 @@ pub(crate) async fn list<B: Backend>(
     Ok(json_response(StatusCode::OK, &json!({ "grants": grants })))
 }
 
+/// Sets a grant; a grant that makes a principal `tenant:admin` is audited.
 pub(crate) async fn put<B: Backend>(
     State(app): State<Arc<App<B>>>,
     auth: Authed,
@@ -50,8 +52,12 @@ pub(crate) async fn put<B: Backend>(
         cache: body.cache.as_deref().map(cache_id).transpose()?,
         scopes: parse_scopes(&body.scopes)?,
     };
-    app.engine
+    let promoted = app
+        .engine
         .set_grant(&auth.caller, principal_id(&body.principal)?, grant)
         .await?;
+    if let Some(bound) = &promoted {
+        audit::admin_bound(&auth.ctx, bound);
+    }
     Ok(empty(StatusCode::NO_CONTENT))
 }

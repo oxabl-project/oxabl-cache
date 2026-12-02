@@ -1,6 +1,6 @@
 //! A tenant created together with its first administrator and its sign-in pair.
 
-use crate::domain::oidc::{AUDIENCE_RESERVATION_SECS, SignIn};
+use crate::domain::oidc::{AUDIENCE_RESERVATION_SECS, Issuer, SignIn};
 use crate::domain::tenant::{Tenant, TenantStatus};
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
@@ -8,6 +8,7 @@ use crate::ids::TenantId;
 use crate::ports::metadata::MetaTx;
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler, TxScope};
 use crate::usecases::oidc_rules::{check_client_id, check_issuer_url};
+use crate::usecases::required_claim::RequiredClaimChange;
 use crate::usecases::sign_in::claim;
 use crate::usecases::sign_in_proof::Proof;
 use crate::usecases::tenant_bootstrap::{AdminProof, admin_issuer, bind_admin};
@@ -23,6 +24,8 @@ where
     /// Creates a tenant with its limits, registers the proof's issuer, makes the proven
     /// (issuer, client id) pair its sign-in and binds the token's subject as
     /// `tenant:admin`, all in one transaction; returns the tenant and whether it is new.
+    /// The issuer gets `admin.required_claim`, which the token must carry; a shared
+    /// issuer needs one.
     /// The same request with the same token again returns the tenant that token created.
     /// The token used for another name is `Forbidden`; a name taken by another request
     /// is `Conflict(Exists)`. For operators; the caller authenticated as one.
@@ -39,8 +42,16 @@ where
         check_issuer_url(&admin.issuer)?;
         check_client_id(&id, &admin.client_id)?;
         let now = self.now();
-        verifier.probe_issuer(&admin.issuer).await?;
-        let issuer = admin_issuer(id, admin.issuer, now);
+        let fresh = admin_issuer(id, admin.issuer, now);
+        let change = match admin.required_claim {
+            Some(wanted) => RequiredClaimChange::Set(wanted),
+            None => RequiredClaimChange::Keep,
+        };
+        let issuer = Issuer {
+            required_claim: self.changed_condition(&fresh, &change)?,
+            ..fresh
+        };
+        verifier.probe_issuer(&issuer.url).await?;
         let proof = self
             .prove_pair(verifier, &issuer, &admin.client_id, &admin.id_token)
             .await?;

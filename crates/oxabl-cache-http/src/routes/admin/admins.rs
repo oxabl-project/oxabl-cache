@@ -4,7 +4,7 @@
 use crate::app::{App, Backend};
 use crate::auth::Operator;
 use crate::error::ApiError;
-use crate::json::{json_response, read_json};
+use crate::json::{RequiredClaimBody, json_response, read_json};
 use crate::path::tenant_id;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -16,7 +16,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 /// Either `subject`, or `client_id` with an `id_token` that proves the pair and names
-/// the subject.
+/// the subject, and the issuer's `required_claim` when it gets one.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Admin {
@@ -24,6 +24,7 @@ struct Admin {
     subject: Option<String>,
     client_id: Option<String>,
     id_token: Option<String>,
+    required_claim: Option<RequiredClaimBody>,
 }
 
 /// Binds a `tenant:admin` user: 201 when new, 200 when the same subject already is the
@@ -37,17 +38,24 @@ pub(crate) async fn post<B: Backend>(
     operator.caller.require_unscoped()?;
     let tenant = tenant_id(&tenant)?;
     let body: Admin = read_json(body).await?;
-    let (id, created) = match (body.subject, body.client_id, body.id_token) {
-        (Some(subject), None, None) => {
+    let form = (
+        body.subject,
+        body.client_id,
+        body.id_token,
+        body.required_claim,
+    );
+    let (id, created) = match form {
+        (Some(subject), None, None, None) => {
             app.engine
                 .bootstrap_tenant_admin(&app.verifier, tenant, body.issuer, subject)
                 .await?
         }
-        (None, Some(client_id), Some(id_token)) => {
+        (None, Some(client_id), Some(id_token), required_claim) => {
             let proof = AdminProof {
                 issuer: body.issuer,
                 client_id,
                 id_token,
+                required_claim: required_claim.map(Into::into),
             };
             app.engine
                 .bootstrap_tenant_admin_with_proof(&app.verifier, tenant, proof)
@@ -55,7 +63,8 @@ pub(crate) async fn post<B: Backend>(
         }
         _ => {
             return Err(ApiError::bad_request(
-                "name the administrator by subject, or by client_id and id_token",
+                "name the administrator by subject, or by client_id and id_token \
+                 (with required_claim when the issuer needs one)",
             ));
         }
     };

@@ -129,6 +129,18 @@ fn tenancy(raw: &raw::Tenancy) -> Result<Option<SingleTenant>, String> {
     }
 }
 
+/// Issuers the operator adds to the built-in shared ones: URLs of printable characters.
+fn shared_issuers(raw: &[String]) -> Result<Vec<String>, String> {
+    for url in raw {
+        if url.is_empty() || !url.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(format!(
+                "oidc.shared_issuers entry `{url}` is not a URL of printable characters"
+            ));
+        }
+    }
+    Ok(raw.to_vec())
+}
+
 fn oidc_settings(raw: &raw::Oidc) -> Result<OidcSettings, String> {
     let resolver = if raw.dns_servers.is_empty() {
         Resolver::System
@@ -315,6 +327,7 @@ impl Config {
             core.evict_low_permille = core.evict_high_permille.saturating_sub(100);
         }
         core.single_tenant = single_tenant;
+        core.shared_issuers = shared_issuers(&raw.oidc.shared_issuers)?;
         if let Some(days) = raw.defaults.retention_days {
             core.default_retention_days = days;
         }

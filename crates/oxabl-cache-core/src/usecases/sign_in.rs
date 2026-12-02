@@ -2,7 +2,9 @@
 //! carry as audience. A client id is held by one tenant at a time, and stays reserved
 //! for a while after its release.
 
-use crate::domain::oidc::{AUDIENCE_RESERVATION_SECS, AudiencePair, SignIn, default_audience};
+use crate::domain::oidc::{
+    AUDIENCE_RESERVATION_SECS, AudiencePair, Issuer, SignIn, default_audience,
+};
 use crate::domain::principal::Caller;
 use crate::domain::tenant::TenantStatus;
 use crate::engine::Engine;
@@ -11,6 +13,7 @@ use crate::ids::TenantId;
 use crate::ports::metadata::MetaTx;
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler, TxScope};
 use crate::usecases::oidc_rules::check_client_id;
+use crate::usecases::required_claim::RequiredClaimChange;
 
 /// What the dashboard needs to start a sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,8 +33,11 @@ pub struct SignInSpec {
     pub issuer: String,
     /// The client id of the tenant's registration at the issuer.
     pub client_id: String,
-    /// A fresh ID token of the issuer for the client id, not used before.
+    /// A fresh ID token of the issuer for the client id, not used before. It must carry
+    /// the issuer's required claim as it is after `required_claim`.
     pub id_token: String,
+    /// What happens to the issuer's required claim.
+    pub required_claim: RequiredClaimChange,
 }
 
 impl<M, S, A, C> Engine<M, S, A, C>
@@ -44,7 +50,9 @@ where
     /// Sets the issuer and client id people sign in with. The issuer must be registered
     /// for the tenant, and `id_token` must prove the pair. A client id another tenant
     /// holds or released less than [`AUDIENCE_RESERVATION_SECS`] ago is a conflict; the
-    /// tenant's previous client id is released. Needs `tenant:admin`.
+    /// tenant's previous client id is released. The issuer's required claim changes as
+    /// `spec.required_claim` says; a shared issuer never ends up without one. Needs
+    /// `tenant:admin`.
     pub async fn set_sign_in<V: IdentityVerifier>(
         &self,
         caller: &Caller,
@@ -60,6 +68,11 @@ where
             .read(move |tx| tx.issuer(&tenant, &url))
             .await?
             .ok_or_else(unregistered)?;
+        let condition = self.changed_condition(&issuer, &spec.required_claim)?;
+        let issuer = Issuer {
+            required_claim: condition,
+            ..issuer
+        };
         let proof = self
             .prove_pair(verifier, &issuer, &spec.client_id, &spec.id_token)
             .await?;
@@ -73,6 +86,7 @@ where
                 tx.issuer(&tenant, &wanted.issuer)?
                     .ok_or_else(unregistered)?;
                 proof.consume(tx, &tenant, now)?;
+                tx.set_required_claim(&tenant, &wanted.issuer, issuer.required_claim.as_ref())?;
                 let current = tx.sign_in(&tenant)?;
                 if current.as_ref() == Some(&wanted) {
                     return Ok(());

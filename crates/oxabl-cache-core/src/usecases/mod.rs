@@ -2,6 +2,7 @@
 
 mod access_flush;
 mod access_policy;
+mod admin_invite;
 mod admission;
 mod audience_dispute;
 mod audit;
@@ -36,6 +37,7 @@ mod pack_commit;
 mod pack_verify;
 mod purge;
 mod report;
+mod required_claim;
 mod roster_get;
 mod roster_put;
 mod sample;
@@ -65,6 +67,7 @@ mod user_manage;
 mod vault;
 
 pub use access_policy::{AccessPolicySpec, MAX_ACCESS_POLICIES};
+pub use admin_invite::{NewInvite, Redeemed};
 pub use audience_dispute::AudienceDispute;
 pub use cache_create::CacheSpec;
 pub use cache_info::{CacheInfo, Limits};
@@ -86,6 +89,7 @@ pub use pack_commit::CommitRequest;
 pub use pack_verify::VerifyOutcome;
 pub use purge::PurgeScope;
 pub use report::ReportOutcome;
+pub use required_claim::{RequiredClaim, RequiredClaimChange};
 pub use sign_in::{SignInConfig, SignInSpec};
 pub use sign_in_proof::MAX_PROOF_AGE_SECS;
 pub use tenant_bootstrap::AdminProof;

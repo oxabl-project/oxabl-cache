@@ -57,6 +57,7 @@ pub const MIGRATED_TABLES: &[&str] = &[
     "oidc_audiences",
     "audience_releases",
     "consumed_id_tokens",
+    "admin_invites",
     "join_requests",
     "owner_vaults",
     "telemetry",

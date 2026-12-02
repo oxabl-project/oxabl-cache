@@ -5,6 +5,7 @@
 //! listeners' routers over one shared [`App`].
 
 mod app;
+mod audit;
 mod auth;
 mod body;
 mod ctx;

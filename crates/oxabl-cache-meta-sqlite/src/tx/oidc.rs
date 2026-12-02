@@ -1,7 +1,7 @@
 //! OIDC issuers and workload trust policies.
 
 use super::SqliteTx;
-use crate::db::{DbResult, RowExt};
+use crate::db::{DbResult, RowExt, corrupt};
 use oxabl_cache_core::domain::oidc::{ClaimCondition, Issuer, IssuerShape, WorkloadPolicy};
 use oxabl_cache_core::domain::scope::{Grant, ScopeSet};
 use oxabl_cache_core::ids::{CacheId, PrincipalId, TenantId};
@@ -122,6 +122,15 @@ impl SqliteTx<'_> {
     }
 }
 
+/// The required claim in columns 2 and 3: both set or both `NULL`.
+fn required_claim(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<ClaimCondition>> {
+    match (row.get::<_, Option<String>>(2)?, row.opt_blob(3)?) {
+        (Some(claim), Some(value_hash)) => Ok(Some(ClaimCondition { claim, value_hash })),
+        (None, None) => Ok(None),
+        _ => Err(corrupt(2, "required claim")),
+    }
+}
+
 fn policy_head(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkloadPolicy> {
     Ok(WorkloadPolicy {
         id: PrincipalId::from_bytes(row.blob(0)?),
@@ -139,8 +148,9 @@ impl OidcTx for SqliteTx<'_> {
         let changed = self
             .conn
             .prepare_cached(
-                "INSERT INTO oidc_issuers (tenant_id, issuer, shape, created_at)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO oidc_issuers
+                     (tenant_id, issuer, shape, created_at, required_claim, required_value_hash)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (tenant_id, issuer) DO NOTHING",
             )
             .db()?
@@ -149,6 +159,11 @@ impl OidcTx for SqliteTx<'_> {
                 issuer.url,
                 shape_code(issuer.shape),
                 issuer.created_at,
+                issuer.required_claim.as_ref().map(|c| c.claim.as_str()),
+                issuer
+                    .required_claim
+                    .as_ref()
+                    .map(|c| c.value_hash.as_slice()),
             ])
             .db()?;
         if changed != 1 {
@@ -188,15 +203,20 @@ impl OidcTx for SqliteTx<'_> {
         let found = self
             .conn
             .prepare_cached(
-                "SELECT shape, created_at FROM oidc_issuers WHERE tenant_id = ?1 AND issuer = ?2",
+                "SELECT shape, created_at, required_claim, required_value_hash
+                 FROM oidc_issuers WHERE tenant_id = ?1 AND issuer = ?2",
             )
             .db()?
             .query_row(params![tenant.as_bytes().as_slice(), url], |row| {
-                Ok((shape_of(row.get(0)?)?, row.get::<_, i64>(1)?))
+                Ok((
+                    shape_of(row.get(0)?)?,
+                    row.get::<_, i64>(1)?,
+                    required_claim(row)?,
+                ))
             })
             .optional()
             .db()?;
-        let Some((shape, created_at)) = found else {
+        let Some((shape, created_at, required_claim)) = found else {
             return Ok(None);
         };
         Ok(Some(Issuer {
@@ -205,6 +225,7 @@ impl OidcTx for SqliteTx<'_> {
             shape,
             id_claims: self.id_claims(tenant, url)?,
             audiences: self.audiences(tenant, url)?,
+            required_claim,
             created_at,
         }))
     }
@@ -222,6 +243,29 @@ impl OidcTx for SqliteTx<'_> {
         urls.iter()
             .filter_map(|url| self.issuer(tenant, url).transpose())
             .collect()
+    }
+
+    fn set_required_claim(
+        &mut self,
+        tenant: &TenantId,
+        url: &str,
+        condition: Option<&ClaimCondition>,
+    ) -> Result<bool> {
+        let changed = self
+            .conn
+            .prepare_cached(
+                "UPDATE oidc_issuers SET required_claim = ?3, required_value_hash = ?4
+                 WHERE tenant_id = ?1 AND issuer = ?2",
+            )
+            .db()?
+            .execute(params![
+                tenant.as_bytes().as_slice(),
+                url,
+                condition.map(|c| c.claim.as_str()),
+                condition.map(|c| c.value_hash.as_slice()),
+            ])
+            .db()?;
+        Ok(changed == 1)
     }
 
     fn delete_issuer(&mut self, tenant: &TenantId, url: &str) -> Result<bool> {

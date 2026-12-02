@@ -36,6 +36,9 @@ pub struct Config {
     pub default_hard_bytes: u64,
     /// Keys the hashes of OIDC policy claims; without it OIDC trust is not configured.
     pub claim_key: Option<ClaimKey>,
+    /// Issuers the operator names as shared, besides
+    /// [`SHARED_ISSUERS`](crate::domain::oidc::SHARED_ISSUERS).
+    pub shared_issuers: Vec<String>,
     /// Set when the installation serves one tenant only.
     pub single_tenant: Option<SingleTenant>,
 }
@@ -78,6 +81,7 @@ impl Default for Config {
             default_retention_days: 30,
             default_hard_bytes: 20 * 1024 * 1024 * 1024,
             claim_key: None,
+            shared_issuers: Vec::new(),
             single_tenant: None,
         }
     }

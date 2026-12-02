@@ -68,6 +68,7 @@ where
                             shape: IssuerShape::Custom,
                             id_claims: vec!["sub".to_owned()],
                             audiences: vec![default_audience(&id)],
+                            required_claim: None,
                             created_at: now,
                         })?;
                     }

@@ -1,5 +1,6 @@
 //! Domain types and their invariants.
 
+pub mod admin_invite;
 pub mod cache;
 pub mod claim_key;
 pub mod credential;
