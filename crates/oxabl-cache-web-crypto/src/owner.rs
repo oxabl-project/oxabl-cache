@@ -194,7 +194,8 @@ impl Vault {
     /// Pins another sign-in issuer and client id, and returns the vault sealed again under the
     /// same passphrase, with the owner keys and the high-water mark kept. `issuer` is an
     /// `https://` URL and `client_id` printable; the caller takes both from the owner (a
-    /// `cache.toml` or the IdP console), never from the server. Nothing changes on an error.
+    /// `cache.toml` or the IdP console), never from the server. A refused issuer or client id
+    /// changes nothing.
     pub fn repin(&mut self, issuer: &str, client_id: &str) -> Result<Vec<u8>, String> {
         let issuer = issuer.trim_end_matches('/');
         if !issuer_valid(issuer) {
@@ -203,20 +204,9 @@ impl Vault {
         if !client_id_valid(client_id) {
             return Err("the client id is 1 to 256 printable characters".to_owned());
         }
-        let contents = &mut self.contents;
-        let before = (
-            contents.issuer.replace(issuer.to_owned()),
-            contents.client_id.clone(),
-        );
-        contents.client_id = client_id.to_owned();
-        match seal_vault(contents, &self.passphrase) {
-            Ok(sealed) => Ok(sealed),
-            Err(error) => {
-                contents.issuer = before.0;
-                contents.client_id = before.1;
-                Err(error.to_string())
-            }
-        }
+        self.contents.issuer = Some(issuer.to_owned());
+        self.contents.client_id = client_id.to_owned();
+        seal_vault(&self.contents, &self.passphrase).map_err(|e| e.to_string())
     }
 
     /// Raises the high-water mark to `version` once the server accepted that roster, and
