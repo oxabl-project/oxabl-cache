@@ -36,7 +36,7 @@ Every non-2xx response, binary endpoints included, is JSON:
 ```
 
 A 409 also carries `error.reason`, which names the conflict: `pack_closed`,
-`pack_changed`, `pack_incomplete`, `exists`, `last_operator_token`, `audience_held` or `vault_version`. Clients act on `reason`, never on
+`pack_changed`, `pack_incomplete`, `exists`, `last_operator_token`, `audience_held`, `holder_mismatch`, `holder_active`, `delete_hold` or `vault_version`. A `delete_hold` conflict also carries `error.deletable_at` (unix seconds, `null` while the tenant is active). Clients act on `reason`, never on
 `message`.
 
 | Status | `code` | Retry |
@@ -432,20 +432,36 @@ exactly:
 
 ## Operator administration
 
-A separate listener (default `127.0.0.1:9091`) with operator tokens:
+A separate listener (default `127.0.0.1:9091`) with operator tokens. An operator token is unscoped (the token `init` mints, and any token created without `scopes`) or scoped. An unscoped token reaches every route. A scoped token reaches only the routes of its scopes and gets 403 `forbidden` on every other route:
+
+| Scope | Routes |
+| --- | --- |
+| `tenants:read` | `GET /admin/v1/tenants`, `GET /admin/v1/tenants/{t}` |
+| `tenants:write` | `POST /admin/v1/tenants` (with `admin` only), `PATCH /admin/v1/tenants/{t}`, `PUT /admin/v1/tenants/{t}/quota` |
+| `tenants:delete` | `DELETE /admin/v1/tenants/{t}`, after the delete hold |
+| `tenants:admins` | `POST /admin/v1/tenants/{t}/admins`; this route also needs an unscoped token, so the scope alone opens nothing yet |
+| `tenant-tokens` | `POST /admin/v1/tenants/{t}/tokens` |
+| `scrub` | `POST /admin/v1/caches/{c}/scrub` |
+| `usage` | `GET /admin/v1/usage` |
+| `health` | `GET /admin/v1/health` |
+| `tokens` | `GET, POST /admin/v1/operator-tokens`, `DELETE /admin/v1/operator-tokens/{id}` |
+| `audiences:write` | `POST /admin/v1/audiences/release` |
 
 | Route | Purpose |
 | --- | --- |
-| `GET, POST /admin/v1/tenants`; `PATCH /admin/v1/tenants/{t}` | List, create, suspend or resume. |
-| `DELETE /admin/v1/tenants/{t}` | 202 with no body. The tenant and all its caches are tombstoned in one transaction. From then on its tokens and sessions get 401, it is neither listed nor patchable, and a second DELETE gets 404. The GC teardown removes its caches' bytes and rows, then its own rows (policies, issuers, tokens, sessions, grants, users), after the grace. The name is freed once the teardown finishes. Usage ledger rows remain. |
-| `GET, POST /admin/v1/operator-tokens` | List operator tokens, without secrets (with `revoked_at`); or create one (`{"name": "…", "expires_in_days": n}`), returning the secret once. |
-| `DELETE /admin/v1/operator-tokens/{id}` | Revoke (204); the token gets 401 on its next call. Revoking the last token that is still valid is refused with 409 `reason: last_operator_token`, because `init` will not mint again once a token exists: mint a second token first. |
+| `GET /admin/v1/tenants`; `GET /admin/v1/tenants/{t}` | List the tenants, or read one. A tenant is `{"id", "name", "status", "hard_bytes", "egress_bytes", "rate", "burst", "created_at", "suspended_at"}`; `suspended_at` is when the tenant went from `active` to `suspended` (unix seconds), `null` while it is active. |
+| `POST /admin/v1/tenants` | Create a tenant: `{"name", "hard_bytes"?, "egress_bytes"?, "rate"?, "burst"?, "admin"?}`. The name is the natural key: the identical request again is a 200. Without `admin` it needs an unscoped token. With `"admin": {"issuer", "client_id", "id_token"}`, one transaction creates the tenant with its limits, registers the issuer (vetted as for the admins route, `custom` with `sub` as its id claim), makes (issuer, client id) the tenant's sign-in and binds the token's subject as the tenant's administrator. `id_token` must be signed by the issuer for exactly `client_id`, at most 10 minutes old and never used before (403 otherwise); a pair another tenant holds or reserved is 409 `audience_held`. A failure creates nothing. 201 with the tenant; the same request with the same `id_token` again is 200 with the same tenant; the same `id_token` for another name is 403; a name another request took is 409 `exists`. Any other field of `admin` is a 400. |
+| `PATCH /admin/v1/tenants/{t}` | `{"status": "active" \| "suspended"}`. Suspending an active tenant stamps `suspended_at` with the server's clock; suspending a suspended tenant keeps it; resuming clears it. |
+| `DELETE /admin/v1/tenants/{t}` | 202 with no body. The tenant and all its caches are tombstoned in one transaction. From then on its tokens and sessions get 401, it is neither listed nor patchable, and a second DELETE gets 404. The GC teardown removes its caches' bytes and rows, then its own rows (policies, issuers, tokens, sessions, grants, users), after the grace. The name is freed once the teardown finishes. Usage ledger rows remain. An unscoped token deletes at once. A scoped token deletes only a tenant `suspended` for at least 30 days by the server's clock; before that it gets 409 `reason: delete_hold` with `deletable_at` (`suspended_at` plus 30 days, `null` for an active tenant). |
+| `GET, POST /admin/v1/operator-tokens` | List operator tokens, without secrets (with `revoked_at` and `scopes`, `null` for an unscoped token); or create one (`{"name": "…", "expires_in_days": n, "scopes": ["…"]}`), returning the secret once. Without `scopes` the token is unscoped; an empty list or an unknown name is a 400. A scoped caller creates only a scoped token whose scopes it holds itself (403 otherwise). |
+| `DELETE /admin/v1/operator-tokens/{id}` | Revoke (204); the token gets 401 on its next call. Revoking the last token that is still valid is refused with 409 `reason: last_operator_token`, because `init` will not mint again once a token exists: mint a second token first. A scoped caller cannot revoke an unscoped token (403). |
 | `PUT /admin/v1/tenants/{t}/quota` | Live-byte quotas (soft and hard), monthly egress, rate. |
-| `POST /admin/v1/tenants/{t}/admins` | `{"issuer": "https://…", "subject": "…"}` makes that OIDC subject the tenant's administrator, with a tenant-wide `tenant:admin` grant. 201 `{"id": …}` when new, 200 with the same id when it already is, 409 if that subject exists with another role. An issuer not yet registered for the tenant is vetted (SSRF guard, operator allowlist; 400 if refused) and registered as `custom` with `sub` as its id claim. Operator tokens only; a tenant token gets 401. |
+| `POST /admin/v1/tenants/{t}/admins` | Unscoped tokens only (headless bootstrap and lockout recovery). `{"issuer": "https://…", "subject": "…"}` makes that OIDC subject the tenant's administrator, with a tenant-wide `tenant:admin` grant. `{"issuer", "client_id", "id_token"}` instead binds the token's subject and makes (issuer, client id) the tenant's sign-in, with the proof rules of tenant creation; the tenant's previous client id is released into the reservation. 201 `{"id": …}` when new, 200 with the same id when it already is, 409 if that subject exists with another role. An issuer not yet registered for the tenant is vetted (SSRF guard, operator allowlist; 400 if refused) and registered as `custom` with `sub` as its id claim. Operator tokens only; a tenant token gets 401. |
 | `POST /admin/v1/tenants/{t}/tokens` | Create a `tenant:admin` token for the tenant; the secret is returned once (`oxabl-cache-admin tenant bootstrap-admin` and `token create --tenant`). |
 | `GET /admin/v1/usage?month=2026-10&format=csv` | One row per tenant, cache and metric: `month,tenant,cache,metric,value`. |
 | `POST /admin/v1/caches/{c}/scrub` | Re-verify every pack of a cache now. |
 | `GET /admin/v1/health` | Store, metadata and GC leader status, with the same 2 s probe as `/readyz`. |
+| `POST /admin/v1/audiences/release` | The dispute route: `{"tenant", "issuer", "audience", "skip_reservation"}` takes an (issuer, audience) pair away from the tenant that holds it. 404 when no tenant holds the pair, 409 `holder_mismatch` when another tenant than `tenant` holds it, 409 `holder_active` when the holder is `active` (suspend it first). On success (204) the holder's issuer stops accepting the audience, a sign-in on the pair is cleared, and the pair stays reserved for 14 days for no tenant, or is free at once with `skip_reservation: true`. Every release is logged as an `audience_released` line with the operator token's id. |
 
 ## Byte formats
 
