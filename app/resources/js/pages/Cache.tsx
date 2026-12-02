@@ -1,9 +1,9 @@
 import { Link } from '@inertiajs/react';
 import CacheTomlPanel, { type CacheTomlView } from '../parts/CacheTomlPanel';
 import Facts from '../parts/Facts';
-import { formatBytes, formatInstant } from '../parts/format';
-import OwnerPanel from '../parts/OwnerPanel';
-import Panel, { Gated, NEEDS_CACHE_ADMIN, NEEDS_TENANT_ADMIN, type PanelState } from '../parts/Panel';
+import { formatBytes } from '../parts/format';
+import OwnerPanels, { type SignInView, type VaultView } from '../parts/OwnerPanels';
+import Panel, { Gated, NEEDS_TENANT_ADMIN, type PanelState } from '../parts/Panel';
 import TenantPanels, { type TenantPanelData } from '../parts/TenantPanels';
 import UsageMeter, { type Quota } from '../parts/UsageMeter';
 
@@ -19,22 +19,23 @@ interface Overview {
     store_kind: string;
     quota: Quota;
     now: number;
-}
-
-interface Vault {
-    version: number;
-    updated_at: number;
+    tenant_admin: boolean;
 }
 
 interface Props extends TenantPanelData {
     overview: PanelState<Overview>;
     cache_toml: PanelState<CacheTomlView> | null;
-    vault: PanelState<Vault | null> | null;
+    vault: PanelState<VaultView | null> | null;
     join_requests: PanelState<number> | null;
+    sign_in: PanelState<SignInView | null>;
+    reachable: string[];
 }
 
-/** Everything comes with the page, so no panel moves after the first paint. */
-export default function Cache({ overview, cache_toml, vault, join_requests, ...tenant }: Props) {
+/**
+ * Everything comes with the page, so no panel moves after the first paint. The join requests
+ * themselves never do: the owner module reads them once the owner key is unlocked.
+ */
+export default function Cache({ overview, cache_toml, vault, join_requests, sign_in, reachable, ...tenant }: Props) {
     return (
         <div className="flex flex-col gap-8">
             <p>
@@ -51,31 +52,17 @@ export default function Cache({ overview, cache_toml, vault, join_requests, ...t
                 <>
                     <h1>{overview.value.display_name}</h1>
                     <ConnectionPanel cache={overview.value} />
-                    <Panel id="owner-vault" title="Owner key">
-                        <Gated state={vault} needs={NEEDS_CACHE_ADMIN}>
-                            {(stored) =>
-                                stored === null ? (
-                                    <p className="notice">No owner key vault is stored for this cache yet.</p>
-                                ) : (
-                                    <p>
-                                        A sealed vault is stored: version {stored.version}, saved{' '}
-                                        {formatInstant(stored.updated_at)}.
-                                    </p>
-                                )
-                            }
-                        </Gated>
-                    </Panel>
-                    <Panel id="join-requests" title="Join requests" aside={<PendingBadge requests={join_requests} />}>
-                        <Gated state={join_requests} needs={NEEDS_CACHE_ADMIN}>
-                            {(count) => (
-                                <p className={count === 0 ? 'notice' : undefined}>
-                                    {count === 0
-                                        ? 'No join request is pending.'
-                                        : `${String(count)} join ${count === 1 ? 'request is' : 'requests are'} pending.`}
-                                </p>
-                            )}
-                        </Gated>
-                    </Panel>
+                    <OwnerPanels
+                        tenant={overview.value.tenant}
+                        cache={overview.value.id}
+                        tenantAdmin={overview.value.tenant_admin}
+                        rosterVersion={overview.value.roster_version}
+                        vault={vault}
+                        joinRequests={join_requests}
+                        signIn={sign_in}
+                        reachable={reachable}
+                        now={overview.value.now}
+                    />
                     <Panel id="config" title="Repository file: .oxabl/cache.toml">
                         <Gated
                             state={cache_toml}
@@ -88,26 +75,9 @@ export default function Cache({ overview, cache_toml, vault, join_requests, ...t
                         <QuotaFacts cache={overview.value} />
                     </Panel>
                     <TenantPanels data={tenant} now={overview.value.now} />
-                    <OwnerPanel />
                 </>
             )}
         </div>
-    );
-}
-
-function PendingBadge({ requests }: { requests: PanelState<number> | null }) {
-    if (requests?.status !== 'ready' || requests.value === 0) {
-        return null;
-    }
-
-    return (
-        <span
-            className="badge"
-            data-testid="pending-badge"
-            aria-label={`${String(requests.value)} pending join requests`}
-        >
-            {requests.value} pending
-        </span>
     );
 }
 

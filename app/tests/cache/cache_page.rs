@@ -4,7 +4,7 @@
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 
-use crate::pages::{answer, inertia_version, member_session, refusal, serve};
+use crate::pages::{answer, member_session, refusal, serve};
 use crate::recorded::{Recorded, SERVER, context};
 
 const TOKEN: &str = "oxs_member_session_of_the_page";
@@ -448,17 +448,12 @@ async fn a_401_from_any_call_drops_the_session(app: Application) {
     let _http = answer_all(&me_as(true, false), &rest)
         .with(&format!("{SERVER}/v1/tenant/users"), refusal(401, "unauthenticated"));
 
-    let refused = app
-        .get(address())
-        .with_session(member_session(TOKEN))
-        .header("x-inertia", "true")
-        .header("x-inertia-version", inertia_version(&app).await)
-        .await;
+    // An Inertia visit to the page is a full page load before any call, so the browser loads it.
+    let refused = app.get(address()).with_session(member_session(TOKEN)).await;
 
     refused
-        .assert_status(409)
-        .assert_header_contains("x-inertia-location", &format!("tenant={tenant}"))
-        .assert_header_contains("x-inertia-location", "reason=expired")
+        .assert_redirect_contains(&format!("tenant={tenant}"))
+        .assert_redirect_contains("reason=expired")
         .assert_session_missing("member");
 }
 

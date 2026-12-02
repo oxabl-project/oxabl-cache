@@ -14,7 +14,10 @@ pub use cache_toml::{CacheToml, Login};
 pub use client::{CacheClient, Limits};
 pub use error::{Error, Refusal};
 pub use ids::{CacheId, InvalidId, JoinRequestId, OwnerKey, SessionToken, TenantId};
-pub use owner::{JoinBatch, JoinDecision, JoinRequest, Roster, StoredVault, VaultWritten};
+pub use owner::{
+    JOIN_LIST_BYTES_MAX, JoinBatch, JoinDecision, JoinRequest, ROSTER_BYTES_MAX, Roster, StoredVault, VAULT_BYTES_MAX,
+    VaultWritten,
+};
 pub use protocol::{CacheInfo, CacheSummary, GRANTS_MAX, Grant, LoginConfig, Me, NewSession, Quota, Store};
 pub use tenant::{
     AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, NewSignIn, PolicyGrant, PrincipalGrant, SavedPolicy,

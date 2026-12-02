@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, policyTest, test } from './support/fixtures';
-import { openCache, signIn, signInAsAdmin, signInUrl } from './support/flows';
+import { openCache, panel, signIn, signInAsAdmin, signInUrl } from './support/flows';
+import { makeOwner, newOwnedCache } from './support/owner';
 
 const HEADERS = {
     'cross-origin-opener-policy': 'same-origin',
@@ -13,7 +14,8 @@ const DIRECTIVES = [
     /^style-src 'self' 'nonce-[\w-]+'$/,
     "img-src 'self' data:",
     "font-src 'self'",
-    // The sign-in pages add the tenant's identity provider and its token endpoint (checked below).
+    // The sign-in and cache pages add the tenant's identity provider and its token endpoint
+    // (checked below).
     /^connect-src 'self'( https:\/\/idp-\d+\.test https:\/\/idp-\d+\.test:8443)?$/,
     "worker-src 'self'",
     "frame-ancestors 'none'",
@@ -79,17 +81,38 @@ policyTest('every page carries the headers and the one nonce of its request', as
 });
 
 policyTest(
-    'the cache page carries the headers and its own nonce, and no origin but its own',
+    'the cache page carries the headers and its own nonce, and may reach the tenant’s identity provider',
     async ({ page, app, world }) => {
         await signIn(page, app, world);
 
         const first = await expectPolicy(page, `${app.origin}/caches/${world.caches['Monorepo main']}`);
-        const second = await expectPolicy(page, `${app.origin}/caches/${world.caches['Docs site']}`);
+        const response = await page.goto(`${app.origin}/caches/${world.caches['Docs site']}`);
+        const policy = expectLockedDown('/caches/…', response?.headers() ?? {});
 
-        expect(second, 'a new nonce for every request').not.toBe(first);
+        expect(nonceOf(policy), 'a new nonce for every request').not.toBe(first);
+        const issuer = new URL(world.idp.issuer).origin;
+        expect(policy, 'the issuer, its token endpoint and its key set, where an owner reads keys').toContain(
+            `connect-src 'self' ${issuer} ${world.idp.tokenOrigin};`,
+        );
         await expect(page.getByRole('heading', { name: 'Docs site', level: 1 })).toBeVisible();
     },
 );
+
+policyTest('a visit to a cache page from the caches page is a full page load', async ({ page, app, world }) => {
+    await signIn(page, app, world);
+    const documents: string[] = [];
+    page.on('response', (response) => {
+        if (response.request().resourceType() === 'document') {
+            documents.push(new URL(response.url()).pathname);
+        }
+    });
+
+    await openCache(page, 'Docs site');
+
+    expect(documents, 'the browser loaded the cache page as a document, with its own policy').toEqual([
+        `/caches/${world.caches['Docs site']}`,
+    ]);
+});
 
 policyTest('only the sign-in page may reach the identity provider', async ({ page, app, world }) => {
     const policyOf = async (path: string): Promise<string> =>
@@ -146,15 +169,18 @@ policyTest('a guest goes to the sign-in page without the owner module', async ({
 
     await expect(page).toHaveURL(signInUrl(app, world));
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Owner module' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Owner key' })).toHaveCount(0);
 });
 
 policyTest('the owner worker and its WebAssembly use the fixed static policy', async ({ page, app, world }) => {
-    await signIn(page, app, world);
-    await openCache(page);
+    const { cache } = await newOwnedCache(page, app, world);
+    const workers: string[] = [];
+    page.on('worker', (worker) => workers.push(worker.url()));
 
     // The fixture checks the worker response and every .wasm response it made.
-    await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
+    await makeOwner(page, app, cache);
+
+    expect(workers, 'the owner module started').toHaveLength(1);
 });
 
 policyTest('a member signs in, sees the quota meter and signs out', async ({ page, app, world }) => {
@@ -166,7 +192,7 @@ policyTest('a member signs in, sees the quota meter and signs out', async ({ pag
 
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Monorepo main', level: 1 })).toBeVisible();
-    await expect(page.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible();
+    await expect(panel(page, 'Owner key')).toBeVisible();
 
     await page.getByRole('button', { name: 'sign out' }).click();
     await expect(page.getByText('You are signed out.')).toBeVisible();

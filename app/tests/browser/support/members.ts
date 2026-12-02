@@ -20,22 +20,23 @@ export function newSubject(): string {
 /**
  * Signs in as a new member that holds `grants` besides what the world's access policy gives. A
  * session keeps the grants it was issued with, so the member signs in once to exist, is granted
- * the scopes, and signs in again.
+ * the scopes, and signs in again. `clientId` is the tenant's client id when a test changed it.
  */
 export async function signInWith(
     page: Page,
     app: RunningApp,
     world: World,
     grants: readonly MemberGrant[],
+    clientId?: string,
 ): Promise<string> {
     const subject = newSubject();
-    await world.idp.signInWith('echo', subject);
+    await world.idp.signInWith('echo', subject, clientId);
     await signIn(page, app, world);
     for (const grant of grants) {
         await world.grant(subject, grant.cache, grant.scopes);
     }
     await page.context().clearCookies();
-    await world.idp.signInWith('echo', subject);
+    await world.idp.signInWith('echo', subject, clientId);
     await signIn(page, app, world);
 
     return subject;

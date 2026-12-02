@@ -3,7 +3,8 @@ import { expect, policyTest } from './support/fixtures';
 import type { RunningApp } from './support/app';
 import type { World } from './support/world';
 import { openCache, signIn, signInAsAdmin, signInUrl } from './support/flows';
-import { signInWith } from './support/members';
+import { newSubject, signInWith } from './support/members';
+import { cachePage, makeOwner, newOwnedCache, requestRow, unlock } from './support/owner';
 
 const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
 const WEIGHTS = new Set(['400', '500']);
@@ -170,6 +171,30 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: Wo
         async (page, app) => {
             await page.goto(`${app.origin}/nothing-here`);
             await expect(page.getByText('404')).toBeVisible();
+        },
+    ],
+    [
+        'cache, as an owner checking a join request',
+        async (page, app, world) => {
+            const { cache } = await newOwnedCache(page, app, world);
+            const passphrase = await makeOwner(page, app, cache);
+            const dave = newSubject();
+            await world.fileJoinRequest(dave, cache);
+            await page.goto(cachePage(app, cache));
+            await unlock(page, passphrase);
+            await expect(requestRow(page, dave)).toContainText('verified');
+        },
+    ],
+    [
+        'cache, as an owner whose vault needs a re-pin',
+        async (page, app, world) => {
+            const { cache } = await newOwnedCache(page, app, world);
+            const passphrase = await makeOwner(page, app, cache);
+            await world.setClientId('3f2c1d4e-8a7b-4c6d-9e0f-1a2b3c4d5e6f');
+            await page.goto(cachePage(app, cache));
+            await unlock(page, passphrase);
+            await page.getByLabel('Client id from the identity provider').fill('another-client');
+            await expect(page.locator('[data-state=still-differs]')).toBeVisible();
         },
     ],
     [
