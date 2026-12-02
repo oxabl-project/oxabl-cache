@@ -17,7 +17,7 @@ publish = false
 name = "app"
 
 [dependencies]
-laravel-rust = { version = "0.1", features = ["database-postgres", "database-sqlite"] }
+laravel-rust = { version = "=0.1.2", features = ["database-postgres", "database-sqlite"] }
 oxabl-cache-core = { path = "../crates/oxabl-cache-core" }
 oxabl-cache-meta-sqlite = { path = "../crates/oxabl-cache-meta-sqlite" }
 oxabl-cache-store-fs = { path = "../crates/oxabl-cache-store-fs" }
