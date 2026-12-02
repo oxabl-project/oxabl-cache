@@ -157,7 +157,8 @@ jobs:
             ~/.cargo/git
             ~/.rustup/toolchains
             app/target
-          key: app-${{ runner.os }}-${{ hashFiles('app/Cargo.lock', 'app/rust-toolchain.toml', 'flake.lock') }}
+            target
+          key: app-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'app/Cargo.lock', 'app/rust-toolchain.toml', 'flake.lock') }}
           restore-keys: app-${{ runner.os }}-
       - uses: actions/cache@v4
         with:
@@ -173,16 +174,26 @@ jobs:
           nix develop --command createdb -h 127.0.0.1 -U postgres app
       - name: Install
         run: nix develop --command pnpm install --frozen-lockfile
+      - name: Owner cryptography to WebAssembly
+        run: nix develop --command pnpm run wasm
+      - name: Frontend lint and format
+        run: nix develop --command pnpm run check
+      - name: Frontend types
+        run: nix develop --command pnpm run types:check
+      - name: Build the frontend
+        run: nix develop --command pnpm run build
+      - name: The built frontend fits the Content-Security-Policy
+        run: nix develop --command pnpm run check:csp
       - name: Format
         run: nix develop --command cargo fmt --check
       - name: Clippy
         run: nix develop --command cargo clippy --all-targets --locked -- -D warnings
-      - name: Frontend lint, format and types
-        run: nix develop --command pnpm run check
-      - name: Build the frontend
-        run: nix develop --command pnpm run build
       - name: Test
         run: nix develop --command cargo test --locked
+      - name: Allow unprivileged user namespaces for the browser
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Browser tests
+        run: nix develop --command pnpm run test:browser
 
   deploy-artifacts:
     name: Deploy artifacts

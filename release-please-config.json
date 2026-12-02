@@ -148,6 +148,25 @@
         }
       ],
       "initial-version": "0.1.0"
+    },
+    "app": {
+      "release-type": "simple",
+      "package-name": "oxabl-cache-app",
+      "component": "oxabl-cache-app",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "/app/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value=='oxabl-cache-app')].version"
+        }
+      ],
+      "initial-version": "0.1.0"
     }
   }
 }

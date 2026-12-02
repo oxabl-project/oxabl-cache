@@ -20,18 +20,36 @@ pnpm install
 laravel dev            # the server, a queue worker and Vite; or pnpm run dev
 ```
 
-Every page response carries a strict Content-Security-Policy with a per-request nonce, `Cross-Origin-Opener-Policy` and `Referrer-Policy` (`src/http/middleware/page_lockdown.rs`). `CACHE_EXTRA_CONNECT_SRC` adds origins to `connect-src`. The owner worker (`resources/js/owner/`) loads the WebAssembly build of `oxabl-cache-web-crypto`; `pnpm run wasm` builds it into `resources/js/wasm/` and needs the nix dev shell (`nix develop`). `pnpm run test:browser` builds the binaries and runs the Playwright tests in `tests/browser/` with the nix Chromium (`OXABL_WEB_CHROMIUM`). They fail on any CSP or Trusted Types violation. Run `pnpm run wasm` and `pnpm run build` first.
+Every page response carries a strict Content-Security-Policy with a per-request nonce, `Cross-Origin-Opener-Policy` and `Referrer-Policy` (`src/http/middleware/page_lockdown.rs`). `CACHE_EXTRA_CONNECT_SRC` adds origins to `connect-src`. The owner worker (`resources/js/owner/`) loads the WebAssembly build of `oxabl-cache-web-crypto`; `pnpm run wasm` builds it into `resources/js/wasm/` and needs the nix dev shell (`nix develop`). `pnpm run test:browser` builds the binaries and runs the Playwright tests in `tests/browser/` with the nix Chromium (`OXABL_APP_CHROMIUM`). They fail on any CSP or Trusted Types violation. Run `pnpm run wasm` and `pnpm run build` first.
 
 The app is a client of the cache server. `src/cache/` holds the typed client of its `/v1` API, which takes the member's session token on each call, and the `.oxabl/cache.toml` renderer. `AppMode` (`src/config/mode.rs`) reads the environment at start: `CACHE_SERVER_URL` is the address the app calls, `CACHE_SERVER_PUBLIC_URL` (default: the same) the one written into `cache.toml`, `HOSTED` and `OPERATOR_CONSOLE` default to `false`, and `OXABL_OPERATOR_TOKEN` is optional and never printed. The client's tests replay answers recorded from a real server in `tests/fixtures/server/`; `scripts/record-server-fixtures.sh` records them again (inside `nix develop`, with user namespaces, as the e2e OIDC tests need).
 
 Checks, as CI runs them (the `app` job in `.github/workflows/ci.yml`):
 
 ```sh
+pnpm install --frozen-lockfile
+pnpm run wasm
+pnpm run check
+pnpm run types:check
+pnpm run build
+pnpm run check:csp
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
-pnpm run check
-pnpm run build
 cargo test --locked
+pnpm run test:browser
 ```
+
+## Image
+
+`deploy/app/Containerfile` builds the app into a `distroless/static` image: the WebAssembly bindings, the Vite build, and one static musl binary with `resources/views/` and `public/`. It runs as `65532:65532`, listens on `PORT` (default 3000) on every interface, IPv4 and IPv6, and answers `GET /up`. The context is the repository root, because the WebAssembly stage builds `crates/oxabl-cache-web-crypto`:
+
+```sh
+docker build -f deploy/app/Containerfile -t oxabl-cache-app .
+deploy/app/smoke.sh oxabl-cache-app
+```
+
+The image has no shell and no curl, so it has no `HEALTHCHECK`: point the platform's probe at `/up`. Configuration comes from the environment (`APP_KEY`, `APP_URL`, `DATABASE_URL`).
+
+`.github/workflows/image.yml` builds it on `app/**` and `deploy/app/**` changes and publishes it on a tag `oxabl-cache-app-v<version>`. The tag comes from release-please ([RELEASING.md](../RELEASING.md)). The pins in `package.json` and `Cargo.toml` (`laravel-rust = "=0.1.2"`) are exact on purpose: a framework upgrade is a commit of its own.
 
 [AGENTS.md](AGENTS.md) holds the conventions and the skills for agents.
