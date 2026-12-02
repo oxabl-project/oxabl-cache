@@ -39,7 +39,7 @@ pnpm run test:browser
 
 ## Image
 
-`deploy/app/Containerfile` builds the app into a `distroless/static` image: the WebAssembly bindings, the Vite build, and one static musl binary with `resources/views/` and `public/`. It runs as `65532:65532`, listens on `PORT` (default 3000) on every interface, IPv4 and IPv6, and answers `GET /up`. The context is the repository root, because the WebAssembly stage builds `crates/oxabl-cache-web-crypto`:
+`deploy/app/Containerfile` builds the app into a `distroless/static` image: the WebAssembly bindings, the Vite build, and one static musl binary with `resources/views/` and `public/`. It runs as `65532:65532`, listens on `PORT` (default 3000) on every interface, IPv4 and IPv6, and answers `GET /up`. The app reads `PORT` itself when `SERVER_PORT` is unset, and then listens on `::` unless `SERVER_HOST` is set; a `PORT` that is not a port stops it with status 2. The context is the repository root, because the WebAssembly stage builds `crates/oxabl-cache-web-crypto`:
 
 ```sh
 docker build -f deploy/app/Containerfile -t oxabl-cache-app .
