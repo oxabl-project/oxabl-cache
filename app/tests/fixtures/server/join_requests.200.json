@@ -2,13 +2,13 @@
   "body": {
     "requests": [
       {
-        "created_at": 1796185541,
+        "created_at": 1796223576,
         "decided_at": null,
         "descriptor": "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789",
-        "id": "j_210xyshk6expr4sgrp2tm63zsd",
+        "id": "j_5h1df3q4y6a7nfq09xxpbb2y91",
         "id_token": "recorded.id-token.placeholder",
         "label": "bob",
-        "principal": "p_7qfq1q480fpamr90xt6ppy4ts7",
+        "principal": "p_13a579xbacm86hq04c2acfe8bv",
         "state": "pending"
       }
     ]
@@ -17,6 +17,6 @@
     "content-type": "application/json"
   },
   "method": "GET",
-  "path": "/v1/caches/c_1tjkta3zezrf75n3np0tgcdxn1/join-requests",
+  "path": "/v1/caches/c_2rmt3gxtn1agbnypz3rdgsbvar/join-requests",
   "status": 200
 }

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::recorded::{Recorded, SERVER, cache_client, context, member, server};
-use app::cache::{Error, JoinDecision, Limits, NewAccessPolicy, PolicyGrant, SessionToken};
+use app::cache::{Error, JoinDecision, Limits, NewAccessPolicy, NewSignIn, PolicyGrant, SessionToken};
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -26,8 +26,10 @@ async fn sign_in_reads_the_login_config_and_exchanges_an_id_token(_app: Applicat
     let config = client.login_config(Some(&ctx.tenant)).await.expect("login config");
     assert_eq!(config.tenant, ctx.tenant);
     assert_eq!(config.issuer, ctx.issuer);
-    assert_eq!(config.client_id, format!("oxabl-cache:{}", ctx.tenant));
+    assert_eq!(config.client_id, ctx.client_id);
     assert_eq!(config.scopes, ["openid", "profile", "email"]);
+    assert_eq!(config.token_endpoint_origin.as_deref(), Some("https://idp.test"));
+    assert_eq!(config.jwks_uri_origin.as_deref(), Some("https://idp.test"));
     http.assert_sent(|request| {
         recorded.matches(request)
             && request.header("authorization").is_none()
@@ -190,6 +192,10 @@ async fn the_cache_page_reads_the_cache_and_the_tenants_lists(_app: Application)
     let issuers = client.issuers(&token).await.expect("issuers");
     assert_eq!(issuers[0].issuer, ctx.issuer);
     assert_eq!(issuers[0].shape, "custom");
+    assert_eq!(
+        issuers[0].audiences,
+        [ctx.client_id.clone(), format!("oxabl-cache:{}", ctx.tenant)]
+    );
     drop(http);
 
     let _http = Recorded::load("tenant_oidc_policies.200").serve();
@@ -360,24 +366,59 @@ async fn sign_in_settings_read_and_change_the_issuer(_app: Application) {
     let http = Recorded::load("sign_in.200").serve();
     let sign_in = client.sign_in(&token).await.expect("sign-in");
     assert_eq!(sign_in.issuer, ctx.issuer);
+    assert_eq!(sign_in.client_id, ctx.client_id);
     drop(http);
 
     let http = Recorded::load("sign_in.404").serve();
     assert!(client.sign_in(&token).await.expect_err("not set up").is_not_found());
     drop(http);
 
+    let pair = NewSignIn {
+        issuer: ctx.issuer.clone(),
+        client_id: ctx.client_id.clone(),
+        id_token: "proof.of-the.pair".into(),
+    };
     let recorded = Recorded::load("sign_in_set.204");
     let http = recorded.serve();
-    client.set_sign_in(&token, &ctx.issuer).await.expect("set");
-    http.assert_sent(|request| recorded.matches(request) && request.data() == json!({"issuer": ctx.issuer}));
+    client.set_sign_in(&token, &pair).await.expect("set");
+    http.assert_sent(|request| {
+        recorded.matches(request)
+            && sent_by_member(request, &token)
+            && request.data()
+                == json!({"issuer": ctx.issuer, "client_id": ctx.client_id, "id_token": "proof.of-the.pair"})
+    });
     drop(http);
+    assert!(
+        !format!("{pair:?}").contains("proof.of-the.pair"),
+        "the proof never prints"
+    );
 
     let http = Recorded::load("sign_in_set.400").serve();
+    let unregistered = NewSignIn {
+        issuer: "https://idp.test/unregistered".into(),
+        ..pair.clone()
+    };
     let refused = client
-        .set_sign_in(&token, "https://idp.test/unregistered")
+        .set_sign_in(&token, &unregistered)
         .await
         .expect_err("unregistered");
     assert_eq!(refused.status(), Some(400));
+    drop(http);
+
+    let http = Recorded::load("sign_in_set.403").serve();
+    let refused = client
+        .set_sign_in(&token, &pair)
+        .await
+        .expect_err("a proof of another key");
+    assert!(refused.is_forbidden(), "{refused:?}");
+    drop(http);
+
+    let http = Recorded::load("sign_in_set.409").serve();
+    let held = client
+        .set_sign_in(&token, &pair)
+        .await
+        .expect_err("a pair another tenant holds");
+    assert!(held.is_conflict("audience_held"), "{held:?}");
     drop(http);
 
     let recorded = Recorded::load("sign_in_clear.204");
@@ -525,6 +566,28 @@ async fn a_null_member_must_still_be_present(_app: Application) {
 
     assert!(
         matches!(&error, Error::Malformed(detail) if detail.contains("revoked_at")),
+        "{error:?}"
+    );
+}
+
+#[laravel::test]
+async fn login_config_origins_may_be_null_but_must_be_present(_app: Application) {
+    let client = cache_client();
+    let tenant = context().tenant;
+
+    let null = Recorded::load("login_config.200").with_body(|body| body["token_endpoint_origin"] = json!(null));
+    let http = null.serve();
+    let config = client.login_config(Some(&tenant)).await.expect("a null origin");
+    assert_eq!(config.token_endpoint_origin, None);
+    assert_eq!(config.jwks_uri_origin.as_deref(), Some("https://idp.test"));
+    drop(http);
+
+    let missing = Recorded::load("login_config.200")
+        .with_body(|body| drop(body.as_object_mut().expect("object").remove("jwks_uri_origin")));
+    let _http = missing.serve();
+    let error = client.login_config(Some(&tenant)).await.expect_err("a missing origin");
+    assert!(
+        matches!(&error, Error::Malformed(detail) if detail.contains("jwks_uri_origin")),
         "{error:?}"
     );
 }

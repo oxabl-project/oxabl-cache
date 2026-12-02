@@ -15,9 +15,9 @@ pub use client::{CacheClient, Limits};
 pub use error::{Error, Refusal};
 pub use ids::{CacheId, InvalidId, JoinRequestId, OwnerKey, SessionToken, TenantId};
 pub use owner::{JoinBatch, JoinDecision, JoinRequest, Roster, StoredVault, VaultWritten};
-pub use protocol::{CacheInfo, CacheSummary, Grant, LoginConfig, Me, NewSession, Quota, Store};
+pub use protocol::{CacheInfo, CacheSummary, GRANTS_MAX, Grant, LoginConfig, Me, NewSession, Quota, Store};
 pub use tenant::{
-    AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, PolicyGrant, PrincipalGrant, SavedPolicy,
+    AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, NewSignIn, PolicyGrant, PrincipalGrant, SavedPolicy,
     SignInIssuer, User, WorkloadPolicy,
 };
 

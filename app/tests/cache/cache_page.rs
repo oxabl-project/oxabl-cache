@@ -98,9 +98,10 @@ async fn an_owner_who_is_a_tenant_admin_sees_every_panel_in_one_page(app: Applic
         .equals("vault.value.version", 1)
         .equals("join_requests.value", 1)
         .has_count("tokens.value", 2)
-        .equals("tokens.value.0.name", "admin")
-        .equals("tokens.value.0.grants", "tenant:admin on every cache")
-        .equals("tokens.value.1.grants", "read, cache:admin on this cache")
+        .equals("tokens.value.0.name", "owner")
+        .equals("tokens.value.0.grants", "read, cache:admin on this cache")
+        .equals("tokens.value.1.name", "admin")
+        .equals("tokens.value.1.grants", "tenant:admin on every cache")
         .equals("users.value.0.label", "alice")
         .equals("users.value.0.access", "read, write:personal")
         .equals("grants.value.0.principal", "alice")
@@ -239,7 +240,11 @@ async fn a_token_or_policy_of_another_cache_is_not_on_the_page(app: Application)
         match recorded.path.as_str() {
             "/v1/tenant/tokens" => {
                 *recorded = recorded.clone().with_body(|body| {
-                    body["tokens"][1]["grants"][0]["cache"] = serde_json::json!(other);
+                    let owner = body["tokens"]
+                        .as_array_mut()
+                        .and_then(|tokens| tokens.iter_mut().find(|token| token["name"] == "owner"))
+                        .expect("the owner token");
+                    owner["grants"][0]["cache"] = serde_json::json!(other);
                 });
             }
             "/v1/tenant/oidc/policies" => {
@@ -289,13 +294,13 @@ async fn the_cache_toml_names_the_public_address_and_the_sign_in_pair(app: Appli
         .equals(
             "cache_toml.value.text",
             format!(
-                "server = \"{PUBLIC}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [\"{}\", \"{}\"]\nmin_roster_version = 1\n\n[login]\nissuer = \"{}\"\nclient_id = \"oxabl-cache:{}\"\n",
+                "server = \"{PUBLIC}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [\"{}\", \"{}\"]\nmin_roster_version = 1\n\n[login]\nissuer = \"{}\"\nclient_id = \"{}\"\n",
                 ctx.tenant,
                 ctx.cache,
                 key(0),
                 key(1),
                 ctx.issuer,
-                ctx.tenant,
+                ctx.client_id,
             ),
         )
         .equals("cache_toml.value.roster_pending", true);

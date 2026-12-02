@@ -3,7 +3,7 @@
     "error": {
       "code": "not_found",
       "message": "not found",
-      "request_id": "61txenhnsq4s90598nn74azf9t",
+      "request_id": "5gjbyehx7b1prber39c3sb1kxt",
       "retryable": false
     }
   },
@@ -11,6 +11,6 @@
     "content-type": "application/json"
   },
   "method": "GET",
-  "path": "/v1/caches/c_1tjkta3zezrf75n3np0tgcdxn1/vault",
+  "path": "/v1/caches/c_2rmt3gxtn1agbnypz3rdgsbvar/vault",
   "status": 404
 }

@@ -13,6 +13,8 @@ const START_TIMEOUT_MS = 20_000;
 /** The addresses `scripts/in-netns.sh` adds to the loopback: one for each worker. */
 const FIRST_HOST = 10;
 const LAST_HOST = 25;
+/** The port of the provider's second origin, where its token endpoint is. */
+const TOKEN_PORT = 8443;
 
 /** The caches every world's tenant has, in the order the server lists them. */
 export const CACHE_NAMES = ['Docs site', 'Monorepo main'] as const;
@@ -25,8 +27,13 @@ export type NonceBehaviour = 'echo' | 'wrong';
 export interface IdentityProvider {
     readonly issuer: string;
     readonly name: string;
-    /** Who the provider signs in next, and with which nonce. */
-    readonly signInWith: (nonce: NonceBehaviour, subject?: string) => Promise<void>;
+    /** The origin of the token endpoint: a second origin, as some real providers have. */
+    readonly tokenOrigin: string;
+    /**
+     * Who the provider signs in next, with which nonce, for which client id (the tenant's default
+     * one when it is left out).
+     */
+    readonly signInWith: (nonce: NonceBehaviour, subject?: string, clientId?: string) => Promise<void>;
     /** The query strings of the authorization requests the browser sent. */
     readonly authorizations: () => Promise<URLSearchParams[]>;
 }
@@ -35,6 +42,12 @@ export interface IdentityProvider {
 export interface World {
     readonly server: string;
     readonly tenant: string;
+    /** The tenant's default audience, the client id of its sign-in when the world starts. */
+    readonly defaultClientId: string;
+    /** Sets the tenant's sign-in pair back to the default client id when a test changed it. */
+    readonly restoreSignIn: () => Promise<void>;
+    /** Gives a member tenant-wide `tenant:admin`; it holds it from its next sign-in. */
+    readonly grantTenantAdmin: (subject: string) => Promise<void>;
     readonly caches: Readonly<Record<CacheName, string>>;
     readonly idp: IdentityProvider;
     /** A call to the server's `/v1` API with the tenant admin's token, which no member of the world holds. */
@@ -110,12 +123,28 @@ async function startProvider(dir: string, name: string, address: string) {
     return { world, ready, ask };
 }
 
+/** The discovery document with its token endpoint moved to the provider's second origin. */
+function withTokenOnSecondOrigin(body: Buffer, name: string): Buffer {
+    const document = JSON.parse(body.toString('utf8')) as Record<string, unknown>;
+    const token = document['token_endpoint'];
+    if (typeof token === 'string') {
+        const moved = new URL(token);
+        moved.port = String(TOKEN_PORT);
+        if (moved.hostname !== name) {
+            throw new Error(`a token endpoint on an unexpected host: ${token}`);
+        }
+        document['token_endpoint'] = moved.toString();
+    }
+    return Buffer.from(JSON.stringify(document));
+}
+
 /**
- * The provider's address for browsers and the cache server: TLS on 443, forwarding to the
- * provider and adding the CORS header a real provider sends, which the fake one of tests/e2e does
- * not need for the CLI.
+ * The provider's addresses for browsers and the cache server: TLS on 443 and on the second
+ * origin's port, forwarding to the provider and adding the CORS header a real provider sends,
+ * which the fake one of tests/e2e does not need for the CLI. The discovery document names the
+ * second origin as the token endpoint's.
  */
-async function startCorsFront(ready: Ready, name: string, address: string): Promise<Server> {
+async function startCorsFront(ready: Ready, name: string, address: string, listen: number): Promise<Server> {
     const [host, port] = ready.idp.split(':');
     const ca = readFileSync(ready.ca_file);
     const front = createServer(
@@ -141,11 +170,20 @@ async function startCorsFront(ready: Ready, name: string, address: string): Prom
                         headers,
                     },
                     (answer) => {
-                        outgoing.writeHead(answer.statusCode ?? 502, {
-                            ...answer.headers,
-                            'access-control-allow-origin': '*',
+                        const status = answer.statusCode ?? 502;
+                        const cors = { ...answer.headers, 'access-control-allow-origin': '*' };
+                        if (!(incoming.url ?? '').endsWith('/.well-known/openid-configuration') || status !== 200) {
+                            outgoing.writeHead(status, cors);
+                            answer.pipe(outgoing);
+                            return;
+                        }
+                        const parts: Buffer[] = [];
+                        answer.on('data', (chunk: Buffer) => parts.push(chunk));
+                        answer.on('end', () => {
+                            const document = withTokenOnSecondOrigin(Buffer.concat(parts), name);
+                            outgoing.writeHead(status, { ...cors, 'content-length': String(document.length) });
+                            outgoing.end(document);
                         });
-                        answer.pipe(outgoing);
                     },
                 );
                 upstream.on('error', () => outgoing.writeHead(502).end());
@@ -153,7 +191,7 @@ async function startCorsFront(ready: Ready, name: string, address: string): Prom
             });
         },
     );
-    await new Promise<void>((resolve) => front.listen(443, address, resolve));
+    await new Promise<void>((resolve) => front.listen(listen, address, resolve));
     return front;
 }
 
@@ -215,13 +253,23 @@ async function call(origin: string, token: string, method: string, route: string
     return text === '' ? null : (JSON.parse(text) as unknown);
 }
 
+type Ask = (command: unknown) => Promise<unknown>;
+
+/** `PUT /v1/tenant/sign-in` with a fresh proof of the pair from the provider. */
+async function setSignIn(listening: Listening, admin: string, issuer: string, clientId: string, ask: Ask) {
+    const proof = (await ask({ proof: { client_id: clientId } })) as { id_token?: string };
+    if (proof.id_token === undefined) {
+        throw new Error(`the identity provider made no proof: ${JSON.stringify(proof)}`);
+    }
+    await call(listening.public, admin, 'PUT', '/v1/tenant/sign-in', {
+        issuer,
+        client_id: clientId,
+        id_token: proof.id_token,
+    });
+}
+
 /** A tenant whose members sign in through the provider and read both caches by an access policy. */
-async function makeTenant(
-    listening: Listening,
-    operator: string,
-    issuer: string,
-    ask: (command: unknown) => Promise<unknown>,
-) {
+async function makeTenant(listening: Listening, operator: string, issuer: string, ask: Ask) {
     const created = (await call(listening.admin, operator, 'POST', '/admin/v1/tenants', { name: 'acme' })) as {
         id: string;
     };
@@ -239,18 +287,20 @@ async function makeTenant(
         })) as { id: string };
         caches[name] = cache.id;
     }
+    // The provider names its token endpoint only once it has a code grant, and the server keeps
+    // the discovery document it reads first for an hour: set the grant up before the server reads it.
+    const grant = (await ask({ sign_in: { client_id: `oxabl-cache:${tenant}`, nonce: 'echo', subject: 'ada' } })) as {
+        ok?: boolean;
+    };
+    if (grant.ok !== true) {
+        throw new Error(`the identity provider refused the sign-in set-up: ${JSON.stringify(grant)}`);
+    }
     await call(listening.public, admin, 'POST', '/v1/tenant/oidc/issuers', {
         issuer,
         shape: 'custom',
         id_claims: ['sub'],
     });
-    const clientId = `oxabl-cache:${tenant}`;
-    const proof = (await ask({ mint: { client_id: clientId } })) as { id_token: string };
-    await call(listening.public, admin, 'PUT', '/v1/tenant/sign-in', {
-        issuer,
-        client_id: clientId,
-        id_token: proof.id_token,
-    });
+    await setSignIn(listening, admin, issuer, `oxabl-cache:${tenant}`, ask);
     await call(listening.public, admin, 'POST', '/v1/tenant/access-policies', {
         name: 'readers',
         issuer,
@@ -277,19 +327,25 @@ export async function startWorld(parallelIndex: number): Promise<World> {
     const name = `idp-${String(parallelIndex)}.test`;
     const dir = mkdtempSync(path.join(tmpdir(), 'oxabl-world-'));
     const provider = await startProvider(dir, name, address);
-    const front = await startCorsFront(provider.ready, name, address);
+    const fronts = [
+        await startCorsFront(provider.ready, name, address, 443),
+        await startCorsFront(provider.ready, name, address, TOKEN_PORT),
+    ];
     const started = await startServer(dir, provider.ready);
     const stopAll = async (): Promise<void> => {
         started.server.kill('SIGTERM');
         provider.world.stdin.end();
-        front.close();
+        for (const front of fronts) {
+            front.close();
+        }
         await Promise.all([exited(started.server), exited(provider.world)]);
         rmSync(dir, { recursive: true, force: true });
     };
     try {
-        const made = await makeTenant(started.listening, started.operator, provider.ready.issuer, provider.ask);
-        const signInWith = async (nonce: NonceBehaviour, subject = 'ada'): Promise<void> => {
-            const command = { sign_in: { client_id: made.clientId, nonce, subject } };
+        const issuer = provider.ready.issuer;
+        const made = await makeTenant(started.listening, started.operator, issuer, provider.ask);
+        const signInWith = async (nonce: NonceBehaviour, subject = 'ada', client = made.clientId): Promise<void> => {
+            const command = { sign_in: { client_id: client, nonce, subject } };
             const answer = (await provider.ask(command)) as { ok?: boolean };
             if (answer.ok !== true) {
                 throw new Error(`the identity provider refused the sign-in set-up: ${JSON.stringify(answer)}`);
@@ -310,10 +366,27 @@ export async function startWorld(parallelIndex: number): Promise<World> {
         return {
             server: started.listening.public,
             tenant: made.tenant,
+            defaultClientId: made.clientId,
+            restoreSignIn: async () => {
+                const current = (await call(started.listening.public, made.admin, 'GET', '/v1/tenant/sign-in')) as {
+                    client_id: string;
+                };
+                if (current.client_id !== made.clientId) {
+                    await setSignIn(started.listening, made.admin, issuer, made.clientId, provider.ask);
+                }
+            },
+            grantTenantAdmin: async (subject) => {
+                await call(started.listening.public, made.admin, 'PUT', '/v1/tenant/grants', {
+                    principal: (await userOf(subject)).id,
+                    cache: null,
+                    scopes: ['tenant:admin'],
+                });
+            },
             caches: made.caches as World['caches'],
             idp: {
-                issuer: provider.ready.issuer,
+                issuer,
                 name,
+                tokenOrigin: `https://${name}:${String(TOKEN_PORT)}`,
                 signInWith,
                 authorizations: async () => {
                     const answer = (await provider.ask({ authorizations: true })) as { authorizations: string[] };
@@ -330,14 +403,12 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                 });
             },
             disableMember: async (subject) => {
-                const listed = (await call(started.listening.public, made.admin, 'GET', '/v1/tenant/users')) as {
-                    users: { id: string; subject: string }[];
-                };
-                const user = listed.users.find((candidate) => candidate.subject === subject);
-                if (user === undefined) {
-                    throw new Error(`no member ${subject}`);
-                }
-                await call(started.listening.public, made.admin, 'DELETE', `/v1/tenant/users/${user.id}`);
+                await call(
+                    started.listening.public,
+                    made.admin,
+                    'DELETE',
+                    `/v1/tenant/users/${(await userOf(subject)).id}`,
+                );
             },
             setUsage: (cache, usage) => {
                 const database = new DatabaseSync(metadata);

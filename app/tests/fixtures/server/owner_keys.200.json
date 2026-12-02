@@ -2,13 +2,13 @@
   "body": {
     "owner_keys": [
       "0707070707070707070707070707070707070707070707070707070707070707",
-      "6a290353ac6f781ca38ba6144bb6c045c75ea36587ba28ecb4c252f80f9e20a8"
+      "66d13c472d76f002701d53e0e10147d91b2c2f97595e0d2436d955979c6709fe"
     ]
   },
   "headers": {
     "content-type": "application/json"
   },
   "method": "GET",
-  "path": "/v1/tenant/caches/c_1tjkta3zezrf75n3np0tgcdxn1/owner-keys",
+  "path": "/v1/tenant/caches/c_2rmt3gxtn1agbnypz3rdgsbvar/owner-keys",
   "status": 200
 }

@@ -8,11 +8,9 @@ use serde_json::json;
 
 use crate::cache::{CacheClient, LoginConfig, TenantId};
 use crate::http::member::Member;
-use crate::http::sign_in::{PENDING, Pending, with_connect_src};
+use crate::http::sign_in::{PENDING, PENDING_SECONDS, Pending, login_origins, with_connect_src};
 
-/// How long the browser has to come back from the identity provider.
-const PENDING_SECONDS: i64 = 10 * 60;
-const RANDOM_CHARS: usize = 32;
+pub const RANDOM_CHARS: usize = 32;
 
 #[laravel::query]
 pub struct SignInQuery {
@@ -47,23 +45,28 @@ pub async fn show(
         Some(Ok(tenant)) => Some(tenant),
         Some(Err(_)) => {
             let detail = "The tenant in the address is not a tenant id.";
-            return Ok(page(State::Failed, None, reason, Some(detail), None));
+            return Ok(page(State::Failed, None, reason, Some(detail), Vec::new()));
         }
     };
 
     let response = match client.login_config(tenant.as_ref()).await {
         Ok(config) => {
-            let issuer = issuer_origin(&config.issuer);
-            return Ok(page(State::Ready, tenant.as_ref(), reason, None, issuer.as_deref()));
+            return Ok(page(
+                State::Ready,
+                tenant.as_ref(),
+                reason,
+                None,
+                login_origins(&config),
+            ));
         }
-        Err(error) if error.is_not_found() => page(State::NotSetUp, tenant.as_ref(), reason, None, None),
+        Err(error) if error.is_not_found() => page(State::NotSetUp, tenant.as_ref(), reason, None, Vec::new()),
         Err(error) if error.status() == Some(400) && tenant.is_none() => {
-            page(State::TenantNeeded, None, reason, None, None)
+            page(State::TenantNeeded, None, reason, None, Vec::new())
         }
         Err(error) => {
             tracing::warn!(%error, "the login configuration could not be read");
             let detail = "The cache server could not say how to sign in.";
-            page(State::Failed, tenant.as_ref(), reason, Some(detail), None)
+            page(State::Failed, tenant.as_ref(), reason, Some(detail), Vec::new())
         }
     };
 
@@ -75,14 +78,14 @@ fn page(
     tenant: Option<&TenantId>,
     reason: Option<String>,
     detail: Option<&str>,
-    issuer_origin: Option<&str>,
+    connect_src: Vec<String>,
 ) -> Response {
     let page = inertia::render(
         "SignIn",
         props! { state => state, tenant => tenant, reason => reason, detail => detail },
     );
 
-    with_connect_src(Response::new(page), issuer_origin)
+    with_connect_src(Response::new(page), connect_src)
 }
 
 #[laravel::input]
@@ -137,6 +140,7 @@ pub async fn store(
         tenant_in_address,
         issuer: config.issuer.clone(),
         client_id: config.client_id.clone(),
+        connect_src: login_origins(&config),
         expires_at: laravel::now().timestamp().as_second() + PENDING_SECONDS,
     };
     session.put(PENDING, &pending);
@@ -154,13 +158,4 @@ pub async fn store(
 /// A refusal the sign-in script shows as it is.
 pub fn refusal(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "message": message }))).into_response()
-}
-
-/// The origin of an issuer, for the page's `connect-src`: https, or http on this computer.
-pub fn issuer_origin(issuer: &str) -> Option<String> {
-    let url = laravel::http::client::reqwest::Url::parse(issuer).ok()?;
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    let allowed = url.scheme() == "https" || (url.scheme() == "http" && loopback);
-
-    allowed.then(|| url.origin().ascii_serialization())
 }

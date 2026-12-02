@@ -17,6 +17,8 @@ export interface AuthorizationRequest {
     readonly state: string;
     readonly nonce: string;
     readonly challenge: string;
+    /** `login` makes the provider ask the person to sign in again, as a check of a new pair needs. */
+    readonly prompt?: 'login';
 }
 
 export function base64UrlEncode(bytes: Uint8Array): string {
@@ -125,6 +127,9 @@ export function authorizationUrl(request: AuthorizationRequest): string {
     url.searchParams.set('nonce', request.nonce);
     url.searchParams.set('code_challenge', request.challenge);
     url.searchParams.set('code_challenge_method', 'S256');
+    if (request.prompt !== undefined) {
+        url.searchParams.set('prompt', request.prompt);
+    }
     return url.toString();
 }
 

@@ -9,6 +9,8 @@
 //! - `{"sign_in": {"client_id": "…", "nonce": "echo" | "wrong", "subject": "…"}}` signs the
 //!   subject (`ada` when it is left out) in for that client, with the nonce the browser sent or
 //!   with a forged one.
+//! - `{"proof": {"client_id": "…"}}` answers `{"id_token": "…"}`: a fresh ID token of the issuer
+//!   for that client id, with a `jti` of its own, as a tenant admin's sign-in change needs.
 //! - `{"authorizations": true}` lists the query strings of the authorization requests.
 //!
 //! It stops when stdin closes.
@@ -25,6 +27,7 @@ use oxabl_cache_e2e::idp::code::CodeLogin;
 use oxabl_cache_e2e::idp::keys::{Alg, SigningKey};
 use oxabl_cache_e2e::idp::server::Idp;
 use oxabl_cache_e2e::idp::tokens;
+use oxabl_cache_e2e::random;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -81,6 +84,16 @@ fn sign_in(idp: &Idp, key: &Arc<SigningKey>, command: &Value) -> Value {
     json!({"ok": true})
 }
 
+/// A fresh ID token of `issuer` for the client id, which `PUT /v1/tenant/sign-in` takes as proof.
+fn proof(issuer: &str, key: &SigningKey, command: &Value) -> Value {
+    let Some(client_id) = command["client_id"].as_str() else {
+        return json!({"error": "proof needs a client_id"});
+    };
+    let mut claims = tokens::generic(issuer, client_id, "world-admin");
+    claims["jti"] = json!(random::hex(16));
+    json!({"id_token": tokens::sign(key, &claims)})
+}
+
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
     let mut arguments = std::env::args().skip(1);
@@ -103,10 +116,11 @@ async fn main() {
     let signing = Arc::new(SigningKey::generate(Alg::Es256, "people-1"));
     idp.publish(ISSUER_PATH, vec![Arc::clone(&signing)]);
 
+    let issuer = format!("https://{name}{ISSUER_PATH}");
     println!(
         "{}",
         json!({"ready": {
-            "issuer": format!("https://{name}{ISSUER_PATH}"),
+            "issuer": issuer,
             "dns": dns.addr.to_string(),
             "idp": idp_address.to_string(),
             "ca_file": ca_file,
@@ -120,14 +134,10 @@ async fn main() {
         let command: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         let answer = if command.get("sign_in").is_some() {
             sign_in(&idp, &signing, &command["sign_in"])
+        } else if command.get("proof").is_some() {
+            proof(&issuer, &signing, &command["proof"])
         } else if command.get("authorizations").is_some() {
             json!({"authorizations": idp.authorizations(ISSUER_PATH)})
-        } else if let Some(mint) = command.get("mint") {
-            let client_id = mint["client_id"].as_str().unwrap_or_default();
-            let mut claims = tokens::generic(&format!("https://{name}{ISSUER_PATH}"), client_id, "proof");
-            claims["iat"] = json!(tokens::now());
-            claims["jti"] = json!(format!("proof-{}", tokens::now()));
-            json!({"id_token": tokens::sign(&signing, &claims)})
         } else {
             json!({"error": format!("unknown command {line}")})
         };

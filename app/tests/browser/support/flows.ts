@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { RunningApp } from './app';
 import type { CacheName, World } from './world';
@@ -29,4 +30,20 @@ export async function openCache(page: Page, name: CacheName = 'Monorepo main'): 
 /** One titled section of the cache page. */
 export function panel(page: Page, title: string): Locator {
     return page.getByRole('region', { name: title, exact: true });
+}
+
+/**
+ * Signs a new member in, makes it a tenant admin and signs it in again, so its session holds
+ * `tenant:admin`. Returns its subject.
+ */
+export async function signInAsAdmin(page: Page, app: RunningApp, world: World): Promise<string> {
+    const subject = `admin-${randomBytes(6).toString('hex')}`;
+    await world.idp.signInWith('echo', subject);
+    await signIn(page, app, world);
+    await world.grantTenantAdmin(subject);
+    await page.getByRole('button', { name: 'sign out' }).click();
+    await expect(page.getByText('You are signed out.')).toBeVisible();
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('link', { name: 'Sign-in settings' })).toBeVisible();
+    return subject;
 }

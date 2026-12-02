@@ -12,8 +12,8 @@ use super::ids::{CacheId, JoinRequestId, OwnerKey, SessionToken, TenantId};
 use super::owner::{JoinBatch, JoinDecision, ROSTER_BYTES_MAX, Roster, StoredVault, VaultWritten, etag_version};
 use super::protocol::{CacheInfo, LoginConfig, Me, NewSession};
 use super::tenant::{
-    AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, PrincipalGrant, SavedPolicy, SignInIssuer, User,
-    WorkloadPolicy,
+    AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, NewSignIn, PrincipalGrant, SavedPolicy, SignInIssuer,
+    User, WorkloadPolicy,
 };
 use crate::config::mode::ServerUrl;
 
@@ -144,10 +144,12 @@ impl CacheClient {
             .await
     }
 
-    pub async fn set_sign_in(&self, token: &SessionToken, issuer: &str) -> Result<(), Error> {
+    /// Sets the pair people sign in with. A pair another tenant holds or has reserved answers
+    /// 409 `audience_held`; a proof the server does not accept answers 403.
+    pub async fn set_sign_in(&self, token: &SessionToken, sign_in: &NewSignIn) -> Result<(), Error> {
         let request = self.request(Method::PUT, "/v1/tenant/sign-in", Some(token));
 
-        self.empty(request.json(json!({ "issuer": issuer }))).await
+        self.empty(request.json(sign_in)).await
     }
 
     pub async fn clear_sign_in(&self, token: &SessionToken) -> Result<(), Error> {

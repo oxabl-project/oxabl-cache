@@ -8,4 +8,5 @@ mod client;
 mod pages;
 mod recorded;
 mod sign_in;
+mod sign_in_settings;
 mod sign_out;

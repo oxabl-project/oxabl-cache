@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, policyTest } from './support/fixtures';
 import type { RunningApp } from './support/app';
 import type { World } from './support/world';
-import { openCache, signIn, signInUrl } from './support/flows';
+import { openCache, signIn, signInAsAdmin, signInUrl } from './support/flows';
 import { signInWith } from './support/members';
 
 const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
@@ -155,6 +155,14 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: Wo
         async (page, app, world) => {
             await signIn(page, app, world);
             await openCache(page);
+        },
+    ],
+    [
+        'sign-in settings',
+        async (page, app, world) => {
+            await signInAsAdmin(page, app, world);
+            await page.goto(`${app.origin}/settings/sign-in`);
+            await expect(page.getByRole('button', { name: 'Add policy' })).toBeVisible();
         },
     ],
     [

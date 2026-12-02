@@ -69,7 +69,10 @@ interface WorkerFixtures {
 }
 
 interface TestFixtures {
-    /** The identity provider signs in with the nonce the browser sent, unless a test says otherwise. */
+    /**
+     * After each test, the tenant signs in with its default client id again, and the identity
+     * provider signs in with the nonce the browser sent, unless a test says otherwise.
+     */
     idpReset: void;
 }
 
@@ -93,6 +96,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     idpReset: [
         async ({ world }, use) => {
             await use();
+            await world.restoreSignIn();
             await world.idp.signInWith('echo');
         },
         { auto: true },

@@ -76,6 +76,8 @@ pub struct Context {
     pub tenant: TenantId,
     pub cache: CacheId,
     pub issuer: String,
+    /// The client id of the tenant's sign-in pair.
+    pub client_id: String,
     pub join_request: JoinRequestId,
 }
 
