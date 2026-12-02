@@ -1,0 +1,11 @@
+{
+  "body": {
+    "name": "readers"
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/v1/tenant/access-policies",
+  "status": 201
+}

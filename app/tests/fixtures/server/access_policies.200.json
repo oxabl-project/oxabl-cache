@@ -1,0 +1,26 @@
+{
+  "body": {
+    "policies": [
+      {
+        "claim": "groups",
+        "created_at": 1796185541,
+        "grants": [
+          {
+            "cache": "c_1tjkta3zezrf75n3np0tgcdxn1",
+            "scopes": [
+              "read"
+            ]
+          }
+        ],
+        "issuer": "https://idp.test/people",
+        "name": "readers"
+      }
+    ]
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/access-policies",
+  "status": 200
+}

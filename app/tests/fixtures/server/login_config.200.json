@@ -1,0 +1,18 @@
+{
+  "body": {
+    "client_id": "oxabl-cache:t_24v6bqgxxp16ssp8syykx2h45x",
+    "issuer": "https://idp.test/people",
+    "scopes": [
+      "openid",
+      "profile",
+      "email"
+    ],
+    "tenant": "t_24v6bqgxxp16ssp8syykx2h45x"
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/auth/login-config?tenant=t_24v6bqgxxp16ssp8syykx2h45x",
+  "status": 200
+}

@@ -1,0 +1,22 @@
+{
+  "body": {
+    "issuers": [
+      {
+        "created_at": 1796185541,
+        "id_claims": [
+          [
+            "sub"
+          ]
+        ],
+        "issuer": "https://idp.test/people",
+        "shape": "custom"
+      }
+    ]
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/oidc/issuers",
+  "status": 200
+}

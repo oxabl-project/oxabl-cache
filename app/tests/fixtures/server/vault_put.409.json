@@ -1,0 +1,17 @@
+{
+  "body": {
+    "error": {
+      "code": "conflict",
+      "message": "the vault is at version 1",
+      "reason": "vault_version",
+      "request_id": "1wky2f7gek2ny2hvcacn6nrz9b",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/caches/c_1tjkta3zezrf75n3np0tgcdxn1/vault",
+  "status": 409
+}

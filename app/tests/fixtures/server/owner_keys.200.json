@@ -1,0 +1,14 @@
+{
+  "body": {
+    "owner_keys": [
+      "0707070707070707070707070707070707070707070707070707070707070707",
+      "6a290353ac6f781ca38ba6144bb6c045c75ea36587ba28ecb4c252f80f9e20a8"
+    ]
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/caches/c_1tjkta3zezrf75n3np0tgcdxn1/owner-keys",
+  "status": 200
+}
