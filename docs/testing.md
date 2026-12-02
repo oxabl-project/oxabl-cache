@@ -134,7 +134,10 @@ and the storage attacks below use it, so it also checks the spec.
   namespace (`netns::enter`). The launcher configures the namespace as root, then
   runs the test as the invoking uid (`unshare --user --map-user`, with
   `ip_unprivileged_port_start=0` so the IdP can bind 443), because Postgres refuses
-  to run as root. Ubuntu 24.04 runners restrict unprivileged user namespaces
+  to run as root. The test inside the namespace gets no proxy variables
+  (`HTTPS_PROXY`, `ALL_PROXY` and the others): a proxy outside the namespace cannot
+  be reached from inside it, so the command line would fail every request to the
+  IdP. Ubuntu 24.04 runners restrict unprivileged user namespaces
   through AppArmor, so CI lifts that restriction before the tests. The IdP
   listens at `10.99.0.10:443`, the only allowed range, with a
   test CA the server trusts. **Decoy listeners** sit on every address that must stay
