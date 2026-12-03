@@ -8,11 +8,11 @@ use oxabl_cache_e2e::netns;
 use serde_json::{Value, json};
 
 const ISSUER: &str = "https://idp.test/people";
-const DEVICE: &str = "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789";
+pub(crate) const DEVICE: &str = "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789";
 const OTHER_DEVICE: &str = "oxabl-cache-member-1zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
 
 /// The documented nonce: hex BLAKE3 of the domain, the cache id's 16 bytes and the descriptor.
-fn nonce(cache: &str, descriptor: &str) -> String {
+pub(crate) fn nonce(cache: &str, descriptor: &str) -> String {
     let body = cache.strip_prefix("c_").expect("a cache id");
     let bytes = base32_decode(body);
     let mut hasher = blake3::Hasher::new();
@@ -40,15 +40,19 @@ fn base32_decode(text: &str) -> Vec<u8> {
         .collect()
 }
 
-struct Joining {
-    env: Env,
+pub(crate) struct Joining {
+    pub(crate) env: Env,
     signing: std::sync::Arc<oxabl_cache_e2e::idp::keys::SigningKey>,
     owner: String,
 }
 
 impl Joining {
     async fn start() -> Self {
-        let env = Env::start().await;
+        Self::on(Env::start().await).await
+    }
+
+    /// The readers' issuer and policy, and an owner token, on `env`.
+    pub(crate) async fn on(env: Env) -> Self {
         let signing = key(Alg::Es256, "people-1");
         env.idp.publish("/people", vec![signing.clone()]);
         assert_eq!(env.register(ISSUER, "custom", &["sub"]).await.status, 201);
@@ -83,7 +87,7 @@ impl Joining {
         }
     }
 
-    fn id_token(&self, subject: &str, nonce: Option<&str>) -> String {
+    pub(crate) fn id_token(&self, subject: &str, nonce: Option<&str>) -> String {
         let mut claims = tokens::generic(ISSUER, &self.env.tenant.audience(), subject);
         let object = claims.as_object_mut().expect("object");
         object.insert("groups".into(), json!(["/oxabl-readers"]));
@@ -94,13 +98,13 @@ impl Joining {
         tokens::sign(&self.signing, &claims)
     }
 
-    async fn session(&self, subject: &str) -> String {
+    pub(crate) async fn session(&self, subject: &str) -> String {
         let reply = self.env.exchange(&self.id_token(subject, None)).await;
         assert_eq!(reply.status, 200, "{}", reply.body);
         token_of(&reply)
     }
 
-    async fn file(
+    pub(crate) async fn file(
         &self,
         session: &str,
         descriptor: &str,

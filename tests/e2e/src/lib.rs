@@ -1,4 +1,5 @@
-//! Black-box test environment: supervised child processes, S3 servers, Postgres and a fault proxy.
+//! Black-box test environment: supervised child processes, S3 servers, Postgres, a fault proxy
+//! and a fake event receiver.
 
 pub mod cache_server;
 pub mod cli;
@@ -13,6 +14,7 @@ pub mod pdeathsig;
 pub mod ports;
 pub mod postgres;
 pub mod random;
+pub mod receiver;
 pub mod reexec;
 pub mod s3;
 pub mod secret_service;

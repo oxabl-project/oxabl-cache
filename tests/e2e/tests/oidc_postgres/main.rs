@@ -13,6 +13,8 @@ mod audiences;
 mod bootstrap_cli;
 #[path = "../oidc/dispute.rs"]
 mod dispute;
+#[path = "../oidc/events.rs"]
+mod events;
 #[path = "../oidc/exchange.rs"]
 mod exchange;
 #[path = "../oidc/first_admin.rs"]
