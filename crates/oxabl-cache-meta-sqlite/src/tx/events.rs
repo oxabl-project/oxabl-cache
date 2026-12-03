@@ -52,7 +52,7 @@ impl EventsTx for SqliteTx<'_> {
             .prepare_cached(
                 "SELECT event_id, kind, tenant_id, data, dedup_key, created_at, attempts
                  FROM event_outbox
-                 WHERE delivered_at IS NULL AND next_attempt_at <= ?1
+                 WHERE delivered_at IS NULL AND webhook_id IS NULL AND next_attempt_at <= ?1
                  ORDER BY created_at, event_id LIMIT ?2",
             )
             .db()?;
@@ -118,7 +118,9 @@ impl EventsTx for SqliteTx<'_> {
 
     fn undelivered_events(&self) -> Result<u64> {
         self.conn
-            .prepare_cached("SELECT COUNT(*) FROM event_outbox WHERE delivered_at IS NULL")
+            .prepare_cached(
+                "SELECT COUNT(*) FROM event_outbox WHERE delivered_at IS NULL AND webhook_id IS NULL",
+            )
             .db()?
             .query_row([], |row| row.unsigned(0))
             .db()

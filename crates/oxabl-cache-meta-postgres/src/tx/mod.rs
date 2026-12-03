@@ -18,6 +18,7 @@ mod sign_in;
 mod teardown;
 mod telemetry;
 mod vaults;
+mod webhooks;
 
 use crate::error::DbResult;
 use crate::pool::Conn;

@@ -25,6 +25,7 @@ mod telemetry;
 mod tenants;
 mod users;
 mod vaults;
+mod webhooks;
 
 pub use admin::AdminTx;
 pub use admin_invites::AdminInvitesTx;
@@ -51,6 +52,7 @@ pub use telemetry::TelemetryTx;
 pub use tenants::TenantsTx;
 pub use users::{User, UsersTx};
 pub use vaults::VaultsTx;
+pub use webhooks::WebhooksTx;
 
 use crate::error::Result;
 use crate::ids::{CacheId, TenantId};
@@ -83,6 +85,7 @@ pub trait MetaTx:
     + TeardownTx
     + TelemetryTx
     + VaultsTx
+    + WebhooksTx
 {
 }
 
@@ -112,6 +115,7 @@ impl<T> MetaTx for T where
         + TeardownTx
         + TelemetryTx
         + VaultsTx
+        + WebhooksTx
 {
 }
 

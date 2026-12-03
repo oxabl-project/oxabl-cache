@@ -50,7 +50,7 @@ impl EventsTx for PgTx<'_> {
         self.query(
             "SELECT event_id, kind, tenant_id, data, dedup_key, created_at, attempts
              FROM event_outbox
-             WHERE delivered_at IS NULL AND next_attempt_at <= $1
+             WHERE delivered_at IS NULL AND webhook_id IS NULL AND next_attempt_at <= $1
              ORDER BY created_at, event_id LIMIT $2",
             args![now, limit_of(limit)],
         )?
@@ -101,7 +101,7 @@ impl EventsTx for PgTx<'_> {
 
     fn undelivered_events(&self) -> Result<u64> {
         self.query_one(
-            "SELECT COUNT(*) FROM event_outbox WHERE delivered_at IS NULL",
+            "SELECT COUNT(*) FROM event_outbox WHERE delivered_at IS NULL AND webhook_id IS NULL",
             args![],
         )?
         .unsigned(0)

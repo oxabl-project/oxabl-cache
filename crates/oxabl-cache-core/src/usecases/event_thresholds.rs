@@ -7,9 +7,9 @@ use crate::domain::event::{
 };
 use crate::engine::Engine;
 use crate::error::Result;
-use crate::ids::{CacheId, TenantId};
+use crate::ids::{CacheId, EventId, TenantId};
 use crate::ports::{Clock, MetaTx, MetadataStore, ObjectStore, PackAssembler, TxScope};
-use crate::usecases::events::raise;
+use crate::usecases::events::{fan_out, raise};
 
 const DAY_SECS: i64 = 24 * 60 * 60;
 /// Tokens looked at in one scan.
@@ -25,15 +25,21 @@ where
     C: Clock,
 {
     /// Raises `token.expiring`, `quota.warning` and `quota.full` for thresholds crossed since
-    /// the last scan and returns how many it raised. Nothing without an event sink. Only the
+    /// the last scan and returns how many it raised. The event sink hears of each; a cache's
+    /// webhooks hear of its quota. Nothing without an event sink or a webhook. Only the
     /// leader.
     pub async fn scan_event_thresholds(&self) -> Result<u64> {
-        if !self.config.events {
+        let events = self.config.events;
+        if !events && !self.meta.read(|tx| tx.any_webhook()).await? {
             return Ok(0);
         }
         let now = self.now();
         self.gc_transact_in(TxScope::Global, move |tx| {
-            Ok(token_notices(tx, now)? + quota_notices(tx, now)?)
+            let tokens = match events {
+                true => token_notices(tx, now)?,
+                false => 0,
+            };
+            Ok(tokens + quota_notices(tx, events, now)?)
         })
         .await
     }
@@ -87,7 +93,7 @@ fn token_notices(tx: &mut dyn MetaTx, now: i64) -> Result<u64> {
     Ok(raised)
 }
 
-fn quota_notices(tx: &mut dyn MetaTx, now: i64) -> Result<u64> {
+fn quota_notices(tx: &mut dyn MetaTx, events: bool, now: i64) -> Result<u64> {
     let mut raised = 0;
     for cache in tx.all_caches()? {
         let used = cache.live_bytes.saturating_add(cache.pending_bytes);
@@ -97,6 +103,7 @@ fn quota_notices(tx: &mut dyn MetaTx, now: i64) -> Result<u64> {
             Some(cache.id),
             used,
             cache.hard_bytes,
+            events,
             now,
         )?;
     }
@@ -109,6 +116,7 @@ fn quota_notices(tx: &mut dyn MetaTx, now: i64) -> Result<u64> {
                 None,
                 live.saturating_add(pending),
                 quota,
+                events,
                 now,
             )?;
         }
@@ -117,13 +125,15 @@ fn quota_notices(tx: &mut dyn MetaTx, now: i64) -> Result<u64> {
 }
 
 /// Raises the notice of a quota, a cache's or (without `cache`) a tenant's, that crossed a
-/// threshold. A notice is raised again only after usage fell below the re-arm share.
+/// threshold: to the event sink when `events`, and to the cache's webhooks. A notice is
+/// raised again only after usage fell below the re-arm share.
 fn quota_notice(
     tx: &mut dyn MetaTx,
     tenant: TenantId,
     cache: Option<CacheId>,
     used: u64,
     quota: u64,
+    events: bool,
     now: i64,
 ) -> Result<u64> {
     let permille = if quota == 0 {
@@ -151,10 +161,18 @@ fn quota_notice(
         Some(cache) => data.text("cache", &cache.to_string()),
         None => data.null("cache"),
     };
-    let data = data
-        .int("used_bytes", i64::try_from(used).unwrap_or(i64::MAX))
-        .int("quota_bytes", i64::try_from(quota).unwrap_or(i64::MAX));
-    raise(tx, true, kind, tenant, data, None, now)?;
+    let used = i64::try_from(used).unwrap_or(i64::MAX);
+    let quota = i64::try_from(quota).unwrap_or(i64::MAX);
+    let data = data.int("used_bytes", used).int("quota_bytes", quota);
+    if let Some(cache) = cache {
+        let hook_data = EventData::new()
+            .text("cache", &cache.to_string())
+            .int("used_bytes", used)
+            .int("quota_bytes", quota);
+        let dedup = format!("{}:{}", kind.name(), EventId::random());
+        fan_out(tx, kind, tenant, &cache, hook_data, &dedup, now)?;
+    }
+    raise(tx, events, kind, tenant, data, None, now)?;
     tx.set_event_mark(&subject, &tenant, reached, i64::MAX)?;
     Ok(1)
 }
