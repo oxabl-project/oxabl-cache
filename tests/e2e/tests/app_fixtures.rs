@@ -29,6 +29,7 @@ use std::sync::Arc;
 const OUTPUT: &str = "OXABL_APP_FIXTURES_DIR";
 const PUBLIC: &str = "10.99.0.10";
 const ISSUER: &str = "https://idp.test/people";
+const STAFF_ISSUER: &str = "https://idp.test/staff";
 /// The client id of the tenant's registration at the issuer, shaped as many providers make them.
 const CLIENT_ID: &str = "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17";
 /// A client id another tenant holds.
@@ -307,6 +308,12 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         return;
     }
     std::fs::create_dir_all(&output).expect("output directory");
+    // Every time the server writes into an answer is at or after this second. The app's tests move
+    // those times by the age of the recording, so a replay gives the same result on any day.
+    let recorded_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock after 1970")
+        .as_secs();
     let ca_dir = TestDir::new("ca").expect("ca dir");
     let (r, _dns, idp) = start(output, ca_dir.path()).await;
     let tenant = r.tenant.id.clone();
@@ -343,6 +350,24 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         "POST",
         "/v1/tenant/oidc/issuers",
         Body::Json(issuer),
+    )
+    .await;
+    // A second issuer with an organization restriction and no code grant, so the issuers list
+    // holds a required claim and a null token endpoint origin next to the sign-in issuer's.
+    idp.publish(
+        "/staff",
+        vec![Arc::new(SigningKey::generate(Alg::Es256, "staff-1"))],
+    );
+    let restricted = json!({
+        "issuer": STAFF_ISSUER, "shape": "custom", "id_claims": ["sub"],
+        "required_claim": {"claim": "hd", "value": "example.org"},
+    });
+    r.setup(
+        201,
+        r.admin(),
+        "POST",
+        "/v1/tenant/oidc/issuers",
+        Body::Json(restricted),
     )
     .await;
     let readers = json!({
@@ -743,6 +768,7 @@ async fn record_the_answers_the_app_client_is_tested_with() {
 
     let context = json!({
         "tenant": tenant, "cache": cache, "issuer": ISSUER, "client_id": CLIENT_ID, "join_request": id,
+        "recorded_at": recorded_at,
     });
     let text = serde_json::to_string_pretty(&context).expect("context") + "\n";
     std::fs::write(r.output.join("context.json"), text).expect("write context");

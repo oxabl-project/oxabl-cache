@@ -59,7 +59,23 @@ pub struct Issuer {
     pub shape: String,
     /// The client ids its ID tokens may carry as audience, besides the tenant's default one.
     pub audiences: Vec<String>,
+    /// The claim every ID token of this issuer must carry for the tenant; the server never returns
+    /// its value.
+    #[serde(deserialize_with = "nullable")]
+    pub required_claim: Option<RequiredClaim>,
+    /// The origin of the issuer's token endpoint, when the server could read its discovery document.
+    #[serde(deserialize_with = "nullable")]
+    pub token_endpoint_origin: Option<String>,
+    /// The origin of the issuer's key set, when the server could read its discovery document.
+    #[serde(deserialize_with = "nullable")]
+    pub jwks_uri_origin: Option<String>,
     pub created_at: u64,
+}
+
+/// An organization restriction on an issuer: the name of the claim, never its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequiredClaim {
+    pub claim: String,
 }
 
 /// A workload trust policy (`GET /v1/tenant/oidc/policies`). The server never returns claim values.

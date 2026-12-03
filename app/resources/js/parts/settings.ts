@@ -12,6 +12,10 @@ export interface Issuer {
     issuer: string;
     shape: string;
     audiences: string[];
+    /** The claim every ID token of the issuer must carry; the server never shows its value. */
+    required_claim: { claim: string } | null;
+    token_endpoint_origin: string | null;
+    jwks_uri_origin: string | null;
     created_at: number;
 }
 
