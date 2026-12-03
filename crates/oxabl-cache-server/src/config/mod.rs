@@ -8,12 +8,14 @@ mod raw;
 mod secret;
 mod store;
 mod units;
+mod webhooks;
 
 pub(crate) use metadata::Metadata;
 pub(crate) use notify::{Notify, signing_secret};
 pub(crate) use secret::{Secret, SecretSource};
 pub(crate) use store::StoreConfig;
 pub(crate) use units::duration as parse_duration;
+pub(crate) use webhooks::Webhooks;
 
 use oxabl_cache_core::Config as CoreConfig;
 use oxabl_cache_core::config::{AdminRule, SingleTenant};
@@ -76,8 +78,10 @@ pub(crate) struct Config {
     pub log_level: Level,
     pub oidc: OidcSettings,
     pub dashboard: Option<Dashboard>,
-    /// The event sink; without one no event is written.
+    /// The event sink; without one no event is written for it.
     pub notify: Option<Notify>,
+    /// How calls to customer webhooks reach out.
+    pub webhooks: Webhooks,
 }
 
 /// The web dashboard's files and the issuer origins its pages may call.
@@ -306,6 +310,7 @@ impl Config {
         let oidc = oidc_settings(&raw.oidc)?;
         let single_tenant = tenancy(&raw.tenancy)?;
         let notify = notify::parse(raw.notify)?;
+        let webhooks = webhooks::parse(raw.webhooks)?;
         let store = store::parse(raw.store)?;
         let url_key = secret::source("keys.url_key", raw.keys.url_key_file, raw.keys.url_key_env)?;
         if url_key.is_none() && matches!(store, StoreConfig::Fs { .. }) {
@@ -409,6 +414,7 @@ impl Config {
                 connect_src: dashboard.connect_src,
             }),
             notify,
+            webhooks,
         })
     }
 }

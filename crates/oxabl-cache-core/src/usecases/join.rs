@@ -10,7 +10,7 @@ use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::ids::{CacheId, JoinRequestId};
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler, TxScope};
-use crate::usecases::events::raise;
+use crate::usecases::events::{fan_out, raise};
 use crate::usecases::scoped_cache::scoped_cache;
 
 /// The domain separator of the join nonce.
@@ -120,6 +120,7 @@ where
             decided_at: None,
         };
         let id = request.id;
+        let label = request.label.clone();
         let events = self.config.events;
         self.meta
             .transact_in(TxScope::Tenant(tenant), move |tx| {
@@ -138,6 +139,19 @@ where
                     .text("request", &id.to_string())
                     .text("principal", &principal.to_string());
                 let dedup = format!("{}:{id}", EventKind::JoinRequestCreated.name());
+                let hook_data = EventData::new()
+                    .text("cache", &cache.to_string())
+                    .text("request", &id.to_string())
+                    .text("label", &label);
+                fan_out(
+                    tx,
+                    EventKind::JoinRequestCreated,
+                    tenant,
+                    &cache,
+                    hook_data,
+                    &dedup,
+                    now,
+                )?;
                 raise(
                     tx,
                     events,

@@ -148,6 +148,12 @@ prefixed_id!(
     16,
     "e_"
 );
+prefixed_id!(
+    /// A customer webhook of a cache, `w_` plus 26 base32 characters.
+    WebhookId,
+    16,
+    "w_"
+);
 hex_id!(
     /// A pack, 32 hex characters.
     PackId,

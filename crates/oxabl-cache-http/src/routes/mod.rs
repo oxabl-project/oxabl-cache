@@ -26,6 +26,7 @@ mod uploads;
 mod urls;
 mod vault;
 mod versioned;
+mod webhooks;
 
 use crate::app::{App, Backend};
 use crate::envelope::{envelope, label_route};
@@ -97,6 +98,14 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
             get(vault::get::<B>)
                 .put(vault::put::<B>)
                 .delete(vault::delete::<B>),
+        )
+        .route(
+            "/v1/caches/{cache}/webhooks",
+            get(webhooks::list::<B>).post(webhooks::create::<B>),
+        )
+        .route(
+            "/v1/caches/{cache}/webhooks/{id}",
+            delete(webhooks::delete::<B>).patch(webhooks::patch::<B>),
         )
         .route(
             "/v1/caches/{cache}/telemetry",

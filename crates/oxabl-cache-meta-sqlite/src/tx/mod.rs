@@ -18,6 +18,7 @@ mod sign_in;
 mod teardown;
 mod telemetry;
 mod vaults;
+mod webhooks;
 
 use rusqlite::Connection;
 

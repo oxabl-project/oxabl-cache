@@ -68,6 +68,8 @@ mod usage_flush;
 mod usage_rollup;
 mod user_manage;
 mod vault;
+mod webhook_delivery;
+mod webhooks;
 
 pub use access_policy::{AccessPolicySpec, MAX_ACCESS_POLICIES};
 pub use admin_invite::{NewInvite, Redeemed};
@@ -101,3 +103,5 @@ pub use tenant_teardown::TeardownReport;
 pub use token_create::{NewCredential, TokenSpec};
 pub use upload_reserve::{PackRequest, UploadOutcome};
 pub use usage_flush::FlushReport;
+pub use webhook_delivery::DELIVERED;
+pub use webhooks::WebhookSpec;

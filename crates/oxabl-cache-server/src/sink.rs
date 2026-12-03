@@ -16,7 +16,7 @@ pub(crate) const SIGNATURE_HEADER: &str = "oxabl-cache-signature";
 const POST_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most of an answer read; the body is not used.
 const ANSWER_LIMIT: usize = 64 * 1024;
-const USER_AGENT: &str = concat!("oxabl-cache-server/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("oxabl-cache-server/", env!("CARGO_PKG_VERSION"));
 
 /// Why a post did not deliver its batch.
 #[derive(Debug, Clone, Copy)]
@@ -102,7 +102,7 @@ impl Sink {
 }
 
 /// `v1=` and the HMAC-SHA256 of `<timestamp>.<body>`, in lowercase hex.
-fn sign(key: &hmac::Key, timestamp: &str, body: &str) -> String {
+pub(crate) fn sign(key: &hmac::Key, timestamp: &str, body: &str) -> String {
     let mut context = hmac::Context::with_key(key);
     context.update(timestamp.as_bytes());
     context.update(b".");

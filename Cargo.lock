@@ -2556,6 +2556,7 @@ dependencies = [
  "getrandom 0.4.3",
  "http-body-util",
  "oxabl-cache-core",
+ "oxabl-cache-egress",
  "oxabl-cache-format",
  "oxabl-cache-store-fs",
  "serde",

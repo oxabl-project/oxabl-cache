@@ -24,6 +24,8 @@ pub enum Reply {
     Status(u16),
     /// `302 Found` to this location.
     Redirect(String),
+    /// 200, after holding the request this long; the request is recorded when it arrives.
+    Stall(Duration),
 }
 
 /// One request the receiver got, and the status it answered.
@@ -35,6 +37,8 @@ pub struct Delivery {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub status: u16,
+    /// When the request had arrived whole.
+    pub at: Instant,
 }
 
 impl Delivery {
@@ -107,6 +111,7 @@ fn respond(reply: &Reply) -> (u16, Vec<u8>) {
     let (status, extra) = match reply {
         Reply::Status(status) => (*status, String::new()),
         Reply::Redirect(location) => (302, format!("Location: {location}\r\n")),
+        Reply::Stall(_) => (200, String::new()),
     };
     let text =
         format!("HTTP/1.1 {status} X\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n");
@@ -158,18 +163,23 @@ async fn handle(
         body.extend_from_slice(&buffer[..read]);
     }
     body.truncate(length);
-    let bytes = {
+    let (reply, bytes) = {
         let mut state = state.lock().expect("receiver state");
-        let (status, bytes) = respond(&state.next_reply());
+        let reply = state.next_reply();
+        let (status, bytes) = respond(&reply);
         state.deliveries.push(Delivery {
             method,
             path,
             headers,
             body,
             status,
+            at: Instant::now(),
         });
-        bytes
+        (reply, bytes)
     };
+    if let Reply::Stall(hold) = reply {
+        tokio::time::sleep(hold).await;
+    }
     tls.write_all(&bytes).await.ok()?;
     tls.shutdown().await.ok()
 }

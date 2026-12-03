@@ -1,10 +1,11 @@
 //! Raising events: each one is written to the outbox in the transaction of the change it
-//! reports, and only when an event sink is configured.
+//! reports: for the event sink only when one is configured, and for each customer webhook
+//! that hears of it in any case.
 
 use crate::domain::admin_invite::{AdminBound, AdminVia};
 use crate::domain::event::{Event, EventData, EventKind};
 use crate::error::Result;
-use crate::ids::{EventId, TenantId};
+use crate::ids::{CacheId, EventId, TenantId};
 use crate::ports::MetaTx;
 
 /// Writes an event to the outbox when `on`. `dedup` names the event a second one of the
@@ -57,4 +58,37 @@ pub(crate) fn raise_admin_bound(
             .text("operator", &operator.to_string()),
     };
     raise(tx, on, EventKind::AdminBound, bound.tenant, data, None, now)
+}
+
+/// Adds a delivery to each webhook of `cache` that hears of `kind`, whether or not an event
+/// sink is configured. `data` is all its receiver gets; `dedup` names the event, and each
+/// delivery's key adds the webhook to it. Returns how many it added.
+pub(crate) fn fan_out(
+    tx: &mut dyn MetaTx,
+    kind: EventKind,
+    tenant: TenantId,
+    cache: &CacheId,
+    data: EventData,
+    dedup: &str,
+    now: i64,
+) -> Result<u64> {
+    let data = data.finish();
+    let mut added = 0;
+    for hook in tx.webhooks_of(cache)? {
+        if !hook.hears(kind) {
+            continue;
+        }
+        let event = Event {
+            id: EventId::random(),
+            kind,
+            tenant,
+            data: data.clone(),
+            dedup_key: format!("{dedup}:{}", hook.id),
+            created_at: now,
+        };
+        if tx.insert_webhook_delivery(&event, &hook.id)? {
+            added += 1;
+        }
+    }
+    Ok(added)
 }

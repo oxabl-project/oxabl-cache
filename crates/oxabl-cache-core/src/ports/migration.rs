@@ -63,6 +63,7 @@ pub const MIGRATED_TABLES: &[&str] = &[
     "telemetry",
     "event_outbox",
     "event_marks",
+    "webhooks",
 ];
 
 /// Tables a migration leaves to the target: its schema version and its leader epoch.
