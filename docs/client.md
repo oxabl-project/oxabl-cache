@@ -205,8 +205,21 @@ need:
   publishes the first roster. `Owner::check_new_member(label, role)` runs the checks of
   `add_member` that need no signature and publishes nothing.
 - `TenantAdmin::open(&config, token)` checks that `token` is a `tenant:admin` token of the
-  tenant the repository pins. `create_token(&NewToken)`, `list_tokens` and `revoke_token(id)`
-  then call `/v1/tenant/tokens`. The secret of a new token is in `CreatedToken` only.
+  tenant the repository pins. `TenantAdmin::open_as(&target)` does the same for a
+  `TenantTarget` (a server, a tenant and credentials, which need no `.oxabl/cache.toml`; the
+  credential may be the stored login session). `create_token(&NewToken)`, `list_tokens` and
+  `revoke_token(id)` call `/v1/tenant/tokens`. The secret of a new token is in `CreatedToken`
+  only. `list_issuers`, `add_issuer(&NewIssuer)` and `remove_issuer` call
+  `/v1/tenant/oidc/issuers`; `sign_in`, `set_sign_in(issuer, client_id, id_token, &ClaimChange)`
+  and `clear_sign_in` call `/v1/tenant/sign-in`; `list_access_policies`,
+  `add_access_policy(&NewAccessPolicy)` and `remove_access_policy` call
+  `/v1/tenant/access-policies`; `list_users`, `list_grants` and `list_policies` read the rest;
+  `cache_toml(cache, &public_url)` renders the `.oxabl/cache.toml` of a cache. A shared issuer
+  registered without a required claim is `TenantError::RequiredClaimNeeded`.
+- `list_join_requests(&config, JoinRequestState)` lists a cache's join requests with a
+  `cache:admin` credential and no identity. It never returns the ID token a request carries.
+- `ProofLogin::new(&target, issuer, client_id)` with `begin` and `finish` is a device sign-in
+  that returns the person's ID token and stores nothing: the proof `set_sign_in` needs.
 - `DeviceLogin::new(&config, issuer, client_id)` with `begin` and `finish`, and `logout(&config)`,
   for the device grant and the stored session.
 - `create_identity_file`, `open_identity_file`, `write_identity_secret`, `default_identity_path`,
@@ -582,6 +595,12 @@ establish what it needs fails; it never reports success for nothing.
 | `invite --name <n> [--issuer <url> --client-id <id>]` | Print a one-line invite to the repository's cache for the desktop app (above). Without `--issuer` and `--client-id`, people join with an access token. |
 | `token create --admin-token-file <f> --scopes <s,…> --name <n> --out <file> [--expires-in-days N]` | Create an API token for this repository's cache (or for the tenant, with only `tenant:admin`) and write its secret to a new mode 0600 file. Never prints the secret. |
 | `token list --admin-token-file <f>`, `token revoke <id> --admin-token-file <f>` | List the tenant's tokens without secrets, or revoke one at once. |
+| `tenant issuer list`, `tenant issuer add <issuer> [--shape github\|gitlab\|custom] [--id-claim <c>]… [--required-claim <claim>=<value>]`, `tenant issuer remove <issuer>` | List, register or remove the issuers whose ID tokens the tenant accepts (below). |
+| `tenant sign-in show`, `tenant sign-in set [--issuer <url>] --client-id <id> [--id-token-file <f>] [--required-claim <claim>=<value> \| --no-required-claim]`, `tenant sign-in clear` | Read, change or clear the issuer and client id people sign in with (below). |
+| `tenant access-policy list`, `tenant access-policy add <name> [--issuer <url>] --claim <claim>=<value> [--cache c_…]… --scopes read[,write:personal]`, `tenant access-policy remove <name>` | Which claim value signs a person in, and what they get. |
+| `tenant users`, `tenant grants`, `tenant policies` | Read the tenant's users, the grants of its principals and its workload trust policies. |
+| `join-requests list [--state pending\|approved\|rejected]` | List the cache's join requests of the last 14 days, oldest first (`approve` decides them). Needs `cache:admin`. Prints no ID token. |
+| `cache-toml [--cache c_…] [--public-url <origin>]` | Print the `.oxabl/cache.toml` of a cache as the server describes it (below). |
 | `onboard ci --name <label> [--role ci\|reader] [--expires-in-days N] --admin-token-file <f> --out <dir>` | Connect a CI system in one step (below). |
 | `identity remember`, `identity forget` | Put the identity file's passphrase in the operating system's keyring, after checking that it unlocks the file, or remove it. |
 | `status` | Mode, principal, roster, epoch, quota, or why the cache is off, and the last five failures from the failure log (`recent_errors` in `--json`, newest first, each `{at, operation, kind, message}`), whether the cache is on or off. |
@@ -593,6 +612,15 @@ Global flags, valid on every command: `--repo <dir>` (default: the nearest `.oxa
 above the current directory), `--identity-file`, `--passphrase-file`, `--token-file`,
 `--state-dir`, `--ca-file` (extra trusted CAs, for a private CA of the server or the identity
 provider; also `Config::with_ca_file`) and `--mode ci|developer|read-only`.
+
+### Administering the tenant
+
+`tenant …` and `cache-toml` are for a tenant administrator. They need a `tenant:admin` credential and refuse any other with the reason: a member sees `the token does not carry tenant:admin` (exit 1), and the server's own check stays behind it. The credential is the file `--admin-token-file` names, else the one every command uses: `--token-file`, `OXABL_CACHE_TOKEN`, or the stored login session (`oxabl-cache login` as an administrator). The tenant and server come from the repository's `.oxabl/cache.toml`, or from `--server` and `--tenant`, so an administrator can work before any repository pins a cache. `--server` replaces the file's server. `join-requests list` is the exception: it is a cache command, so it needs `cache:admin` on the repository's cache.
+
+- **Issuers.** `tenant issuer add` registers an issuer after the server vetted it, and the identical registration again changes nothing. A shared issuer (Google, GitLab.com, GitHub Actions, the Entra ID consumer tenant, and the server's `[oidc] shared_issuers`) is refused without `--required-claim <claim>=<value>`; the refusal says so. Every token of the issuer then has to carry the value for this tenant. The server stores the value only as a keyed hash, so `issuer list` shows the claim name and never the value.
+- **Sign-in.** `tenant sign-in set` changes the pair people sign in with, and the server accepts it only with a fresh ID token of the issuer for exactly that client id, at most 10 minutes old and not used before. By default the command signs the administrator in at the issuer with a device code for the new client id (the code goes to stderr) and sends that token. `--id-token-file` sends a token from a mode 0600 file instead, for a script. A device sign-in whose token has another audience stops in the client; a refusal by the server says what a proof is. `--issuer` defaults to the current sign-in's issuer. The issuer's required claim follows the server's rule: `--required-claim` sets it and the proof must carry its value; `--no-required-claim` removes it (the server refuses that on a shared issuer); with neither, the stored claim stays and the proof must carry it.
+- **Access policies.** `tenant access-policy add` takes `--claim <claim>=<value>` and grants `read` and `write:personal` only, on each `--cache` (default: the repository's). The issuer defaults to the sign-in issuer.
+- **`cache-toml`.** It prints the file the app's cache page writes for the same cache, byte for byte: the owner keys the server holds, `min_roster_version` as the cache's roster version (at least 1), and `[login]` with the issuer and client id that `GET /v1/auth/login-config` names when the tenant has a sign-in. `--public-url` sets the `server` line when people's clients reach the server at another address; it is an origin. The server names the sign-in here because the administrator is the one who pins it: the output is the new root of trust, so read it before you commit it. A cache with no owner key gets no file.
 
 ### Setting up a cache
 

@@ -189,7 +189,8 @@ The server serves no web pages and has no `[dashboard]` section: a config that h
   `https://token.actions.githubusercontent.com` and the Entra ID consumer tenant
   `9188040d-6c67-4c5b-b112-36a304b66dad`). A tenant registers a shared issuer, makes it
   its sign-in or is created on it only with a `required_claim` (protocol.md,
-  `/v1/tenant/oidc/issuers`), and cannot remove it. Name a self-hosted IdP here when
+  `/v1/tenant/oidc/issuers`; `oxabl-cache tenant issuer add --required-claim <claim>=<value>`
+  from the command line), and cannot remove it. Name a self-hosted IdP here when
   several customers' people sign in at it. Case and a trailing slash do not matter.
 
 The URL key may list two keys during rotation; both are accepted and the first signs.
@@ -674,8 +675,10 @@ Settings and conventions:
   with `audiences:write`, after suspending the tenant that holds it (protocol.md).
 - An issuer on the shared list needs a required claim (`[oidc] shared_issuers`). One
   registered before this release has none and keeps working; give the sign-in issuer
-  one with `PUT /v1/tenant/sign-in` and a `required_claim`, or remove and register
-  any other shared issuer again with one. `tenant bootstrap-admin --subject` does not
+  one with `PUT /v1/tenant/sign-in` and a `required_claim` (`oxabl-cache tenant sign-in
+  set --client-id <id> --required-claim <claim>=<value>`), or remove and register
+  any other shared issuer again with one (`tenant issuer remove`, `tenant issuer add
+  --required-claim`). `tenant bootstrap-admin --subject` does not
   register a shared issuer; use the tenant's issuer route first. The single-tenant
   `admin_issuer` is registered without a required claim: name a dedicated issuer there.
 

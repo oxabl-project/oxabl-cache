@@ -127,16 +127,31 @@ members
 
 People can join with no hand-off when your identity provider puts them in a group:
 
-1. A tenant administrator registers the issuer, makes it the sign-in issuer, and adds an access policy that gives the group `read` on the cache (protocol.md, `access-policies` and `sign-in`; the app's sign-in settings page does the same).
-2. Add the issuer to `.oxabl/cache.toml` and commit it:
+1. A tenant administrator registers the issuer, makes it the sign-in issuer, and adds an access policy that gives the group `read` on the cache (protocol.md, `access-policies` and `sign-in`; the app's sign-in settings page does the same). With the command line, from the clone:
+
+   ```sh
+   oxabl-cache tenant issuer add https://sso.example.com/realms/dev --id-claim sub --admin-token-file acme-admin.token
+   oxabl-cache tenant sign-in set --issuer https://sso.example.com/realms/dev --client-id <the client id at the issuer> --admin-token-file acme-admin.token
+   oxabl-cache tenant access-policy add readers --claim groups=/oxabl-readers --scopes read --admin-token-file acme-admin.token
+   ```
+
+   `sign-in set` signs the administrator in at the issuer with a device code, as proof that the tenant owns the registration. A shared issuer (Google, GitLab.com, the Entra ID consumer tenant) needs `--required-claim <claim>=<value>` on `issuer add`, such as `hd=example.com`. Without `--admin-token-file`, the commands use the credential every command uses, such as the session of `oxabl-cache login` as an administrator. A member is refused. `tenant issuer list`, `tenant access-policy list`, `tenant users` and `tenant grants` show the result.
+
+2. Print the `.oxabl/cache.toml` that pins the cache and the sign-in, and commit it:
+
+   ```sh
+   oxabl-cache cache-toml --admin-token-file acme-admin.token > .oxabl/cache.toml
+   ```
+
+   The file has the issuer and the client id the server names, the same as the app's cache page:
 
    ```toml
    [login]
    issuer = "https://sso.example.com/realms/dev"
-   client_id = "<the client id at the issuer>"   # only when it is not oxabl-cache:<tenant>
+   client_id = "<the client id at the issuer>"
    ```
 
-   An identity provider that generates client ids (Entra ID gives a GUID) needs the `client_id` line: the approver accepts only that audience. When the tenant changes its client id, `approve` stops and says so; update the line, commit it, and run `oxabl-cache owner vault` to re-pin the owner vault from the file.
+   The approver accepts only that audience. When the tenant changes its client id, `approve` stops and says so; print the file again, commit it, and run `oxabl-cache owner vault` to re-pin the owner vault from it.
 
 3. Run the approver with your owner identity, on a machine that stays on, or now and then:
 
