@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-crypto-v0.3.0...oxabl-cache-crypto-v0.4.0) (2026-12-03)
+
+
+### Features
+
+* **cli:** `approve` verifies join requests and admits devices by group ([01dd101](https://github.com/oxabl-project/oxabl-cache/commit/01dd1018597c2f8d43eac201847e52a280a3273b))
+* **client:** per-issuer audiences and a vault that pins the client id ([3e2ddbe](https://github.com/oxabl-project/oxabl-cache/commit/3e2ddbe8470463848c6a349fb38b4b1e416f5ef8))
+* **crypto:** owner vault, shared join approval and a WebAssembly build ([19b8593](https://github.com/oxabl-project/oxabl-cache/commit/19b85933f8d4de9539d9b2b8c0c73292ff5639a5))
+* dashboard-first onboarding with sign-in, join requests and in-browser approval ([099b5b7](https://github.com/oxabl-project/oxabl-cache/commit/099b5b748863734ce1109b400ceacb00a7b70377))
+* the full product's web app and the server additions for hosting ([e05391c](https://github.com/oxabl-project/oxabl-cache/commit/e05391ce9f0afb060314fba5c694789d48c608d5))
+
 ## [0.3.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-crypto-v0.2.0...oxabl-cache-crypto-v0.3.0) (2026-11-11)
 
 

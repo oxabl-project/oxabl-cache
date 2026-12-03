@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.4.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-client-v0.3.0...oxabl-cache-client-v0.4.0) (2026-12-03)
+
+
+### Features
+
+* **cli:** `approve` verifies join requests and admits devices by group ([01dd101](https://github.com/oxabl-project/oxabl-cache/commit/01dd1018597c2f8d43eac201847e52a280a3273b))
+* **cli:** `join` makes the identity, signs in through the browser and asks to join ([c767024](https://github.com/oxabl-project/oxabl-cache/commit/c76702450d6b5b2d6e23e7376b3efc5bfad1999e))
+* **cli:** `owner vault` keeps the owner key on the server for the dashboard ([f44d72e](https://github.com/oxabl-project/oxabl-cache/commit/f44d72e4e6c232de518cd14cd918b2efb7ec2e5a))
+* **client:** `login` with no arguments, from a committed [login] table ([eae655a](https://github.com/oxabl-project/oxabl-cache/commit/eae655a1a132e4efc388c22ffcb09748fd73a3a2))
+* **client:** per-issuer audiences and a vault that pins the client id ([3e2ddbe](https://github.com/oxabl-project/oxabl-cache/commit/3e2ddbe8470463848c6a349fb38b4b1e416f5ef8))
+* **client:** tenant issuers, sign-in, access policies, cache.toml and join request reads ([09ab977](https://github.com/oxabl-project/oxabl-cache/commit/09ab9776232bcc4848c0955d156740956e990951))
+* **client:** webhook administration, and the required claim by its code ([5c2a0b1](https://github.com/oxabl-project/oxabl-cache/commit/5c2a0b17044bce01ee7ea4733524534e40374681))
+* **crypto:** owner vault, shared join approval and a WebAssembly build ([19b8593](https://github.com/oxabl-project/oxabl-cache/commit/19b85933f8d4de9539d9b2b8c0c73292ff5639a5))
+* dashboard-first onboarding with sign-in, join requests and in-browser approval ([099b5b7](https://github.com/oxabl-project/oxabl-cache/commit/099b5b748863734ce1109b400ceacb00a7b70377))
+* the full product's web app and the server additions for hosting ([e05391c](https://github.com/oxabl-project/oxabl-cache/commit/e05391ce9f0afb060314fba5c694789d48c608d5))
+
+
+### Bug Fixes
+
+* **client:** an unreachable identity provider names the URL and the reason ([c37d9f4](https://github.com/oxabl-project/oxabl-cache/commit/c37d9f46d74545995bfdcc84a9a08e5b601f6556))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * oxabl-cache-crypto bumped from 0.3.0 to 0.4.0
+
 ## [0.3.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-client-v0.2.1...oxabl-cache-client-v0.3.0) (2026-11-11)
 
 
