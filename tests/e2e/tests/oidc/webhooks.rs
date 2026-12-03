@@ -515,7 +515,16 @@ async fn a_join_request_reaches_each_webhook_once_signed_with_its_own_secret() {
         ("the tenant admin token", world.env.tenant.admin.as_str()),
         ("the tenant", world.env.tenant.id.as_str()),
     ] {
-        let tail = secret.rsplit(['_', '.']).next().expect("part");
+        // A JWT is checked by its signature, a prefixed token by its secret after the last `_`.
+        // A JWT is not split on `_`: base64url uses it, and a short piece matches by chance.
+        let tail = match secret.rsplit_once('.') {
+            Some((_, signature)) => signature,
+            None => secret.rsplit('_').next().expect("part"),
+        };
+        assert!(
+            tail.len() >= 20,
+            "a part long enough to mean a leak: {tail}"
+        );
         assert!(!bodies.contains(tail), "{what} reached a webhook");
     }
     let settled = || async {
