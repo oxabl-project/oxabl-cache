@@ -72,14 +72,6 @@ pub(crate) struct Config {
     pub default_burst: u32,
     pub log_level: Level,
     pub oidc: OidcSettings,
-    pub dashboard: Option<Dashboard>,
-}
-
-/// The web dashboard's files and the issuer origins its pages may call.
-#[derive(Debug, Clone)]
-pub(crate) struct Dashboard {
-    pub dir: PathBuf,
-    pub connect_src: Vec<String>,
 }
 
 fn address(name: &str, text: &str) -> Result<SocketAddr, String> {
@@ -287,6 +279,12 @@ impl Config {
         if overlay {
             env::overlay(&mut table, std::env::vars())?;
         }
+        if table.contains_key("dashboard") {
+            return Err(format!(
+                "{}: the `[dashboard]` section was removed: the dashboard moved to the separate app (see app/README.md)",
+                path.display()
+            ));
+        }
         let raw: raw::Raw = table
             .try_into()
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -424,10 +422,6 @@ impl Config {
             default_burst: raw.defaults.burst.unwrap_or(200),
             log_level,
             oidc,
-            dashboard: raw.dashboard.map(|dashboard| Dashboard {
-                dir: dashboard.dir.into(),
-                connect_src: dashboard.connect_src,
-            }),
         })
     }
 }

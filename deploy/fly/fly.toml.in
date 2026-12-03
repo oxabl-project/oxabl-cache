@@ -1,5 +1,7 @@
 # One Fly Machine with SQLite on a volume and the packs in R2 (docs/hosting/deploy-fly.md).
 # deploy/fly/deploy.sh renders this file and server.toml.in (both git-ignored) and deploys.
+# This runs the headless server only. The full product adds the app (app/README.md) as a
+# separate application that calls this one.
 
 app = "@FLY_APP@"
 primary_region = "@FLY_REGION@"

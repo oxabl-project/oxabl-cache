@@ -61,6 +61,22 @@ fn unknown_keys_and_inline_secrets_are_errors() {
 }
 
 #[test]
+fn a_config_with_a_dashboard_section_is_refused_with_a_pointer_to_the_app() {
+    for (name, section) in [
+        ("config-dashboard", "[dashboard]\ndir = \"/srv/site\"\n"),
+        ("config-dashboard-empty", "[dashboard]\n"),
+    ] {
+        let output = run(name, &format!("{BASE}{section}"), &["check-store"], &[]);
+        assert!(!output.status.success(), "{name}: the server starts");
+        let text = stderr(&output);
+        assert!(
+            text.contains("moved to the separate app") && text.contains("app/README.md"),
+            "{name}: {text}"
+        );
+    }
+}
+
+#[test]
 fn plaintext_beyond_loopback_needs_an_explicit_upstream_terminator() {
     let open = BASE.replace(
         "listen = \"127.0.0.1:0\"",

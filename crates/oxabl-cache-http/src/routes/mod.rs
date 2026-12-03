@@ -2,7 +2,6 @@
 
 mod admin;
 mod admin_invite;
-mod app_files;
 mod cache_info;
 mod commit;
 mod dictionary;
@@ -170,13 +169,12 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
             routes = routes.route("/metrics", get(metrics_page::public::<B>));
         }
     }
-    let routes = routes
+    routes
         .fallback(unmatched)
         .route_layer(from_fn(label_route))
         .layer(from_fn_with_state(Arc::clone(&app), gate::<B>))
         .layer(from_fn_with_state(Arc::clone(&app), envelope::<B>))
-        .with_state(Arc::clone(&app));
-    routes.merge(app_files::router(app))
+        .with_state(app)
 }
 
 /// The operator listener.

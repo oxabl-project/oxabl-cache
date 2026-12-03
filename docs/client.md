@@ -575,7 +575,7 @@ establish what it needs fails; it never reports success for nothing.
 | `rotate [--purge]` | New epoch for all current members; optionally purge older epochs. |
 | `owner add <descriptor> --label <l> --cosign-identity-file <f>` | Add an owner (below). |
 | `owner remove <label\|ed25519:key> [--purge]` | Remove an owner and start a new epoch (below). |
-| `owner vault` | Keep this owner identity in an owner vault on the server for the dashboard (below). |
+| `owner vault` | Keep this owner identity in an owner vault on the server for the app (below). |
 | `join [--issuer <url>] [--client-id <id>]` | Make this computer's identity if needed, sign in through the browser and file a join request (below). |
 | `approve [--admit <claim>=<value>[:reader\|developer]]… [--watch [--interval <s>]]` | Verify the cache's pending join requests and add the devices a rule admits, in one roster version (below). |
 | `login [--issuer <url>] [--client-id <id>]`, `logout` | Device-flow OIDC session for humans (below). |
@@ -692,7 +692,7 @@ is one of the cache's owner keys (`owner_keys` in `.oxabl/cache.toml` and the se
   the removed key refuses the new roster and runs without the cache (security.md, "Owner key
   compromise"). The signing owner cannot remove itself, and a roster never loses its last owner.
 - `member remove` refuses an owner, and `member add` refuses the role `owner`.
-- `owner vault` seals this owner identity, with the repository's `owner_keys`, its `[login]` issuer and client id (default `oxabl-cache:<tenant>`) and the roster high-water mark, under a new six-word passphrase, and stores it as the next version of this principal's vault (`PUT /v1/caches/<c>/vault`, protocol.md). It prints the passphrase once (`--json`: `{"version", "passphrase", "issuer", "client_id"}`); nothing else keeps it. The dashboard asks for it to approve join requests (dashboard.md). Running it again replaces the stored vault, and the earlier passphrase no longer opens it. It needs the `[login]` table: the vault pins the issuer that join requests must have signed in at, and the client id they must carry as audience. The pins come from `.oxabl/cache.toml`, never from the server.
+- `owner vault` seals this owner identity, with the repository's `owner_keys`, its `[login]` issuer and client id (default `oxabl-cache:<tenant>`) and the roster high-water mark, under a new six-word passphrase, and stores it as the next version of this principal's vault (`PUT /v1/caches/<c>/vault`, protocol.md). It prints the passphrase once (`--json`: `{"version", "passphrase", "issuer", "client_id"}`); nothing else keeps it. The app asks for it to approve join requests (app/README.md). Running it again replaces the stored vault, and the earlier passphrase no longer opens it. It needs the `[login]` table: the vault pins the issuer that join requests must have signed in at, and the client id they must carry as audience. The pins come from `.oxabl/cache.toml`, never from the server.
 - **Re-pin.** When the tenant changes its client id, an owner updates `[login] client_id` in `.oxabl/cache.toml` (committed, like every pin) and runs `owner vault` again: that re-seals the vault from the file. There is no separate command. The sealed document is format version 2 (`client_id` next to `issuer`); version 1 vaults, which have no `client_id`, mean `oxabl-cache:<tenant>`, and sealing always writes version 2.
 
 Only an owner whose signing key the repository pins changes the roster, and a roster without

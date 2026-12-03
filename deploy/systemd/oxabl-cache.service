@@ -1,6 +1,8 @@
 [Unit]
 Description=oxabl-cache server
 Documentation=https://github.com/oxabl-project/oxabl-cache/blob/main/docs/hosting/deploy-container.md
+# This unit runs the headless server only. The full product adds the app (app/README.md) as a
+# separate service that calls this one.
 After=network-online.target
 Wants=network-online.target
 

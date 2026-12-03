@@ -105,7 +105,7 @@ oxabl-cache-admin --server http://127.0.0.1:9091 --token-file token tenant creat
 | Object | Notes |
 | --- | --- |
 | `Deployment` | `securityContext`: non-root (65532), read-only root filesystem, all capabilities dropped, no privilege escalation, seccomp `RuntimeDefault`, no service account token. The only writable path is the PVC in single-node mode. Pods spread over nodes (`ScheduleAnyway`). The pod restarts when the config changes. |
-| `ConfigMap` | The server config rendered from values (`server.toml`). With `dashboard.enabled` (the default) it has `[dashboard]`: the server serves the image's dashboard under `/app/`, and the pages may call the origins of `oidc.issuerAllowlist` and `dashboard.extraConnectSrc`. |
+| `ConfigMap` | The server config rendered from values (`server.toml`). The chart serves no dashboard: a values file that still sets `dashboard.*` fails to render. |
 | `Service` | Public listener (`service.port`, 443 to the pod's 8443). |
 | `Service` `-admin` | ClusterIP only, port 9091. |
 | `Service` `-metrics` | ClusterIP, port 9090. |

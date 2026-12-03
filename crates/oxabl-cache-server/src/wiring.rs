@@ -7,7 +7,7 @@ use crate::meta::{self, AnyMeta};
 use crate::store::{self, AnyStore};
 use oxabl_cache_core::Engine;
 use oxabl_cache_http::{
-    App, Backend, Dashboard, MeteredMeta, MeteredStore, Metrics, PublicAdmin, TenantDefaults,
+    App, Backend, MeteredMeta, MeteredStore, Metrics, PublicAdmin, TenantDefaults,
 };
 use oxabl_cache_oidc::OidcVerifier;
 use std::sync::Arc;
@@ -54,13 +54,6 @@ pub(crate) async fn build(config: &Config, public_url: &str) -> Result<Arc<App<P
         Some(public) => app.with_public_admin(PublicAdmin::new(
             public.metrics_token.as_ref().map(|token| token.expose()),
         )),
-        None => app,
-    };
-    let app = match &config.dashboard {
-        Some(dashboard) => app.with_dashboard(
-            Dashboard::load(&dashboard.dir, &dashboard.connect_src)
-                .map_err(|error| format!("dashboard: {error}"))?,
-        ),
         None => app,
     };
     Ok(Arc::new(app))

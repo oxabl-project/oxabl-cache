@@ -127,7 +127,7 @@ members
 
 People can join with no hand-off when your identity provider puts them in a group:
 
-1. A tenant administrator registers the issuer, makes it the sign-in issuer, and adds an access policy that gives the group `read` on the cache (protocol.md, `access-policies` and `sign-in`; the dashboard's sign-in page does the same).
+1. A tenant administrator registers the issuer, makes it the sign-in issuer, and adds an access policy that gives the group `read` on the cache (protocol.md, `access-policies` and `sign-in`; the app's sign-in settings page does the same).
 2. Add the issuer to `.oxabl/cache.toml` and commit it:
 
    ```toml

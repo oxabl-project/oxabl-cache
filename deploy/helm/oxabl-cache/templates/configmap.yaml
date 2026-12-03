@@ -110,19 +110,6 @@ data:
     dns_servers = [{{ range $i, $v := .dnsServers }}{{ if $i }}, {{ end }}{{ $v | quote }}{{ end }}]
     {{- end }}
 
-    {{- if .Values.dashboard.enabled }}
-    {{- $origins := list }}
-    {{- range (.Values.oidc.issuerAllowlist | default list) }}
-    {{- $url := urlParse . }}
-    {{- $origins = append $origins (printf "%s://%s" $url.scheme $url.host) }}
-    {{- end }}
-    {{- $origins = concat $origins .Values.dashboard.extraConnectSrc | uniq }}
-
-    [dashboard]
-    dir = "/usr/share/oxabl-cache/dashboard"
-    connect_src = [{{ range $i, $v := $origins }}{{ if $i }}, {{ end }}{{ $v | quote }}{{ end }}]
-    {{- end }}
-
     [log]
     level = {{ .Values.log.level | quote }}
     format = "json"
