@@ -4,6 +4,8 @@
 mod administration;
 #[path = "../single_node/backup.rs"]
 mod backup;
+#[path = "../single_node/bootstrap.rs"]
+mod bootstrap;
 #[path = "../single_node/commit_retry.rs"]
 mod commit_retry;
 #[path = "../single_node/config_rules.rs"]
@@ -12,6 +14,10 @@ mod config_rules;
 mod dashboard;
 #[path = "../single_node/dictionary_and_reports.rs"]
 mod dictionary_and_reports;
+#[path = "../single_node/env_secret_rules.rs"]
+mod env_secret_rules;
+#[path = "../single_node/env_secrets.rs"]
+mod env_secrets;
 #[path = "../single_node/first_write_wins.rs"]
 mod first_write_wins;
 #[path = "../single_node/fs_support.rs"]
@@ -32,10 +38,14 @@ mod me_and_telemetry;
 mod migrate;
 #[path = "../single_node/object_urls.rs"]
 mod object_urls;
+#[path = "../single_node/operator_scopes.rs"]
+mod operator_scopes;
 #[path = "../single_node/operator_tokens.rs"]
 mod operator_tokens;
 #[path = "../single_node/owner_vault.rs"]
 mod owner_vault;
+#[path = "../single_node/platform.rs"]
+mod platform;
 #[path = "../single_node/roster_rules.rs"]
 mod roster_rules;
 #[path = "../single_node/round_trip.rs"]

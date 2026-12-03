@@ -52,6 +52,7 @@ where
                             rate: RATE,
                             burst: BURST,
                             created_at: now,
+                            suspended_at: None,
                         };
                         if !tx.insert_tenant(&tenant)? {
                             return Err(Error::internal("a new tenant id collided"));
@@ -67,6 +68,7 @@ where
                             shape: IssuerShape::Custom,
                             id_claims: vec!["sub".to_owned()],
                             audiences: vec![default_audience(&id)],
+                            required_claim: None,
                             created_at: now,
                         })?;
                     }

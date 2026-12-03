@@ -54,6 +54,10 @@ Set them in the environment, or copy `deploy/fly/deploy.env.example` to `deploy/
 6. Point `DOMAIN` at the app (`fly certs add -a "$FLY_APP" "$DOMAIN"`, then the DNS records it names).
 7. Reach admin through a proxy: `fly proxy 9091 -a "$FLY_APP"`, then the tenant steps of operations.md,
    "Tenant administration".
+8. Only when a service outside Fly (a hosted app) calls the operator API: set
+   `OXABL_CACHED_SERVER_ADMIN_ON_PUBLIC=true` and give that service a scoped token from
+   `oxabl-cache-admin operator-token create --scopes …` (operations.md, "The operator API on the public
+   listener"). The unscoped token from step 5 keeps working through the proxy only.
 
 ## Notes
 

@@ -7,7 +7,7 @@ use crate::meta::{self, AnyMeta};
 use crate::store::{self, AnyStore};
 use oxabl_cache_core::Engine;
 use oxabl_cache_http::{
-    App, Backend, Dashboard, MeteredMeta, MeteredStore, Metrics, TenantDefaults,
+    App, Backend, Dashboard, MeteredMeta, MeteredStore, Metrics, PublicAdmin, TenantDefaults,
 };
 use oxabl_cache_oidc::OidcVerifier;
 use std::sync::Arc;
@@ -29,8 +29,8 @@ pub(crate) async fn build(config: &Config, public_url: &str) -> Result<Arc<App<P
     let metrics = Arc::new(Metrics::default());
     let (store, local) = store::open(config, public_url).await?;
     let mut core = config.core.clone();
-    if let Some(path) = &config.claim_hash_key_file {
-        core.claim_key = Some(keys::read_claim_key(path)?);
+    if let Some(source) = &config.claim_key {
+        core.claim_key = Some(keys::read_claim_key(source)?);
     }
     let verifier = OidcVerifier::new(config.oidc.clone())?;
     let engine = Engine::new(
@@ -50,6 +50,12 @@ pub(crate) async fn build(config: &Config, public_url: &str) -> Result<Arc<App<P
             burst: config.default_burst,
         },
     );
+    let app = match &config.public_admin {
+        Some(public) => app.with_public_admin(PublicAdmin::new(
+            public.metrics_token.as_ref().map(|token| token.expose()),
+        )),
+        None => app,
+    };
     let app = match &config.dashboard {
         Some(dashboard) => app.with_dashboard(
             Dashboard::load(&dashboard.dir, &dashboard.connect_src)

@@ -43,6 +43,15 @@ pub fn adjustable(file: &std::path::Path) -> Vec<(String, String)> {
     ]
 }
 
+/// Writes `offset` (such as `+0` or `+15d`) to the file of [`adjustable`] in one step.
+/// libfaketime reads the file at every clock call and ends the program when it reads a
+/// partial time, so the text goes to a sibling file that is then renamed into place.
+pub fn set_offset(file: &std::path::Path, offset: &str) {
+    let staged = file.with_extension("next");
+    std::fs::write(&staged, offset).expect("clock offset");
+    std::fs::rename(&staged, file).expect("clock offset in place");
+}
+
 /// The multi-threaded libfaketime library next to the `faketime` binary on `PATH`.
 pub fn library() -> PathBuf {
     let path = std::env::var_os("PATH").unwrap_or_default();

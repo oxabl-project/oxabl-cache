@@ -5,6 +5,7 @@
 //! listeners' routers over one shared [`App`].
 
 mod app;
+mod audit;
 mod auth;
 mod body;
 mod ctx;
@@ -19,10 +20,12 @@ pub mod log;
 mod metered;
 mod metrics;
 mod path;
+mod public_admin;
 mod routes;
 
 pub use app::{App, AppEngine, Backend, TenantDefaults};
 pub use dashboard::Dashboard;
 pub use metered::{MeteredMeta, MeteredStore};
 pub use metrics::Metrics;
+pub use public_admin::PublicAdmin;
 pub use routes::{admin_router, metrics_router, public_router};

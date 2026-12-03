@@ -22,7 +22,7 @@ pub struct Config {
     pub evict_low_permille: u64,
     /// One user's personal live and pending bytes, in thousandths of the hard quota.
     pub personal_cap_permille: u64,
-    /// Stored bytes may not exceed this multiple of the hard quota.
+    /// Stored bytes may not exceed this multiple of the hard quota, of a cache and of a tenant.
     pub stored_ceiling_factor: u64,
     /// Report verifications per principal per window.
     pub report_limit: usize,
@@ -34,8 +34,13 @@ pub struct Config {
     pub default_retention_days: u32,
     /// Hard quota for new caches, in bytes.
     pub default_hard_bytes: u64,
+    /// Caches one tenant may hold at once, deleted ones not counted.
+    pub max_caches_per_tenant: u32,
     /// Keys the hashes of OIDC policy claims; without it OIDC trust is not configured.
     pub claim_key: Option<ClaimKey>,
+    /// Issuers the operator names as shared, besides
+    /// [`SHARED_ISSUERS`](crate::domain::oidc::SHARED_ISSUERS).
+    pub shared_issuers: Vec<String>,
     /// Set when the installation serves one tenant only.
     pub single_tenant: Option<SingleTenant>,
 }
@@ -77,7 +82,9 @@ impl Default for Config {
             gc_batch: 500,
             default_retention_days: 30,
             default_hard_bytes: 20 * 1024 * 1024 * 1024,
+            max_caches_per_tenant: 100,
             claim_key: None,
+            shared_issuers: Vec::new(),
             single_tenant: None,
         }
     }

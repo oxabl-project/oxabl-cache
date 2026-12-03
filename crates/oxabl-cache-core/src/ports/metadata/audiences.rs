@@ -34,13 +34,19 @@ pub trait AudiencesTx {
     ) -> Result<bool>;
     /// Forgets the releases made before `before`.
     fn purge_audience_releases(&mut self, before: i64) -> Result<()>;
-    /// Records the id of a proof token of `issuer` as used until `expires_at`, and
-    /// forgets the ids expired at `now`; `false` when the id was used before.
+    /// Forgets the release of one pair, which frees it at once.
+    fn forget_audience_release(&mut self, pair: &AudiencePair) -> Result<()>;
+    /// Records the id of a proof token of `issuer` as used for `tenant` until
+    /// `expires_at`, and forgets the ids expired at `now`; `false` when the id was used
+    /// before.
     fn consume_id_token(
         &mut self,
+        tenant: &TenantId,
         issuer: &str,
         token_id: &str,
         expires_at: i64,
         now: i64,
     ) -> Result<bool>;
+    /// The tenant a used proof token was recorded for, until it is forgotten.
+    fn id_token_tenant(&self, issuer: &str, token_id: &str) -> Result<Option<TenantId>>;
 }

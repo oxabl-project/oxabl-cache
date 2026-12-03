@@ -67,8 +67,7 @@ impl S3Store {
             config.region.clone(),
         )
         .map_err(|error| Error::bad_request(format!("store.endpoint: {error}")))?;
-        let credentials =
-            credentials::from_files(&config.access_key_id_file, &config.secret_access_key_file)?;
+        let credentials = credentials::read_both(&config.access_key_id, &config.secret_access_key)?;
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)

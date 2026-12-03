@@ -1,6 +1,6 @@
 //! Shared input rules of issuers, client ids and policies.
 
-use crate::domain::oidc::{AUDIENCE_PREFIX, default_audience};
+use crate::domain::oidc::{AUDIENCE_PREFIX, SHARED_ISSUERS, default_audience};
 use crate::error::{Error, Result};
 use crate::ids::TenantId;
 
@@ -77,4 +77,19 @@ pub(crate) fn check_client_id(tenant: &TenantId, client_id: &str) -> Result<()> 
         ));
     }
     Ok(())
+}
+
+/// Whether the issuer is shared by many organizations: built in, or named by the operator.
+/// Case and trailing slashes do not matter.
+pub(crate) fn is_shared_issuer(url: &str, configured: &[String]) -> bool {
+    let wanted = comparable(url);
+    SHARED_ISSUERS
+        .iter()
+        .copied()
+        .chain(configured.iter().map(String::as_str))
+        .any(|shared| comparable(shared) == wanted)
+}
+
+fn comparable(url: &str) -> String {
+    url.trim_end_matches('/').to_ascii_lowercase()
 }

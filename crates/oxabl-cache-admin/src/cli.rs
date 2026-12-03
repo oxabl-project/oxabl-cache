@@ -77,7 +77,8 @@ pub enum TenantCommand {
     Suspend { tenant: String },
     /// Lift a suspension.
     Resume { tenant: String },
-    /// Delete a tenant and its caches.
+    /// Delete a tenant and its caches. A scoped token deletes only a tenant suspended
+    /// for 30 days.
     Delete { tenant: String },
     /// Change a tenant's quotas; flags left out keep their value. Sizes accept `none`.
     Quota {
@@ -130,6 +131,11 @@ pub enum OperatorTokenCommand {
         /// Lifetime in whole days, such as 30d. Without it the server's default applies.
         #[arg(long)]
         expires: Option<String>,
+        /// Comma-separated operator scopes, such as tenants:read,usage. Without it the
+        /// token is unscoped. Scopes: tenants:read, tenants:write, tenants:admins,
+        /// tenants:delete, tenant-tokens, scrub, usage, health, tokens, audiences:write.
+        #[arg(long)]
+        scopes: Option<String>,
         /// Label stored with the token.
         #[arg(long, default_value = "operator")]
         name: String,

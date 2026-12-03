@@ -54,7 +54,8 @@ where
 {
     /// Files a request to add the caller's device to the cache's roster. The caller
     /// is a signed-in user who reads the cache, and `id_token` is a fresh ID token of
-    /// that same person whose `nonce` is [`join_nonce`] of the descriptor. A new request
+    /// that same person whose `nonce` is [`join_nonce`] of the descriptor, carrying its
+    /// issuer's required claim. A new request
     /// replaces the caller's pending one for the cache.
     pub async fn file_join_request<V: IdentityVerifier>(
         &self,
@@ -81,6 +82,15 @@ where
             })
             .await?;
         let identity = verifier.verify(&issuers, &id_token).await?;
+        let issuer = issuers
+            .iter()
+            .find(|issuer| issuer.url == identity.issuer)
+            .ok_or(Error::Unauthenticated)?;
+        if !self.carries_required_claim(issuer, &identity)? {
+            return Err(Error::Forbidden(
+                "the ID token does not carry the issuer's required claim",
+            ));
+        }
         if identity.issuer != user.issuer || identity.subject != user.subject {
             return Err(Error::Forbidden("the ID token names another person"));
         }

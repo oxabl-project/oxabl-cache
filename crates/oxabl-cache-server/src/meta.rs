@@ -40,7 +40,7 @@ impl MetadataStore for AnyMeta {
 pub(crate) fn postgres_options(metadata: &Metadata) -> Result<Option<PostgresOptions>, String> {
     let Metadata::Postgres {
         url,
-        password_file,
+        password,
         ca_file,
         max_connections,
         statement_timeout,
@@ -49,15 +49,14 @@ pub(crate) fn postgres_options(metadata: &Metadata) -> Result<Option<PostgresOpt
     else {
         return Ok(None);
     };
-    let mut options = PostgresOptions::new(url.clone());
+    let mut options = PostgresOptions::new(url.expose());
     options.ca_file = ca_file.clone();
     options.max_connections = *max_connections;
     options.statement_timeout = *statement_timeout;
     options.idle_in_transaction_timeout = *idle_in_transaction_timeout;
-    if let Some(path) = password_file {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| format!("cannot read password file {}: {error}", path.display()))?;
-        options.password = Some(text.trim_end_matches(['\n', '\r']).to_owned());
+    if let Some(source) = password {
+        let text = source.read("password")?;
+        options.password = Some(text.expose().trim_end_matches(['\n', '\r']).to_owned());
     }
     Ok(Some(options))
 }

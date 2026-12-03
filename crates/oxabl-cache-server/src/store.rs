@@ -16,6 +16,13 @@ pub(crate) enum AnyStore {
     S3(S3Store),
 }
 
+fn url_key(config: &Config) -> std::result::Result<&crate::config::SecretSource, String> {
+    config
+        .url_key
+        .as_ref()
+        .ok_or_else(|| "a local-disk store needs keys.url_key_file or keys.url_key_env".to_owned())
+}
+
 /// Opens the store of `config`. The local-disk store is also returned by itself: the
 /// object route serves its objects. An S3 store runs its conformance probe first.
 pub(crate) async fn open(
@@ -24,7 +31,7 @@ pub(crate) async fn open(
 ) -> std::result::Result<(AnyStore, Option<FsStore>), String> {
     match &config.store {
         StoreConfig::Fs { root } => {
-            let url_keys = keys::read_url_keys(&config.url_key_file)?;
+            let url_keys = keys::read_url_keys(url_key(config)?)?;
             let store = FsStore::open(root.clone(), public_url, url_keys)
                 .map_err(|error| format!("cannot open the object store: {error}"))?;
             Ok((AnyStore::Fs(store.clone()), Some(store)))
@@ -42,7 +49,7 @@ pub(crate) async fn open(
 pub(crate) fn open_for_reading(config: &Config) -> std::result::Result<AnyStore, String> {
     let opened = match &config.store {
         StoreConfig::Fs { root } => {
-            let url_keys = keys::read_url_keys(&config.url_key_file)?;
+            let url_keys = keys::read_url_keys(url_key(config)?)?;
             FsStore::open_existing(root.clone(), "http://localhost", url_keys).map(AnyStore::Fs)
         }
         StoreConfig::S3(s3) => S3Store::open_unprobed(s3).map(AnyStore::S3),

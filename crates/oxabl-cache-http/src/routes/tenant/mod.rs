@@ -1,5 +1,6 @@
 //! Tenant administration routes (scope `tenant:admin`).
 
+pub(crate) mod admin_invites;
 pub(crate) mod caches;
 pub(crate) mod grants;
 pub(crate) mod oidc;

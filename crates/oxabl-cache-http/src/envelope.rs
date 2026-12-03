@@ -53,6 +53,10 @@ fn render_error(error: &ApiError, request_id: &str) -> Value {
     if let (Some(reason), Some(fields)) = (error.reason, body.as_object_mut()) {
         fields.insert("reason".into(), Value::from(reason));
     }
+    if let (Some(field), Some(fields)) = (&error.field, body.as_object_mut()) {
+        let (name, value) = field.as_ref();
+        fields.insert((*name).into(), value.clone());
+    }
     json!({ "error": body })
 }
 

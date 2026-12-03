@@ -214,6 +214,19 @@ fn an_exchange_without_registered_issuers_is_refused() {
         Some(&json!({"name": "p", "issuer": "https://idp.example", "claims": {"sub": "x"}, "grants": []})),
     );
     assert_eq!(policy.status, 501, "no claim hash key is configured");
+    let restricted = world.admin.json(
+        "POST",
+        "/v1/tenant/oidc/issuers",
+        Some(
+            &json!({"issuer": "https://idp.example", "id_claims": ["sub"],
+                     "required_claim": {"claim": "hd", "value": "example.com"}}),
+        ),
+    );
+    assert_eq!(
+        (restricted.status, restricted.error_code().as_str()),
+        (501, "not_configured"),
+        "a required claim needs the claim hash key"
+    );
     let denied = world.reader.json("GET", "/v1/tenant/oidc/issuers", None);
     assert_eq!(denied.status, 403);
     let session = world.admin.json("DELETE", "/v1/auth/session", None);

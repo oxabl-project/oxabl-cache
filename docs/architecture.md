@@ -350,8 +350,10 @@ and `token_grants`, `sessions` and `session_grants`, `oidc_issuers` and
 `dictionary_pointers`, `packs`, `segments`, `entries`, `entry_access`,
 `usage_ledger`, `ledger_nodes`, `ledger_days`, `nodes`, `scrub_queue`,
 `operator_tokens` (operator credentials for the admin listener, stored as SHA-256
-hashes with expiry and revocation), and `gc_leader` (the fencing epoch).
-`tenants` and `caches` carry `deleted_at`, the tombstone. The schema
+hashes with expiry, revocation and a scope mask, `NULL` for an unscoped token), and
+`gc_leader` (the fencing epoch).
+`tenants` and `caches` carry `deleted_at`, the tombstone; `tenants` also carries
+`suspended_at`, which starts the delete hold of a scoped operator token. The schema
 enforces the invariants as well as the code:
 - `UNIQUE (cache_id, segment_id)` on entries (invariant 4);
 - foreign keys from entries to segments (their own segment and the dictionary),

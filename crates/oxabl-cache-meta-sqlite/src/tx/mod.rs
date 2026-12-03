@@ -2,6 +2,7 @@
 
 mod accounts;
 mod admin;
+mod admin_invites;
 mod audiences;
 mod entries;
 mod fence;

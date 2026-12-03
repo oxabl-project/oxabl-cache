@@ -128,6 +128,10 @@ prefixed_id!(
     /// A request to join a cache's roster, `j_` plus 26 base32 characters.
     JoinRequestId, 16, "j_"
 );
+prefixed_id!(
+    /// An invitation to become a tenant administrator, `i_` plus 26 base32 characters.
+    InviteId, 16, "i_"
+);
 hex_id!(
     /// A pack, 32 hex characters.
     PackId, 16

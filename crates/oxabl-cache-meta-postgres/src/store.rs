@@ -17,8 +17,9 @@ use tokio_postgres::config::SslMode;
 
 const KEEPALIVE: Duration = Duration::from_secs(30);
 
-/// How to reach the database.
-#[derive(Debug, Clone)]
+/// How to reach the database. `Debug` shows neither the URL, which may carry a password,
+/// nor the password.
+#[derive(Clone)]
 pub struct PostgresOptions {
     /// A `postgres://` URL. TLS is required unless the URL says `sslmode=disable`.
     pub url: String,
@@ -34,6 +35,23 @@ pub struct PostgresOptions {
     pub statement_timeout: Duration,
     /// How long a transaction may sit idle before the database ends its session.
     pub idle_in_transaction_timeout: Duration,
+}
+
+impl std::fmt::Debug for PostgresOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PostgresOptions")
+            .field("url", &"[redacted]")
+            .field("password", &self.password.as_ref().map(|_| "[redacted]"))
+            .field("ca_file", &self.ca_file)
+            .field("max_connections", &self.max_connections)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("statement_timeout", &self.statement_timeout)
+            .field(
+                "idle_in_transaction_timeout",
+                &self.idle_in_transaction_timeout,
+            )
+            .finish()
+    }
 }
 
 impl PostgresOptions {

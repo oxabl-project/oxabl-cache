@@ -4,15 +4,20 @@
 use crate::app::{App, Backend};
 use crate::auth::Authed;
 use crate::error::ApiError;
-use crate::json::{empty, json_response, parse_scopes, read_json, scope_names};
+use crate::json::{
+    RequiredClaimBody, empty, json_response, parse_scopes, read_json, required_claim_json,
+    scope_names,
+};
 use crate::path::cache_id;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
+use futures_util::future::join_all;
 use oxabl_cache_core::Error;
 use oxabl_cache_core::domain::oidc::{Issuer, IssuerShape, WorkloadPolicy};
 use oxabl_cache_core::domain::scope::Grant;
+use oxabl_cache_core::ports::IdentityVerifier;
 use oxabl_cache_core::usecases::{IssuerSpec, PolicySpec};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -25,6 +30,7 @@ struct NewIssuer {
     shape: Option<String>,
     #[serde(default)]
     id_claims: Vec<String>,
+    required_claim: Option<RequiredClaimBody>,
 }
 
 #[derive(Deserialize)]
@@ -61,8 +67,22 @@ fn issuer_json(issuer: &Issuer) -> Value {
         "shape": issuer.shape.name(),
         "id_claims": issuer.id_claim_sets(),
         "audiences": issuer.audiences,
+        "required_claim": required_claim_json(issuer),
         "created_at": issuer.created_at,
     })
+}
+
+/// [`issuer_json`] with the origins of the issuer's token endpoint and key set, from its
+/// discovery document through the verifier's guarded and cached fetch; `null` when it
+/// cannot be had.
+async fn issuer_with_origins<V: IdentityVerifier>(verifier: &V, issuer: &Issuer) -> Value {
+    let origins = verifier.issuer_origins(&issuer.url).await;
+    let (token_endpoint, jwks_uri) =
+        origins.map_or((None, None), |found| (found.token_endpoint, found.jwks_uri));
+    let mut value = issuer_json(issuer);
+    value["token_endpoint_origin"] = json!(token_endpoint);
+    value["jwks_uri_origin"] = json!(jwks_uri);
+    value
 }
 
 fn policy_json(policy: &WorkloadPolicy) -> Value {
@@ -91,7 +111,12 @@ pub(crate) async fn list_issuers<B: Backend>(
     auth: Authed,
 ) -> Result<Response, ApiError> {
     let issuers = app.engine.list_issuers(&auth.caller).await?;
-    let issuers: Vec<Value> = issuers.iter().map(issuer_json).collect();
+    let issuers: Vec<Value> = join_all(
+        issuers
+            .iter()
+            .map(|issuer| issuer_with_origins(&app.verifier, issuer)),
+    )
+    .await;
     Ok(json_response(
         StatusCode::OK,
         &json!({ "issuers": issuers }),
@@ -99,7 +124,7 @@ pub(crate) async fn list_issuers<B: Backend>(
 }
 
 /// Registers an issuer after the verifier vetted it. The identical registration again
-/// is a 200, a different shape or id claims a 409.
+/// is a 200, a different shape, id claims or required claim a 409.
 pub(crate) async fn add_issuer<B: Backend>(
     State(app): State<Arc<App<B>>>,
     auth: Authed,
@@ -116,6 +141,7 @@ pub(crate) async fn add_issuer<B: Backend>(
         url: body.issuer.clone(),
         shape,
         id_claims: body.id_claims,
+        required_claim: body.required_claim.map(Into::into),
     };
     let created = app
         .engine

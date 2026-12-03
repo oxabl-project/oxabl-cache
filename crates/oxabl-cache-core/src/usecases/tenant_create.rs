@@ -43,6 +43,7 @@ where
             rate: spec.rate,
             burst: spec.burst,
             created_at: self.now(),
+            suspended_at: None,
         };
         let id = tenant.id;
         self.meta
@@ -61,11 +62,22 @@ where
     }
 
     /// Suspends or resumes a tenant (an operator action). Every credential of a
-    /// suspended tenant is refused at once.
+    /// suspended tenant is refused at once. The suspension time is stamped when an
+    /// active tenant is suspended, kept when a suspended one is suspended again, and
+    /// cleared on resume.
     pub async fn set_tenant_status(&self, tenant: TenantId, status: TenantStatus) -> Result<()> {
+        let now = self.now();
         self.meta
             .transact(move |tx| {
-                if tx.set_tenant_status(&tenant, status)? {
+                let current = tx.tenant(&tenant)?.ok_or(Error::NotFound)?;
+                let suspended_at = match (current.status, status) {
+                    (_, TenantStatus::Active) => None,
+                    (TenantStatus::Active, TenantStatus::Suspended) => Some(now),
+                    (TenantStatus::Suspended, TenantStatus::Suspended) => {
+                        Some(current.suspended_at.unwrap_or(now))
+                    }
+                };
+                if tx.set_tenant_status(&tenant, status, suspended_at)? {
                     Ok(())
                 } else {
                     Err(Error::NotFound)

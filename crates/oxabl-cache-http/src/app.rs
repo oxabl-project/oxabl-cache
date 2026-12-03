@@ -3,6 +3,7 @@
 use crate::dashboard::Dashboard;
 use crate::limiter::RateLimiter;
 use crate::metrics::Metrics;
+use crate::public_admin::PublicAdmin;
 use oxabl_cache_core::Engine;
 use oxabl_cache_core::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler};
 use oxabl_cache_core::usecases::FlushReport;
@@ -55,6 +56,7 @@ pub struct App<B: Backend> {
     pub defaults: TenantDefaults,
     /// The web dashboard served under `/app/`, when one is configured.
     pub dashboard: Option<Dashboard>,
+    pub(crate) public_admin: Option<PublicAdmin>,
     pub(crate) limiter: RateLimiter,
     leader: AtomicBool,
 }
@@ -75,6 +77,7 @@ impl<B: Backend> App<B> {
             metrics,
             defaults,
             dashboard: None,
+            public_admin: None,
             limiter: RateLimiter::default(),
             leader: AtomicBool::new(false),
         }
@@ -84,6 +87,14 @@ impl<B: Backend> App<B> {
     #[must_use]
     pub fn with_dashboard(mut self, dashboard: Dashboard) -> Self {
         self.dashboard = Some(dashboard);
+        self
+    }
+
+    /// Serves the operator API to scoped operator tokens on the public listener, and
+    /// `/metrics` there when `public` has a metrics token.
+    #[must_use]
+    pub fn with_public_admin(mut self, public: PublicAdmin) -> Self {
+        self.public_admin = Some(public);
         self
     }
 
