@@ -7,7 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{LoginConfig, TenantId};
+use crate::cache::{Issuer, LoginConfig, TenantId};
 use crate::http::middleware::PageConnectSrc;
 
 /// The session key of the pending sign-in.
@@ -205,6 +205,21 @@ pub fn login_origins(config: &LoginConfig) -> Vec<String> {
             Some(config.issuer.as_str()),
             config.token_endpoint_origin.as_deref(),
             config.jwks_uri_origin.as_deref(),
+        ]
+        .into_iter()
+        .flatten(),
+    )
+}
+
+/// What a sign-in with a registered issuer connects to: the issuer, its token endpoint and its
+/// key set, as the server's issuer list names them. A provider may keep its token endpoint on
+/// another origin than the issuer's.
+pub fn issuer_origins(issuer: &Issuer) -> Vec<String> {
+    origins(
+        [
+            Some(issuer.issuer.as_str()),
+            issuer.token_endpoint_origin.as_deref(),
+            issuer.jwks_uri_origin.as_deref(),
         ]
         .into_iter()
         .flatten(),

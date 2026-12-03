@@ -3,14 +3,13 @@
 
 use laravel::inertia::HttpResponse;
 use laravel::prelude::*;
-use laravel::task;
 use serde::Serialize;
 
 use crate::cache::{CacheClient, Error};
 use crate::http::handlers::sign_in::{RANDOM_CHARS, refusal};
 use crate::http::handlers::sign_in_settings::{NEEDS_TENANT_ADMIN, Notice, back_to_settings};
 use crate::http::member::{Member, refused};
-use crate::http::sign_in::{PENDING_PROOF, PENDING_SECONDS, PROOF, PendingProof, login_origins, origins};
+use crate::http::sign_in::{PENDING_PROOF, PENDING_SECONDS, PROOF, PendingProof, issuer_origins};
 
 /// The scopes of the check: enough for the token to name the person who signs in.
 const SCOPES: [&str; 3] = ["openid", "profile", "email"];
@@ -51,8 +50,7 @@ pub async fn store(
             "A client id is 1 to 256 printable ASCII characters, without spaces.",
         ));
     }
-    let (issuers, login) = task::join!(client.issuers(&member.token), client.login_config(Some(&member.tenant)),);
-    let issuers = match issuers {
+    let issuers = match client.issuers(&member.token).await {
         Ok(issuers) => issuers,
         Err(error) if error.is_forbidden() => return Ok(refusal(StatusCode::FORBIDDEN, NEEDS_TENANT_ADMIN)),
         Err(Error::Unauthenticated) => return Err(refused(Error::Unauthenticated)),
@@ -64,19 +62,13 @@ pub async fn store(
             ));
         }
     };
-    if !issuers.iter().any(|issuer| issuer.issuer == input.issuer) {
+    let Some(registered) = issuers.iter().find(|issuer| issuer.issuer == input.issuer) else {
         return Ok(refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "That issuer is not registered for this tenant.",
         ));
-    }
-
-    // The server names the token endpoint and key set of its current sign-in issuer only.
-    let mut reachable = vec![input.issuer.clone()];
-    if let Some(login) = login.ok().filter(|login| login.issuer == input.issuer) {
-        reachable.extend(login_origins(&login));
-    }
-    let connect_src = origins(reachable.iter().map(String::as_str));
+    };
+    let connect_src = issuer_origins(registered);
     let pending = PendingProof {
         state: laravel::str::random(RANDOM_CHARS),
         nonce: laravel::str::random(RANDOM_CHARS),
