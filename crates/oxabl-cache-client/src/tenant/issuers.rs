@@ -45,7 +45,9 @@ pub struct IssuerInfo {
     pub jwks_uri_origin: Option<String>,
 }
 
-fn claim_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+pub(super) fn claim_name<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
     #[derive(Deserialize)]
     struct Named {
         claim: String,
@@ -56,20 +58,6 @@ fn claim_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, 
 #[derive(Deserialize)]
 struct Listing {
     issuers: Vec<IssuerInfo>,
-}
-
-/// What the server says about a refused registration of a shared issuer.
-fn needs_claim(error: TenantError, sent_claim: bool) -> TenantError {
-    match error {
-        TenantError::Refused {
-            status: 400,
-            message: Some(message),
-            ..
-        } if !sent_claim && message.contains("required_claim") => {
-            TenantError::RequiredClaimNeeded(message)
-        }
-        other => other,
-    }
 }
 
 impl TenantAdmin {
@@ -93,8 +81,7 @@ impl TenantAdmin {
         }
         let (status, answer) = self
             .send_status(Method::POST, "/v1/tenant/oidc/issuers", Some(&body))
-            .await
-            .map_err(|error| needs_claim(error, issuer.required_claim.is_some()))?;
+            .await?;
         Ok((parse(&answer)?, status == 201))
     }
 

@@ -7,6 +7,7 @@ mod issuers;
 mod listings;
 mod sign_in;
 mod tokens;
+mod webhooks;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -31,6 +32,7 @@ pub use issuers::{IssuerInfo, NewIssuer, RequiredClaim};
 pub use listings::{GrantInfo, PolicyInfo, UserInfo};
 pub use sign_in::{ClaimChange, SignIn};
 pub use tokens::{CreatedToken, NewToken, TokenGrant, TokenInfo};
+pub use webhooks::{CreatedWebhook, WebhookAdmin, WebhookInfo};
 
 const BODY_CAP: usize = 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -48,8 +50,8 @@ pub enum TenantError {
     WrongTenant,
     /// The input is malformed.
     Invalid(&'static str),
-    /// The issuer is a shared one, which the server registers only with a required claim.
-    /// Holds the server's own sentence.
+    /// The issuer is a shared one, which the server registers or keeps only with a required
+    /// claim (400 with the reason `required_claim_needed`). Holds the server's own sentence.
     RequiredClaimNeeded(String),
     /// The server answered an error.
     Refused {
@@ -199,13 +201,22 @@ struct Envelope {
 struct EnvelopeError {
     code: Option<String>,
     message: Option<String>,
+    reason: Option<String>,
+}
+
+/// The stable reason of a 400 for a shared issuer left without a required claim.
+const REQUIRED_CLAIM_NEEDED: &str = "required_claim_needed";
+
+/// An authenticated connection to a server: the HTTP client, the server and the bearer token.
+struct Wire {
+    http: Client,
+    server: String,
+    token: SecretString,
 }
 
 /// The tenant API as a `tenant:admin` credential uses it.
 pub struct TenantAdmin {
-    http: Client,
-    server: String,
-    token: SecretString,
+    wire: Wire,
     me: Me,
 }
 
@@ -223,25 +234,8 @@ impl TenantAdmin {
     /// session) and checks with the server that it is a `tenant:admin` credential of the
     /// target's tenant.
     pub async fn open_as(target: &TenantTarget) -> Result<Self, TenantError> {
-        check_server(&target.server)?;
-        let roots = roots::load(target.ca_file.as_deref())?;
-        let http = http_client(1, &roots).map_err(|_| TenantError::Unreachable)?;
-        let server = target.server.as_str().trim_end_matches('/').to_owned();
-        let state = StateDirs::new(target.state_dir.as_deref());
-        let auth = Authenticator::establish(
-            &target.credentials,
-            &http,
-            &server,
-            target.tenant,
-            target.client_id.as_deref(),
-            &state,
-        )
-        .await?;
-        let (_, token) = auth.bearer();
         let mut admin = Self {
-            http,
-            server,
-            token,
+            wire: Wire::establish(target).await?,
             me: Me {
                 tenant: String::new(),
                 tenant_admin: false,
@@ -267,6 +261,52 @@ impl TenantAdmin {
     /// Whether the tenant has the cache `cache`, `c_…`.
     pub fn has_cache(&self, cache: &str) -> bool {
         self.me.caches.iter().any(|c| c.id == cache)
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Vec<u8>, TenantError> {
+        self.wire.send(method, path, body).await
+    }
+
+    /// Like `send`, with the success status: a creation is 201, the identical one again 200.
+    async fn send_status(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Vec<u8>), TenantError> {
+        self.wire.send_status(method, path, body).await
+    }
+}
+
+impl Wire {
+    /// Resolves the credential of `target` (a token, a CI identity or the stored login
+    /// session). Whether it carries any scope is for the server to say.
+    async fn establish(target: &TenantTarget) -> Result<Self, TenantError> {
+        check_server(&target.server)?;
+        let roots = roots::load(target.ca_file.as_deref())?;
+        let http = http_client(1, &roots).map_err(|_| TenantError::Unreachable)?;
+        let server = target.server.as_str().trim_end_matches('/').to_owned();
+        let state = StateDirs::new(target.state_dir.as_deref());
+        let auth = Authenticator::establish(
+            &target.credentials,
+            &http,
+            &server,
+            target.tenant,
+            target.client_id.as_deref(),
+            &state,
+        )
+        .await?;
+        let (_, token) = auth.bearer();
+        Ok(Self {
+            http,
+            server,
+            token,
+        })
     }
 
     async fn send(
@@ -313,6 +353,14 @@ impl TenantAdmin {
             401 => Err(TenantError::Authentication),
             _ => {
                 let envelope = serde_json::from_slice::<Envelope>(&bytes).ok();
+                if let Some(error) = envelope.as_ref().map(|e| &e.error)
+                    && status == 400
+                    && error.reason.as_deref() == Some(REQUIRED_CLAIM_NEEDED)
+                {
+                    return Err(TenantError::RequiredClaimNeeded(
+                        error.message.clone().unwrap_or_default(),
+                    ));
+                }
                 Err(TenantError::Refused {
                     status,
                     code: envelope.as_ref().and_then(|e| e.error.code.clone()),
