@@ -479,7 +479,16 @@ async fn every_operator_route_that_binds_an_administrator_writes_one_audit_line(
     }
     let log = env.server.log();
     for secret in [&app, &env.server.operator, &good] {
-        let tail = secret.rsplit(['_', '.']).next().expect("secret part");
+        // A JWT is checked by its signature, a prefixed token by its secret after the last `_`.
+        // A JWT is not split on `_`: base64url uses it, and a short piece matches by chance.
+        let tail = match secret.rsplit_once('.') {
+            Some((_, signature)) => signature,
+            None => secret.rsplit('_').next().expect("part"),
+        };
+        assert!(
+            tail.len() >= 20,
+            "a part long enough to mean a leak: {tail}"
+        );
         assert!(!log.contains(tail), "a credential reached the log");
     }
 }

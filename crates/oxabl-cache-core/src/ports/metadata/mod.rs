@@ -6,6 +6,7 @@ mod audiences;
 mod caches;
 mod credentials;
 mod entries;
+mod events;
 mod fence;
 mod grants;
 mod join_requests;
@@ -24,6 +25,7 @@ mod telemetry;
 mod tenants;
 mod users;
 mod vaults;
+mod webhooks;
 
 pub use admin::AdminTx;
 pub use admin_invites::AdminInvitesTx;
@@ -31,6 +33,7 @@ pub use audiences::{AudienceRelease, AudiencesTx};
 pub use caches::CachesTx;
 pub use credentials::CredentialsTx;
 pub use entries::{EntriesTx, EvictionScope};
+pub use events::EventsTx;
 pub use fence::FenceTx;
 pub use grants::GrantsTx;
 pub use join_requests::JoinRequestsTx;
@@ -49,6 +52,7 @@ pub use telemetry::TelemetryTx;
 pub use tenants::TenantsTx;
 pub use users::{User, UsersTx};
 pub use vaults::VaultsTx;
+pub use webhooks::WebhooksTx;
 
 use crate::error::Result;
 use crate::ids::{CacheId, TenantId};
@@ -75,11 +79,13 @@ pub trait MetaTx:
     + ScrubQueueTx
     + SegmentsTx
     + EntriesTx
+    + EventsTx
     + LedgerTx
     + FenceTx
     + TeardownTx
     + TelemetryTx
     + VaultsTx
+    + WebhooksTx
 {
 }
 
@@ -103,11 +109,13 @@ impl<T> MetaTx for T where
         + ScrubQueueTx
         + SegmentsTx
         + EntriesTx
+        + EventsTx
         + LedgerTx
         + FenceTx
         + TeardownTx
         + TelemetryTx
         + VaultsTx
+        + WebhooksTx
 {
 }
 

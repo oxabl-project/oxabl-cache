@@ -115,7 +115,8 @@ crates/
   oxabl-cache-meta-postgres  MetadataStore on Postgres (multi node)
   oxabl-cache-store-fs       ObjectStore on a local directory; its URLs are served by oxabl-cache-http
   oxabl-cache-store-s3       ObjectStore on the portable S3 subset (SigV4, presigned URLs, Range)
-  oxabl-cache-oidc           IdentityVerifier: JWT and JWKS validation, issuer guard, trust policies
+  oxabl-cache-egress         the egress guard: forbidden address ranges, DNS, the guarded HTTPS client
+  oxabl-cache-oidc           IdentityVerifier: JWT and JWKS validation, issuer fetches, trust policies
   oxabl-cache-http           axum routes, extractors, error envelope, rate limiting
   oxabl-cache-server         `oxabl-cache-server` binary: config, wiring, serve, migrate, backup, scrub
   oxabl-cache-admin          `oxabl-cache-admin` binary: operator CLI over the admin API
@@ -130,6 +131,7 @@ oxabl-cache-cli ─► oxabl-cache-client ─► oxabl-cache-crypto ─► oxabl
 app/ (browser worker) ─► oxabl-cache-web-crypto ─► oxabl-cache-crypto (portable)
 oxabl-cache-server ─► oxabl-cache-http ─► oxabl-cache-core ─► oxabl-cache-format
 oxabl-cache-server ─► {meta-sqlite, meta-postgres, store-fs, store-s3, oidc} ─► oxabl-cache-core
+oxabl-cache-server ─► oxabl-cache-egress ◄─ oxabl-cache-oidc
 oxabl-cache-admin ─► (HTTP only; no server crate)
 ```
 
@@ -350,7 +352,12 @@ and `token_grants`, `sessions` and `session_grants`, `oidc_issuers` and
 `dictionary_pointers`, `packs`, `segments`, `entries`, `entry_access`,
 `usage_ledger`, `ledger_nodes`, `ledger_days`, `nodes`, `scrub_queue`,
 `operator_tokens` (operator credentials for the admin listener, stored as SHA-256
-hashes with expiry, revocation and a scope mask, `NULL` for an unscoped token), and
+hashes with expiry, revocation and a scope mask, `NULL` for an unscoped token),
+`event_outbox` (events for the event sink: id, kind, tenant, data, a unique dedup key,
+attempts, next attempt and delivery time) and `event_marks` (the thresholds a token or a
+quota has crossed, so a notice is raised once per crossing), `webhooks` (each cache's
+customer webhooks: URL, signing secret, kinds and delivery state; the outbox rows of a
+webhook carry its `webhook_id`), and
 `gc_leader` (the fencing epoch).
 `tenants` and `caches` carry `deleted_at`, the tombstone; `tenants` also carries
 `suspended_at`, which starts the delete hold of a scoped operator token. The schema
@@ -507,7 +514,8 @@ partition. Every GC write transaction is therefore fenced:
   value.
 - Every GC write transaction first requires its epoch. That covers retention,
   eviction, mark, the three writes of compaction, the two of the sweep, queued and
-  weekly scrubs, ledger close and snapshot, and teardown. On Postgres the check is
+  weekly scrubs, ledger close and snapshot, teardown, and the event sink's threshold
+  scan, outbox reads and delivery records. On Postgres the check is
   `SELECT epoch … FOR SHARE` under the transaction's scope locks.
 - So a takeover's `UPDATE` waits for older transactions already in flight, and every
   later one sees the new epoch and fails with `Fenced`.
@@ -631,6 +639,28 @@ fenced.
   bytes, plus one grace window of churn. The client treats a refusal as "not stored",
   and a build never fails because the cache is full. Billing uses stored bytes
   (operations.md).
+
+## Events
+
+With `[notify] url` set, a use case that raises an event (a join request, a suspension,
+a new tenant administrator) writes it to `event_outbox` through the `EventsTx` port, in
+the transaction of the change itself, so a change that rolls back raises nothing.
+Thresholds (a token 14 and 3 days before its expiry, a quota at 80% and full, re-armed
+below 75%) are scanned at each GC run, and each crossing leaves a mark in `event_marks`.
+A ticker of its own, every 5 s on the GC leader, posts due events in batches to the
+sink through `oxabl-cache-egress` and records the outcome; like the GC jobs, these
+transactions are fenced by the leader epoch. Delivery is at least once: an event whose
+answer was lost is sent again, and the receiver deduplicates by event id. Without
+`[notify]` no event is written. protocol.md, "Event sink", has the wire format.
+
+Customer webhooks ride on the same outbox. The use case that raises an event of a cache
+also writes one row per webhook of the cache that hears of it, through the `WebhooksTx`
+port, in the same transaction, whether or not `[notify]` is set; these rows carry the
+webhook's id, and the event sink's reads skip them. Their retry, drop and purge are the
+outbox's, per row. The ticker starts one task per webhook with due rows, so a slow
+receiver holds up only its own webhook, and the webhook itself backs off and is disabled
+after 3 days of failures. Deleting a webhook, its cache or its tenant deletes its rows in
+the same transaction. protocol.md, "Customer webhooks", has the wire format.
 
 ## Corruption-proofing summary
 

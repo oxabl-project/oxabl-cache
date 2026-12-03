@@ -1,6 +1,7 @@
 //! The first human administrator of a tenant, named by an operator: by issuer and
 //! subject, or by an ID token that also proves the tenant's sign-in pair.
 
+use crate::domain::admin_invite::{AdminBound, AdminVia};
 use crate::domain::oidc::{
     AUDIENCE_RESERVATION_SECS, Issuer, IssuerShape, SignIn, default_audience,
 };
@@ -8,10 +9,11 @@ use crate::domain::scope::{Grant, Scope, ScopeSet};
 use crate::domain::tenant::TenantStatus;
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
-use crate::ids::{PrincipalId, TenantId};
+use crate::ids::{CredentialId, PrincipalId, TenantId};
 use crate::ports::TxScope;
 use crate::ports::metadata::{MetaTx, User};
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler};
+use crate::usecases::events::raise_admin_bound;
 use crate::usecases::oidc_rules::{check_client_id, check_issuer_url};
 use crate::usecases::required_claim::{RequiredClaim, RequiredClaimChange};
 use crate::usecases::sign_in::{claim, release};
@@ -44,10 +46,12 @@ where
     /// issuer for the tenant when it is not yet (after the verifier vetted it; a shared
     /// issuer is refused, as it needs a required claim), and returns the principal and
     /// whether it is new. Doing it again for the same subject returns the
-    /// same principal. For operators; the caller authenticated as one.
+    /// same principal. For operators; the caller authenticated as `operator`, which a new
+    /// administrator's `admin.bound` event names.
     pub async fn bootstrap_tenant_admin<V: IdentityVerifier>(
         &self,
         verifier: &V,
+        operator: CredentialId,
         tenant: TenantId,
         issuer: String,
         subject: String,
@@ -63,12 +67,15 @@ where
             verifier.probe_issuer(&issuer).await?;
         }
         let now = self.now();
+        let events = self.config.events;
         self.meta
             .transact_in(TxScope::Tenant(tenant), move |tx| {
                 if tx.issuer(&tenant, &issuer)?.is_none() {
                     tx.insert_issuer(&admin_issuer(tenant, issuer.clone(), now))?;
                 }
-                bind_admin(tx, &tenant, &issuer, &subject, now)
+                let bound = bind_admin(tx, &tenant, &issuer, &subject, now)?;
+                raise_operator_bound(tx, events, tenant, bound, operator, now)?;
+                Ok(bound)
             })
             .await
     }
@@ -77,10 +84,12 @@ where
     /// proven (issuer, client id) pair the tenant's sign-in, registering the issuer when
     /// it is not yet. The token must carry the issuer's required claim, `proof`'s when it
     /// names one. A pair another tenant holds or reserved is a conflict. Returns the
-    /// principal and whether it is new. For operators; the caller authenticated as one.
+    /// principal and whether it is new. For operators; the caller authenticated as
+    /// `operator`, which a new administrator's `admin.bound` event names.
     pub async fn bootstrap_tenant_admin_with_proof<V: IdentityVerifier>(
         &self,
         verifier: &V,
+        operator: CredentialId,
         tenant: TenantId,
         proof: AdminProof,
     ) -> Result<(PrincipalId, bool)> {
@@ -113,6 +122,7 @@ where
             issuer: proof.issuer,
             client_id: proof.client_id,
         };
+        let events = self.config.events;
         self.meta
             .transact_in(TxScope::Global, move |tx| {
                 require_active(tx, &tenant)?;
@@ -131,7 +141,9 @@ where
                     tx.purge_audience_releases(now - AUDIENCE_RESERVATION_SECS)?;
                     tx.set_sign_in(&tenant, Some(&wanted))?;
                 }
-                bind_admin(tx, &tenant, &wanted.issuer, &proven.subject, now)
+                let bound = bind_admin(tx, &tenant, &wanted.issuer, &proven.subject, now)?;
+                raise_operator_bound(tx, events, tenant, bound, operator, now)?;
+                Ok(bound)
             })
             .await
     }
@@ -146,6 +158,26 @@ where
             })
             .await
     }
+}
+
+/// Raises `admin.bound` for an administrator an operator named, when it is new.
+fn raise_operator_bound(
+    tx: &mut dyn MetaTx,
+    events: bool,
+    tenant: TenantId,
+    (principal, created): (PrincipalId, bool),
+    operator: CredentialId,
+    now: i64,
+) -> Result<()> {
+    if created {
+        let bound = AdminBound {
+            tenant,
+            principal,
+            via: AdminVia::Operator { operator },
+        };
+        raise_admin_bound(tx, events, &bound, now)?;
+    }
+    Ok(())
 }
 
 fn require_active(tx: &dyn MetaTx, tenant: &TenantId) -> Result<()> {

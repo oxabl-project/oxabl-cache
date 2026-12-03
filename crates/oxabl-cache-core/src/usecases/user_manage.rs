@@ -9,6 +9,7 @@ use crate::ids::PrincipalId;
 use crate::ports::TxScope;
 use crate::ports::metadata::User;
 use crate::ports::{Clock, MetadataStore, ObjectStore, PackAssembler};
+use crate::usecases::events::raise_admin_bound;
 
 impl<M, S, A, C> Engine<M, S, A, C>
 where
@@ -87,6 +88,7 @@ where
             ));
         }
         let (tenant, by) = (caller.tenant, caller.principal);
+        let (events, now) = (self.config.events, self.now());
         self.meta
             .transact_in(TxScope::Tenant(tenant), move |tx| {
                 match tx.user(&principal)? {
@@ -101,12 +103,16 @@ where
                     .iter()
                     .any(|held| held.cache.is_none() && held.scopes.contains(Scope::TenantAdmin));
                 tx.set_grant(&tenant, &principal, &grant)?;
-                let promoted = grant.scopes.contains(Scope::TenantAdmin) && !was_admin;
-                Ok(promoted.then_some(AdminBound {
+                if !grant.scopes.contains(Scope::TenantAdmin) || was_admin {
+                    return Ok(None);
+                }
+                let bound = AdminBound {
                     tenant,
                     principal,
                     via: AdminVia::Promotion { by },
-                }))
+                };
+                raise_admin_bound(tx, events, &bound, now)?;
+                Ok(Some(bound))
             })
             .await
     }

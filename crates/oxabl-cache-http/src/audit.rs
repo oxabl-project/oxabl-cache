@@ -6,8 +6,8 @@ use oxabl_cache_core::domain::admin_invite::{AdminBound, AdminVia};
 use serde_json::Value;
 
 /// Writes the `admin_bound` line of a new tenant administrator. Every way a principal
-/// becomes `tenant:admin` through the tenant or operator API passes here, so the notice to the
-/// tenant's other administrators belongs here too, once an event sink exists.
+/// becomes `tenant:admin` through the tenant or operator API passes here; the core raises the
+/// matching `admin.bound` event in the transaction of the binding.
 pub(crate) fn admin_bound(ctx: &RequestCtx, bound: &AdminBound) {
     let mut fields = vec![
         ("request_id", Value::from(ctx.id.as_str())),

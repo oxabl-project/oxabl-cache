@@ -50,6 +50,7 @@ pub(crate) async fn build(config: &Config, public_url: &str) -> Result<Arc<App<P
             burst: config.default_burst,
         },
     );
+    let app = app.with_webhook_ranges(config.webhooks.allowed_private_ranges.clone());
     let app = match &config.public_admin {
         Some(public) => app.with_public_admin(PublicAdmin::new(
             public.metrics_token.as_ref().map(|token| token.expose()),

@@ -15,6 +15,7 @@ mod config_rules;
 mod dictionary_and_reports;
 mod env_secret_rules;
 mod env_secrets;
+mod events;
 mod first_write_wins;
 mod fs_support;
 mod gc;

@@ -1,21 +1,26 @@
 //! The validated server configuration.
 
+mod egress;
 mod env;
 mod metadata;
+mod notify;
 mod raw;
 mod secret;
 mod store;
 mod units;
+mod webhooks;
 
 pub(crate) use metadata::Metadata;
+pub(crate) use notify::{Notify, signing_secret};
 pub(crate) use secret::{Secret, SecretSource};
 pub(crate) use store::StoreConfig;
 pub(crate) use units::duration as parse_duration;
+pub(crate) use webhooks::Webhooks;
 
 use oxabl_cache_core::Config as CoreConfig;
 use oxabl_cache_core::config::{AdminRule, SingleTenant};
 use oxabl_cache_http::log::Level;
-use oxabl_cache_oidc::{Cidr, OidcSettings, Resolver};
+use oxabl_cache_oidc::OidcSettings;
 use std::net::{Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -72,6 +77,10 @@ pub(crate) struct Config {
     pub default_burst: u32,
     pub log_level: Level,
     pub oidc: OidcSettings,
+    /// The event sink; without one no event is written for it.
+    pub notify: Option<Notify>,
+    /// How calls to customer webhooks reach out.
+    pub webhooks: Webhooks,
 }
 
 fn address(name: &str, text: &str) -> Result<SocketAddr, String> {
@@ -89,12 +98,6 @@ fn permille(ratio: f64, name: &str) -> Result<u64, String> {
     } else {
         Err(format!("{name} must lie between 0 and 1"))
     }
-}
-
-fn dns_server(text: &str) -> Result<std::net::SocketAddr, String> {
-    text.parse()
-        .or_else(|_| text.parse::<std::net::IpAddr>().map(|ip| (ip, 53).into()))
-        .map_err(|_| format!("oidc.dns_servers entry `{text}` is not an address"))
 }
 
 fn tenancy(raw: &raw::Tenancy) -> Result<Option<SingleTenant>, String> {
@@ -149,32 +152,11 @@ fn shared_issuers(raw: &[String]) -> Result<Vec<String>, String> {
 }
 
 fn oidc_settings(raw: &raw::Oidc) -> Result<OidcSettings, String> {
-    let resolver = if raw.dns_servers.is_empty() {
-        Resolver::System
-    } else {
-        Resolver::Servers(
-            raw.dns_servers
-                .iter()
-                .map(|text| dns_server(text))
-                .collect::<Result<_, _>>()?,
-        )
-    };
-    let extra_ca_pem = match raw.extra_ca_file.as_deref().filter(|path| !path.is_empty()) {
-        Some(path) => Some(
-            std::fs::read(path)
-                .map_err(|error| format!("cannot read oidc.extra_ca_file {path}: {error}"))?,
-        ),
-        None => None,
-    };
+    let resolver = egress::resolver("oidc", &raw.dns_servers)?;
+    let extra_ca_pem = egress::extra_ca("oidc", raw.extra_ca_file.as_deref())?;
     Ok(OidcSettings {
         issuer_allowlist: raw.issuer_allowlist.clone(),
-        allowed_private_ranges: raw
-            .allowed_private_ranges
-            .iter()
-            .map(|text| {
-                Cidr::parse(text).map_err(|error| format!("oidc.allowed_private_ranges: {error}"))
-            })
-            .collect::<Result<_, _>>()?,
+        allowed_private_ranges: egress::ranges("oidc", &raw.allowed_private_ranges)?,
         resolver,
         extra_ca_pem,
     })
@@ -325,6 +307,8 @@ impl Config {
         let public_admin = public_admin(&raw.server)?;
         let oidc = oidc_settings(&raw.oidc)?;
         let single_tenant = tenancy(&raw.tenancy)?;
+        let notify = notify::parse(raw.notify)?;
+        let webhooks = webhooks::parse(raw.webhooks)?;
         let store = store::parse(raw.store)?;
         let url_key = secret::source("keys.url_key", raw.keys.url_key_file, raw.keys.url_key_env)?;
         if url_key.is_none() && matches!(store, StoreConfig::Fs { .. }) {
@@ -388,6 +372,7 @@ impl Config {
             core.evict_low_permille = core.evict_high_permille.saturating_sub(100);
         }
         core.single_tenant = single_tenant;
+        core.events = notify.is_some();
         core.shared_issuers = shared_issuers(&raw.oidc.shared_issuers)?;
         if let Some(days) = raw.defaults.retention_days {
             core.default_retention_days = days;
@@ -422,6 +407,8 @@ impl Config {
             default_burst: raw.defaults.burst.unwrap_or(200),
             log_level,
             oidc,
+            notify,
+            webhooks,
         })
     }
 }

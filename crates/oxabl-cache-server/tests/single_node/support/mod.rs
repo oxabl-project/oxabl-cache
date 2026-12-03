@@ -7,5 +7,7 @@ pub mod objects;
 pub mod party;
 pub mod rows;
 pub mod server;
+pub mod sink;
 pub mod sqlite;
+pub mod statements;
 pub mod tls;

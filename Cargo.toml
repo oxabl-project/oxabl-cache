@@ -27,6 +27,7 @@ oxabl-cache-meta-postgres = { path = "crates/oxabl-cache-meta-postgres" }
 oxabl-cache-store-fs = { path = "crates/oxabl-cache-store-fs" }
 oxabl-cache-store-s3 = { path = "crates/oxabl-cache-store-s3" }
 oxabl-cache-oidc = { path = "crates/oxabl-cache-oidc" }
+oxabl-cache-egress = { path = "crates/oxabl-cache-egress" }
 oxabl-cache-http = { path = "crates/oxabl-cache-http" }
 oxabl-cache-e2e = { path = "tests/e2e" }
 

@@ -17,5 +17,6 @@
   "desktop": "0.1.0",
   "app": "0.1.0",
   "app/tests/browser/world": "0.0.1",
-  "crates/oxabl-cache-web-crypto": "0.3.0"
+  "crates/oxabl-cache-web-crypto": "0.3.0",
+  "crates/oxabl-cache-egress": "0.3.0"
 }
