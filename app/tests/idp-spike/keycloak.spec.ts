@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { BINARY, environment, newPerson, run, start, type Person } from './support/cli';
 import { claimsOf, deviceGrant, approveDevice, keycloakLogin, loopbackIdToken } from './support/flows';
 import { CLIENT_ID, ISSUER, ORIGIN, type ClientSettings } from './support/keycloak';
@@ -258,21 +258,8 @@ test('5 oxabl-cache join: loopback redirect, PKCE required, the ID token filed, 
     await context.close();
 });
 
-test('6 oxabl-cache login by device grant is refused while the client requires PKCE', async ({ stack }) => {
-    const person = newPerson(stack.dir, 'device-pkce', stack.caFile);
-    person.writeCacheToml(cli?.toml ?? '');
-    const login = start(person, ['login']);
-    const ended = await login.done;
-    record('login with PKCE required', `exit ${String(ended.code)}: ${ended.stderr.trim()}`);
-    expect(ended.code, 'the device login fails').not.toBe(0);
-});
-
-test('7 oxabl-cache login by device grant works when PKCE is not required, and the browser still works', async ({
-    stack,
-    browser,
-}) => {
-    await stack.keycloak.updateClient(stack.clientSettings({ pkce: 'off' }));
-    const person = newPerson(stack.dir, 'device', stack.caFile);
+async function loginAndReadCaches(stack: Stack, browser: Browser, name: string): Promise<BrowserContext> {
+    const person = newPerson(stack.dir, name, stack.caFile);
     person.writeCacheToml(cli?.toml ?? '');
     const login = start(person, ['login']);
     const [, complete] = await login.stderrMatch(/or open (\S+)/);
@@ -296,6 +283,21 @@ test('7 oxabl-cache login by device grant works when PKCE is not required, and t
     expect(caches.status, 'the groups policy grants read on the Docs site cache').toBe(200);
     const loggedOut = JSON.parse(run(person, ['logout'])) as { removed: boolean; revoked: boolean };
     expect(loggedOut).toEqual({ removed: true, revoked: true });
+    return context;
+}
+
+test('6 oxabl-cache login by device grant works while the client requires PKCE', async ({ stack, browser }) => {
+    await stack.keycloak.updateClient(stack.clientSettings({ pkce: 'S256' }));
+    const context = await loginAndReadCaches(stack, browser, 'device-pkce');
+    await context.close();
+});
+
+test('7 oxabl-cache login by device grant works when PKCE is not required, and the browser still works', async ({
+    stack,
+    browser,
+}) => {
+    await stack.keycloak.updateClient(stack.clientSettings({ pkce: 'off' }));
+    const context = await loginAndReadCaches(stack, browser, 'device');
 
     const app = await context.newPage();
     await app.goto(`${stack.app.origin}/sign-in?tenant=${stack.tenant}`);
@@ -393,7 +395,7 @@ test.describe('each setting of the registration is needed', () => {
     });
 
     test('C no device grant: login is refused', async ({ stack }) => {
-        await stack.keycloak.updateClient(stack.clientSettings({ deviceGrant: false, pkce: 'off' }));
+        await stack.keycloak.updateClient(stack.clientSettings({ deviceGrant: false }));
         const person = newPerson(stack.dir, 'no-device', stack.caFile);
         person.writeCacheToml(cli?.toml ?? '');
         const ended = await start(person, ['login']).done;
