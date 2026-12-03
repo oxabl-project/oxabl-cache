@@ -4,6 +4,7 @@ import type { RunningApp } from './support/app';
 import type { World } from './support/world';
 import { openCache, signIn, signInAsAdmin, signInUrl } from './support/flows';
 import { newSubject, signInWith } from './support/members';
+import { signUp, newEmail, verifiedAccount } from './support/accounts';
 import { cachePage, makeOwner, newOwnedCache, requestRow, unlock } from './support/owner';
 
 const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
@@ -208,7 +209,81 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: Wo
     ],
 ];
 
+/** The pages of the hosted service's accounts, on the hosted app. */
+const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp) => Promise<void>])[] = [
+    [
+        'hosted home',
+        async (page, app) => {
+            await page.goto(app.origin);
+            await expect(page.getByRole('link', { name: 'Sign up' })).toBeVisible();
+        },
+    ],
+    [
+        'sign-up, with a refused form',
+        async (page, app) => {
+            await page.goto(`${app.origin}/sign-up`);
+            await page.getByLabel('Name').fill('Ada');
+            await page.getByLabel('Email').fill(newEmail());
+            await page.getByLabel('Password', { exact: true }).fill('too short');
+            await page.getByLabel('The password again').fill('too short');
+            await page.getByRole('button', { name: 'Sign up' }).click();
+            await expect(page.locator('[data-slot=field-error]').filter({ hasText: /\S/u })).toBeVisible();
+        },
+    ],
+    [
+        'log-in',
+        async (page, app) => {
+            await page.goto(`${app.origin}/log-in`);
+            await expect(page.getByRole('link', { name: 'Log in with GitHub' })).toBeVisible();
+        },
+    ],
+    [
+        'forgot password',
+        async (page, app) => {
+            await page.goto(`${app.origin}/forgot-password`);
+            await expect(page.getByRole('button', { name: 'Send the link' })).toBeVisible();
+        },
+    ],
+    [
+        'reset password, without a link',
+        async (page, app) => {
+            await page.goto(`${app.origin}/reset-password`);
+            await expect(page.getByRole('alert')).toBeVisible();
+        },
+    ],
+    [
+        'verify email',
+        async (page, app) => {
+            await signUp(page, app, newEmail());
+        },
+    ],
+    [
+        'account',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+        },
+    ],
+    [
+        'confirm password',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            await page.goto(`${app.origin}/confirm-password`);
+            await expect(page.getByRole('button', { name: 'Confirm' })).toBeVisible();
+        },
+    ],
+];
+
 for (const scheme of ['light', 'dark'] as const) {
+    for (const [name, open] of HOSTED_PAGES) {
+        policyTest(
+            `the ${name} page keeps the laws of the design in the ${scheme} theme`,
+            async ({ page, hostedApp }) => {
+                await page.emulateMedia({ colorScheme: scheme });
+                await open(page, hostedApp);
+                expect(await lawBreaks(page)).toEqual([]);
+            },
+        );
+    }
     for (const [name, open] of PAGES) {
         policyTest(
             `the ${name} page keeps the laws of the design in the ${scheme} theme`,

@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, policyTest, test } from './support/fixtures';
 import { openCache, panel, signIn, signInAsAdmin, signInUrl } from './support/flows';
 import { makeOwner, newOwnedCache } from './support/owner';
+import { verifiedAccount } from './support/accounts';
 
 const HEADERS = {
     'cross-origin-opener-policy': 'same-origin',
@@ -78,6 +79,19 @@ policyTest('every page carries the headers and the one nonce of its request', as
         nonces.add(await expectPolicy(page, `${app.origin}${path}`));
     }
     expect(nonces.size, 'a new nonce for every request').toBe(pages.length);
+});
+
+policyTest('every page of the hosted service carries the headers and one nonce', async ({ page, hostedApp }) => {
+    const nonces = new Set<string>();
+    const pages = ['/', '/sign-up', '/log-in', '/forgot-password', '/reset-password'];
+    for (const path of pages) {
+        nonces.add(await expectPolicy(page, `${hostedApp.origin}${path}`));
+    }
+    await verifiedAccount(page, hostedApp);
+    for (const path of ['/account', '/confirm-password']) {
+        nonces.add(await expectPolicy(page, `${hostedApp.origin}${path}`));
+    }
+    expect(nonces.size, 'a new nonce for every request').toBe(pages.length + 2);
 });
 
 policyTest(
