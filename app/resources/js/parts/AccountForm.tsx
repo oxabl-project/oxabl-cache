@@ -41,8 +41,16 @@ export function TextField({
                 maxLength={255}
                 required
             />
-            {description !== undefined && <FieldDescription className="notice">{description}</FieldDescription>}
-            {error === undefined ? <FieldError /> : <FieldError match>{error}</FieldError>}
+            {description !== undefined && (
+                <FieldDescription className="notice text-code">{description}</FieldDescription>
+            )}
+            {error === undefined ? (
+                <FieldError className="notice error" />
+            ) : (
+                <FieldError className="notice error" match>
+                    {error}
+                </FieldError>
+            )}
         </Field>
     );
 }

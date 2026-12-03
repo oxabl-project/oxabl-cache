@@ -70,6 +70,7 @@ async fn sign_up_leads_to_a_verified_account(app: Application) {
         .assert_ok()
         .assert_inertia()
         .component("Account")
+        .equals("logged_in", true)
         .equals("account.email", EMAIL)
         .equals("account.has_password", true);
 }

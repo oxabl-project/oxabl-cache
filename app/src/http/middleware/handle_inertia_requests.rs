@@ -21,7 +21,7 @@ impl inertia::Middleware for HandleInertiaRequests {
         }
         let account: Option<User> = request.user().await?;
 
-        Ok(shared.with("account", account.is_some()))
+        Ok(shared.with("logged_in", account.is_some()))
     }
 
     /// Every page is encrypted in the browser's history, so Back after sign-out shows nothing.

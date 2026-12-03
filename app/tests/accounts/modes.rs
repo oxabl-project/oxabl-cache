@@ -41,7 +41,8 @@ async fn self_hosted_the_home_page_offers_nothing(app: Application) {
         .assert_inertia()
         .component("Welcome")
         .missing("hosted")
-        .missing("account");
+        .missing("account")
+        .missing("logged_in");
 }
 
 #[laravel::test(app = hosted)]
@@ -52,7 +53,8 @@ async fn hosted_the_home_page_offers_sign_up_and_log_in_to_a_guest(app: Applicat
         .assert_inertia()
         .component("Welcome")
         .equals("hosted", true)
-        .equals("account", Value::Null);
+        .equals("account", Value::Null)
+        .equals("logged_in", false);
 }
 
 #[laravel::test(app = hosted)]

@@ -41,8 +41,12 @@ async fn notice(app: &Application, response: &TestResponse) -> String {
     let page = app.get(location).with_cookies_from(response).await;
     let inertia = page.assert_inertia();
 
-    inertia.page().flash["notice"]["message"]
-        .as_str()
+    inertia
+        .page()
+        .flash
+        .get("notice")
+        .and_then(|notice| notice.get("message"))
+        .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("no notice on {location}: {:?}", inertia.page().flash))
         .to_owned()
 }

@@ -13,7 +13,8 @@ export default function VerifyEmail({ email }: Props) {
             <h1>Verify your email</h1>
             <AccountNotices />
             <p>
-                We sent a link to <strong>{email}</strong>. Open it to use your account. It works for 60 minutes.
+                We sent a link to <span className="text-code">{email}</span>. Open it to use your account. It works for
+                60 minutes.
             </p>
             <div className="flex flex-wrap items-center gap-3">
                 <Form action="/verify-email" method="post">

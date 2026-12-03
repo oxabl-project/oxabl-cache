@@ -10,7 +10,7 @@ import Navbar from './Navbar';
 export default function AppLayout({ children }: { children: ReactNode }) {
     const { props } = usePage();
     const signedIn = props['signed_in'] === true;
-    const account = props['account'] === true;
+    const account = props['logged_in'] === true;
 
     useEffect(followSystemTheme, []);
 
