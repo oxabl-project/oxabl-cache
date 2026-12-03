@@ -15,5 +15,6 @@
   "tests/e2e": "0.3.0",
   "tests/core-behaviour": "0.0.3",
   "desktop": "0.1.0",
-  "crates/oxabl-cache-web-crypto": "0.3.0"
+  "crates/oxabl-cache-web-crypto": "0.3.0",
+  "crates/oxabl-cache-egress": "0.3.0"
 }

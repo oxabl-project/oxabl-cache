@@ -129,7 +129,7 @@ pub(crate) async fn create<B: Backend>(
     };
     let (tenant, admin) = app
         .engine
-        .create_tenant_with_admin(&app.verifier, spec, proof)
+        .create_tenant_with_admin(&app.verifier, operator.caller.token, spec, proof)
         .await?;
     let status = match admin {
         Some(principal) => {

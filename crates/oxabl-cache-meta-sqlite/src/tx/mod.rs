@@ -5,6 +5,7 @@ mod admin;
 mod admin_invites;
 mod audiences;
 mod entries;
+mod events;
 mod fence;
 mod join_requests;
 mod ledger;

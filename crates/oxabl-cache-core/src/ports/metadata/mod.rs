@@ -6,6 +6,7 @@ mod audiences;
 mod caches;
 mod credentials;
 mod entries;
+mod events;
 mod fence;
 mod grants;
 mod join_requests;
@@ -31,6 +32,7 @@ pub use audiences::{AudienceRelease, AudiencesTx};
 pub use caches::CachesTx;
 pub use credentials::CredentialsTx;
 pub use entries::{EntriesTx, EvictionScope};
+pub use events::EventsTx;
 pub use fence::FenceTx;
 pub use grants::GrantsTx;
 pub use join_requests::JoinRequestsTx;
@@ -75,6 +77,7 @@ pub trait MetaTx:
     + ScrubQueueTx
     + SegmentsTx
     + EntriesTx
+    + EventsTx
     + LedgerTx
     + FenceTx
     + TeardownTx
@@ -103,6 +106,7 @@ impl<T> MetaTx for T where
         + ScrubQueueTx
         + SegmentsTx
         + EntriesTx
+        + EventsTx
         + LedgerTx
         + FenceTx
         + TeardownTx

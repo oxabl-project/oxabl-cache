@@ -38,6 +38,8 @@ const TENANT_ROWS: &[(&str, &str)] = &[
     ),
     ("join_requests", "tenant_id = $1"),
     ("admin_invites", "tenant_id = $1"),
+    ("event_outbox", "tenant_id = $1"),
+    ("event_marks", "tenant_id = $1"),
     ("owner_vaults", "tenant_id = $1"),
     ("access_policy_grants", "tenant_id = $1"),
     ("access_policies", "tenant_id = $1"),

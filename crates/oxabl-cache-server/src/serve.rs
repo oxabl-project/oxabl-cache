@@ -1,6 +1,7 @@
 //! `serve`: bind the listeners, run the background work, drain on a signal.
 
 use crate::config::{Config, Transport};
+use crate::sink::Sink;
 use crate::{keys, listener, meta, scheduler, tls, wiring};
 use oxabl_cache_http::log::{self, Level, emit};
 use oxabl_cache_http::{admin_router, metrics_router, public_router};
@@ -63,7 +64,8 @@ pub(crate) async fn run(config: Config) -> Result<(), String> {
 
     let (stop, stopped) = watch::channel(false);
     let election = meta::Election::new(&config.metadata)?;
-    let background = scheduler::spawn(&app, config.gc, election, &stopped).await;
+    let sink = config.notify.as_ref().map(Sink::new).transpose()?;
+    let background = scheduler::spawn(&app, config.gc, election, sink, &stopped).await;
     let drain = config.shutdown_timeout;
     let serving = vec![
         tokio::spawn(listener::run(

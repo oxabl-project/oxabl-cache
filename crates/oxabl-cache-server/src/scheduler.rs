@@ -1,8 +1,9 @@
-//! Background work of a node: heartbeat, flushes of usage and access days, and the
-//! GC jobs while the node leads.
+//! Background work of a node: heartbeat, flushes of usage and access days, and, while the
+//! node leads, the GC jobs and the delivery of events to the sink.
 
 use crate::config::Gc;
 use crate::meta::Election;
+use crate::sink::Sink;
 use crate::wiring::Prod;
 use oxabl_cache_core::Error;
 use oxabl_cache_core::ports::{Clock, MetadataStore};
@@ -20,6 +21,9 @@ const HEARTBEAT: Duration = Duration::from_secs(10);
 const ACCESS_FLUSH: Duration = Duration::from_secs(10);
 const USAGE_FLUSH: Duration = Duration::from_secs(60);
 const ELECTION: Duration = Duration::from_secs(1);
+const NOTIFY: Duration = Duration::from_secs(5);
+/// Batches one notify tick posts at most; the rest waits for the next tick.
+const NOTIFY_BATCHES: usize = 10;
 
 async fn job<T>(
     app: &App<Prod>,
@@ -135,6 +139,10 @@ async fn gc_tick(app: &App<Prod>) {
         "snapshot_stored_bytes",
         app.engine.snapshot_stored_bytes()
     );
+    if app.engine.config().events {
+        step!(app, "event_thresholds", app.engine.scan_event_thresholds());
+        step!(app, "purge_events", app.engine.purge_events());
+    }
 
     if let Some(packs) = swept {
         app.metrics
@@ -276,16 +284,103 @@ async fn gc_loop(
     resign(&app);
 }
 
-/// Starts the background tasks; they end when `stop` changes.
+/// Posts due events in batches until none is due, a post fails or the tick's batches are
+/// spent, then publishes the number still undelivered.
+async fn deliver(app: &App<Prod>, sink: &Sink) {
+    for _ in 0..NOTIFY_BATCHES {
+        let Some(due) = job(app, "events_due", app.engine.due_events()).await else {
+            return;
+        };
+        if due.is_empty() {
+            break;
+        }
+        let count = due.len() as u64;
+        match sink.post(&due, app.engine.clock().now()).await {
+            Ok(()) => {
+                for pending in &due {
+                    let kind = pending.event.kind.name();
+                    app.metrics
+                        .inc("oxabl_cache_events_delivered_total", &[("kind", kind)], 1);
+                }
+                let ids = due.into_iter().map(|pending| pending.event.id).collect();
+                job(app, "events_delivered", app.engine.events_delivered(ids)).await;
+            }
+            Err(failure) => {
+                let reason = failure.reason();
+                app.metrics.inc(
+                    "oxabl_cache_events_failed_total",
+                    &[("reason", reason)],
+                    count,
+                );
+                let mut fields = vec![
+                    ("events", Value::from(count)),
+                    ("reason", Value::from(reason)),
+                ];
+                if let crate::sink::Failure::Status(status) = failure {
+                    fields.push(("status", Value::from(status)));
+                }
+                emit(Level::Warn, "event_delivery_failed", fields);
+                let dropped = job(app, "events_failed", app.engine.events_failed(due)).await;
+                for event in dropped.unwrap_or_default() {
+                    app.metrics.inc(
+                        "oxabl_cache_events_dropped_total",
+                        &[("kind", event.kind.name())],
+                        1,
+                    );
+                    emit(
+                        Level::Warn,
+                        "event_dropped",
+                        vec![
+                            ("event", Value::from(event.id.to_string())),
+                            ("kind", Value::from(event.kind.name())),
+                        ],
+                    );
+                }
+                break;
+            }
+        }
+    }
+    if let Some(pending) = job(app, "events_pending", app.engine.undelivered_events()).await {
+        app.metrics
+            .set("oxabl_cache_events_pending", &[], pending as f64);
+    }
+}
+
+async fn notify_loop(app: Arc<App<Prod>>, sink: Sink, mut stop: watch::Receiver<bool>) {
+    let mut ticker = interval(NOTIFY);
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                if app.gc_leader() {
+                    deliver(&app, &sink).await;
+                }
+            }
+            _ = stop.changed() => return,
+        }
+    }
+}
+
+/// Starts the background tasks; they end when `stop` changes. With a `sink`, the leader
+/// posts due events to it every 5 s.
 pub(crate) async fn spawn(
     app: &Arc<App<Prod>>,
     gc: Gc,
     mut election: Election,
+    sink: Option<Sink>,
     stop: &watch::Receiver<bool>,
 ) -> Vec<JoinHandle<()>> {
     lead(app, &mut election).await;
-    vec![
+    let mut tasks = vec![
         tokio::spawn(flush_loop(Arc::clone(app), stop.clone())),
         tokio::spawn(gc_loop(Arc::clone(app), gc, election, stop.clone())),
-    ]
+    ];
+    if let Some(sink) = sink {
+        tasks.push(tokio::spawn(notify_loop(
+            Arc::clone(app),
+            sink,
+            stop.clone(),
+        )));
+    }
+    tasks
 }

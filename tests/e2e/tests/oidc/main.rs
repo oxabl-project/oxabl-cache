@@ -10,6 +10,7 @@ mod admin_invites;
 mod audiences;
 mod bootstrap_cli;
 mod dispute;
+mod events;
 mod exchange;
 mod first_admin;
 mod join;

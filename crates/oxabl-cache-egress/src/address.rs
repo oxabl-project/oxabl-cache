@@ -1,4 +1,4 @@
-//! Which addresses an issuer fetch may never reach.
+//! Which addresses an outbound call may never reach.
 
 use crate::cidr::Cidr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -52,7 +52,7 @@ pub fn is_forbidden(ip: IpAddr) -> bool {
     }
 }
 
-/// Whether a fetch may connect to `ip`: it is public, or the operator allows its range.
+/// Whether an outbound call may connect to `ip`: it is public, or the operator allows its range.
 pub fn permitted(ip: IpAddr, allowed: &[Cidr]) -> bool {
     let ip = ip.to_canonical();
     allowed.iter().any(|range| range.contains(ip)) || !is_forbidden(ip)

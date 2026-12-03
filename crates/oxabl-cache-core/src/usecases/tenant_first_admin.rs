@@ -1,12 +1,14 @@
 //! A tenant created together with its first administrator and its sign-in pair.
 
+use crate::domain::admin_invite::{AdminBound, AdminVia};
 use crate::domain::oidc::{AUDIENCE_RESERVATION_SECS, Issuer, SignIn};
 use crate::domain::tenant::{Tenant, TenantStatus};
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
-use crate::ids::{PrincipalId, TenantId};
+use crate::ids::{CredentialId, PrincipalId, TenantId};
 use crate::ports::metadata::MetaTx;
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler, TxScope};
+use crate::usecases::events::raise_admin_bound;
 use crate::usecases::oidc_rules::{check_client_id, check_issuer_url};
 use crate::usecases::required_claim::RequiredClaimChange;
 use crate::usecases::sign_in::claim;
@@ -29,10 +31,12 @@ where
     /// issuer needs one.
     /// The same request with the same token again returns the tenant that token created.
     /// The token used for another name is `Forbidden`; a name taken by another request
-    /// is `Conflict(Exists)`. For operators; the caller authenticated as one.
+    /// is `Conflict(Exists)`. For operators; the caller authenticated as `operator`, which
+    /// the new administrator's `admin.bound` event names.
     pub async fn create_tenant_with_admin<V: IdentityVerifier>(
         &self,
         verifier: &V,
+        operator: CredentialId,
         spec: TenantSpec,
         admin: AdminProof,
     ) -> Result<(Tenant, Option<PrincipalId>)> {
@@ -71,6 +75,7 @@ where
             issuer: issuer.url.clone(),
             client_id: admin.client_id,
         };
+        let events = self.config.events;
         self.meta
             .transact_in(TxScope::Global, move |tx| {
                 if tx.tenant_name_taken(&tenant.name)? {
@@ -84,6 +89,12 @@ where
                 tx.purge_audience_releases(now - AUDIENCE_RESERVATION_SECS)?;
                 tx.set_sign_in(&id, Some(&wanted))?;
                 let (admin, _) = bind_admin(tx, &id, &wanted.issuer, &proof.subject, now)?;
+                let bound = AdminBound {
+                    tenant: id,
+                    principal: admin,
+                    via: AdminVia::TenantCreation { operator },
+                };
+                raise_admin_bound(tx, events, &bound, now)?;
                 Ok((tenant, Some(admin)))
             })
             .await
