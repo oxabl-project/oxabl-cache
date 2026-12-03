@@ -75,7 +75,7 @@ function Body(props: Props) {
             return (
                 <section className="flex flex-col items-start gap-4" data-state="ready">
                     <p>
-                        {props.inviter ?? 'Someone'} invites you to join <strong>{props.organization.name}</strong> as{' '}
+                        {props.inviter ?? 'Someone'} invites you to join {props.organization.name} as{' '}
                         {ROLE_LABELS[props.role].toLowerCase()}.
                     </p>
                     <Button data-variant="solid" disabled={busy} onClick={accept}>

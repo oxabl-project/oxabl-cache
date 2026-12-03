@@ -25,7 +25,10 @@ export async function signUp(page: Page, app: RunningApp, email: string, passwor
  * The last link to `path` that the app mailed, from its log: the log mailer writes each mail's text
  * there. Fails when no mail carried one.
  */
-export async function mailedLink(app: RunningApp, path: 'verify-email' | 'reset-password'): Promise<string> {
+export async function mailedLink(
+    app: RunningApp,
+    path: 'verify-email' | 'reset-password' | 'invitations',
+): Promise<string> {
     const pattern = new RegExp(`${app.origin.replaceAll('.', '\\.')}/${path}/[^\\s"\\\\<>]+`, 'gu');
     let found: string | undefined;
     await expect(async () => {
