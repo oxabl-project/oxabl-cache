@@ -46,6 +46,7 @@ policyTest('an invitation opened by another account names only its email', async
 
     await page.goto(`${app.origin}/account`);
     await page.getByRole('button', { name: 'Log out' }).click();
+    await expect(page).toHaveURL(`${app.origin}/log-in`);
     await verifiedAccount(page, app);
     await page.goto(link);
 
