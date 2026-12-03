@@ -126,6 +126,15 @@ extra_ca_file = ""
 # them only with a required claim.
 shared_issuers = []
 
+[notify]                                      # optional; without url no event is written
+url = "https://app.example.com/hooks/cache"   # https on 443; the event sink (protocol.md)
+secret_file = "/etc/oxabl-cache/notify.secret"  # or secret_env; at least 32 characters
+# allowed_private_ranges = [], dns_servers = [], extra_ca_file = "": as in [oidc], for the sink
+
+[webhooks]                                    # optional; customer webhooks work without it
+# allowed_private_ranges = [], dns_servers = [], extra_ca_file = "": as in [oidc], for
+# webhook calls only; for tests and closed networks
+
 [tenancy]                                     # optional; default mode = "multi"
 mode = "single"                               # one tenant; nobody types its id
 name = "default"                              # the tenant's name
@@ -196,11 +205,42 @@ holds a required claim accepts no token while the key is missing.
   `/v1/tenant/oidc/issuers`), and cannot remove it. Name a self-hosted IdP here when
   several customers' people sign in at it. Case and a trailing slash do not matter.
 
+`[notify]` names the event sink (protocol.md, "Event sink"): the server posts signed
+events about join requests, expiring tokens, quotas, suspensions and new tenant
+administrators to `url`. Without `url` the other keys are refused and no event is
+written, so a headless server pays nothing.
+- `url` is `https` on port 443 without credentials. A private, loopback, link-local or
+  metadata address is refused at start, and each name is resolved at every call and
+  refused when any of its addresses is one (security.md, "The event sink"), unless
+  `allowed_private_ranges` (CIDR blocks or single addresses) allows it, as for an app on
+  the platform's private network. `dns_servers` and `extra_ca_file` work as in `[oidc]`
+  and apply to the sink only. A refusal never quotes the URL.
+- `secret_file` or `secret_env` (one of them, required) holds the signing secret, at
+  least 32 characters (`openssl rand -hex 32`); a final line break is not part of it.
+  The receiver holds the same secret. To rotate it, deploy the receiver accepting both,
+  then the server with the new one.
+- Every 5 s the GC leader posts the due events; a node that does not lead posts nothing.
+  Thresholds (`token.expiring`, `quota.warning`, `quota.full`) are checked at each GC run.
+  A failed post is retried with backoff (5 s doubling to 1 h); an event undelivered for
+  3 days is dropped, and a delivered one purged after 7 days. A restart resumes from the
+  outbox. Watch `oxabl_cache_events_pending` (Observability).
+
+Customer webhooks (protocol.md, "Customer webhooks") need no configuration: a cache
+administrator adds them through the API, and they work with or without `[notify]`.
+Every 5 s the GC leader starts a task for each webhook with due deliveries, at most 32 at
+once, each request limited to 10 s. `[webhooks]` holds the egress settings of these calls
+only: `allowed_private_ranges`, `dns_servers` and `extra_ca_file`, as in `[oidc]`. Leave
+`allowed_private_ranges` empty in production: it lets every tenant's webhooks reach the
+ranges it names. Quota notices for webhooks are checked at each GC run when a webhook
+exists, with or without `[notify]`. Watch `oxabl_cache_webhook_deliveries_pending` and
+`oxabl_cache_webhooks_disabled_total` (Observability); a webhook's own state is in
+`GET /v1/caches/{cache}/webhooks`, which its cache administrators can read.
+
 The URL key may list two keys during rotation; both are accepted and the first signs.
 The server warns at start (`<file> is readable by other users; chmod 600 it`) for each secret file it reads that
 anyone but its owner and the process's own group can read: the TLS key, the Postgres password file, the store's
 secret (the URL key of a local-disk store, the secret key of an S3 store; an S3 store does not read the URL
-key) and the claim-hash key. Mode 0440 with the process's group, as a Kubernetes Secret volume
+key), the claim-hash key and the `[notify]` secret. Mode 0440 with the process's group, as a Kubernetes Secret volume
 with `fsGroup` has, passes; any other group, world or group-write bit warns. The
 0440-with-a-foreign-group case is not covered by a test yet (testing.md).
 The claim-hash key is stable: rotating it means re-entering trust policies.
@@ -209,7 +249,7 @@ Secrets from the environment. Files stay the default. A platform that injects
 environment variables and has no secret files (Laravel Cloud) names each secret by a
 `*_env` key instead of its `*_file` key: `[tls] key_env`, `[metadata] password_env`,
 `[store] access_key_id_env` and `secret_access_key_env`, `[keys] url_key_env` and
-`claim_hash_key_env`, and `[metadata] url_env` instead of `url`. Rules:
+`claim_hash_key_env`, `[notify] secret_env`, and `[metadata] url_env` instead of `url`. Rules:
 - A `*_file` key and its `*_env` key exclude each other.
 - The variable must be set and not empty; the server reads it once, at start. A
   refusal names the variable, never its value.
@@ -580,11 +620,21 @@ Prometheus metrics on `metrics_listen`, and on the public listener with
 | `oxabl_cache_reports_total` | `outcome` = confirmed, unconfirmed |
 | `oxabl_cache_oidc_exchanges_total` | `result` |
 | `oxabl_cache_operator_refused_total` | `listener` = public, admin; `reason` = unauthenticated, unscoped, scope, rate_limited, metrics_token |
+| `oxabl_cache_events_pending` (undelivered events, set by the leader at each delivery tick) | |
+| `oxabl_cache_events_delivered_total` | `kind` |
+| `oxabl_cache_events_failed_total` (events in a post that failed) | `reason` = status, redirect, refused_address, resolve, connect, tls, http, timeout |
+| `oxabl_cache_events_dropped_total` (undelivered for 3 days) | `kind` |
+| `oxabl_cache_webhook_deliveries_total` (each attempt to post to a customer webhook) | `outcome` = delivered, status, redirect, refused_address, resolve, connect, tls, http, timeout |
+| `oxabl_cache_webhook_deliveries_pending` (undelivered webhook deliveries, set by the leader every 5 s) | |
+| `oxabl_cache_webhook_deliveries_dropped_total` (undelivered for 3 days) | |
+| `oxabl_cache_webhooks_disabled_total` (webhooks disabled after failing for 3 days) | |
 
 Tenant and cache ids are not metric labels; per-tenant figures live in the usage
 ledger. Suggested alerts: any confirmed report; no GC leader for 30 min; a rising
 `oxabl_cache_gc_fenced_total` (two nodes both believed they led, so check the
-database connection and the leader's node); store error rate above 1%; pending packs older than twice the lease; p99 lookup above 1 s.
+database connection and the leader's node); `oxabl_cache_events_pending` rising for
+30 min or any `oxabl_cache_events_dropped_total` (the event sink is down or refuses the
+signature); store error rate above 1%; pending packs older than twice the lease; p99 lookup above 1 s.
 
 Logs are JSON lines on **stderr** (stdout belongs to the ready line and to `init`'s
 token). Fields: `ts` (unix ms), `level`, `event`, `request_id`, `method`, `route`
@@ -606,6 +656,21 @@ operator API (`request_id`, `tenant`, `principal`, `via`). `via` is:
   /admin/v1/tenants` with `admin` that created the tenant (a retry writes none);
 - `operator` with `operator`, after a `POST /admin/v1/tenants/{t}/admins` that bound a
   new administrator (201; a 200 for the same subject writes none).
+
+Every new administrator also raises an `admin.bound` event for the event sink, in the
+same transaction as the binding (protocol.md, "Event sink").
+
+`event_delivery_failed` (`events`, `reason` as in the metric, and `status` for a status
+failure) is written at `warn` for each failed post to the event sink, and
+`event_dropped` (`event`, `kind`) for each event dropped after 3 days. Neither carries
+the URL or the secret.
+
+`webhook_delivery_failed` (`webhook`, `cache`, `reason` as in the metric's `outcome`,
+and `status` for a status failure) is written at `warn` for each failed post to a
+customer webhook, `webhook_delivery_dropped` (the same and `delivery`) for each delivery
+dropped after 3 days, and `webhook_disabled` (`webhook`, `cache`, `reason`) when a
+webhook is disabled. None carries the URL or the secret. A failing customer webhook is
+the customer's to fix; these lines tell the operator which cache it is.
 
 `operator_refused` (`listener`, `reason`, `request_id`, and `token`, the operator token's
 id, when the token authenticated) is written for each operator credential refused on the

@@ -23,6 +23,10 @@ pub(crate) struct Raw {
     pub dashboard: Option<Dashboard>,
     #[serde(default)]
     pub tenancy: Tenancy,
+    #[serde(default)]
+    pub notify: Notify,
+    #[serde(default)]
+    pub webhooks: Webhooks,
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,4 +150,27 @@ pub(crate) struct Tenancy {
     pub admin_issuer: Option<String>,
     pub admin_claim: Option<String>,
     pub admin_value: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Notify {
+    pub url: Option<String>,
+    pub secret_file: Option<String>,
+    pub secret_env: Option<String>,
+    #[serde(default)]
+    pub allowed_private_ranges: Vec<String>,
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    pub extra_ca_file: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Webhooks {
+    #[serde(default)]
+    pub allowed_private_ranges: Vec<String>,
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    pub extra_ca_file: Option<String>,
 }

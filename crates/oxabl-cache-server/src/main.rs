@@ -11,8 +11,10 @@ mod migrate;
 mod migrate_packs;
 mod scheduler;
 mod serve;
+mod sink;
 mod store;
 mod tls;
+mod webhook;
 mod wiring;
 
 use cli::Command;

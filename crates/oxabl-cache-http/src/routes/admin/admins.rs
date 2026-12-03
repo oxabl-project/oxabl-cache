@@ -49,7 +49,13 @@ pub(crate) async fn post<B: Backend>(
     let (id, created) = match form {
         (Some(subject), None, None, None) => {
             app.engine
-                .bootstrap_tenant_admin(&app.verifier, tenant, body.issuer, subject)
+                .bootstrap_tenant_admin(
+                    &app.verifier,
+                    operator.caller.token,
+                    tenant,
+                    body.issuer,
+                    subject,
+                )
                 .await?
         }
         (None, Some(client_id), Some(id_token), required_claim) => {
@@ -60,7 +66,12 @@ pub(crate) async fn post<B: Backend>(
                 required_claim: required_claim.map(Into::into),
             };
             app.engine
-                .bootstrap_tenant_admin_with_proof(&app.verifier, tenant, proof)
+                .bootstrap_tenant_admin_with_proof(
+                    &app.verifier,
+                    operator.caller.token,
+                    tenant,
+                    proof,
+                )
                 .await?
         }
         _ => {

@@ -88,6 +88,11 @@
       "skip-github-release": true,
       "skip-changelog": true
     },
+    "crates/oxabl-cache-egress": {
+      "release-type": "rust",
+      "skip-github-release": true,
+      "skip-changelog": true
+    },
     "crates/oxabl-cache-oidc": {
       "release-type": "rust",
       "skip-github-release": true,

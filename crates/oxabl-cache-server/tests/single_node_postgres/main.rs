@@ -18,6 +18,8 @@ mod dictionary_and_reports;
 mod env_secret_rules;
 #[path = "../single_node/env_secrets.rs"]
 mod env_secrets;
+#[path = "../single_node/events.rs"]
+mod events;
 #[path = "../single_node/first_write_wins.rs"]
 mod first_write_wins;
 #[path = "../single_node/fs_support.rs"]
