@@ -9,6 +9,9 @@
         <meta name="theme-color" content="oklch(0.17 0.004 80)" media="(prefers-color-scheme: dark)" data-theme-color="dark">
         <meta name="theme-color" content="oklch(0.985 0.002 80)" media="(prefers-color-scheme: light)" data-theme-color="light">
         <title>{{ page.component }} · oxabl-cache</title>
+        {# No icon, said here so the browser does not ask for /favicon.ico: that 404 would become the
+           session's previous page, where a refused form is sent back to (pages send no Referer). #}
+        <link rel="icon" href="data:,">
 
         {# Settles the theme before the first paint. It runs inline and blocks the parser, and the page's
            policy lets it run only with this request's nonce. Keep the key and the rules in step with

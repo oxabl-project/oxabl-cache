@@ -11,7 +11,15 @@ const START_TIMEOUT_MS = 20_000;
 
 export interface RunningApp {
     readonly origin: string;
+    /** What the app wrote to its log so far; the log mailer writes each mail there. */
+    readonly log: () => string;
     readonly stop: () => Promise<void>;
+}
+
+export interface AppOptions {
+    /** The hosted service (`HOSTED=true`), with its accounts. */
+    readonly hosted?: boolean;
+    readonly env?: Readonly<Record<string, string>>;
 }
 
 function freePort(): Promise<number> {
@@ -47,7 +55,7 @@ async function waitUntilUp(origin: string, server: ChildProcess): Promise<void> 
  * Starts the debug binary, built by `cargo build --bins`, on a free port with its own database,
  * as a client of `cacheServer`. The page's assets are those of `pnpm run build`.
  */
-export async function startApp(cacheServer: string): Promise<RunningApp> {
+export async function startApp(cacheServer: string, options: AppOptions = {}): Promise<RunningApp> {
     const dir = mkdtempSync(path.join(tmpdir(), 'oxabl-app-'));
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
@@ -66,12 +74,29 @@ export async function startApp(cacheServer: string): Promise<RunningApp> {
         SIGN_IN_ATTEMPTS_PER_MINUTE: '10000',
         SERVER_HOST: '127.0.0.1',
         SERVER_PORT: String(port),
+        LOG_CHANNEL: 'stderr',
+        LOG_LEVEL: 'info',
+        MAIL_MAILER: 'log',
+        QUEUE_CONNECTION: 'sync',
+        HOSTED: options.hosted === true ? 'true' : 'false',
+        // Every test signs up and logs in from this one address.
+        ACCOUNT_ATTEMPTS_PER_MINUTE: '10000',
+        ...options.env,
     };
     const run = { cwd: APP_DIR, env, encoding: 'utf8' } as const;
 
     execFileSync(path.join(DEBUG, 'oxabl-cache-app'), ['migrate', '--force'], run);
 
-    const server = spawn(path.join(DEBUG, 'oxabl-cache-app'), [], { cwd: APP_DIR, env, stdio: 'inherit' });
+    const server = spawn(path.join(DEBUG, 'oxabl-cache-app'), [], {
+        cwd: APP_DIR,
+        env,
+        stdio: ['ignore', 'inherit', 'pipe'],
+    });
+    const logged: string[] = [];
+    server.stderr?.on('data', (chunk: Buffer) => {
+        logged.push(chunk.toString('utf8'));
+        process.stderr.write(chunk);
+    });
     try {
         await waitUntilUp(origin, server);
     } catch (error) {
@@ -82,6 +107,7 @@ export async function startApp(cacheServer: string): Promise<RunningApp> {
 
     return {
         origin,
+        log: () => logged.join(''),
         stop: async () => {
             const exited = new Promise((resolve) => server.once('exit', resolve));
             server.kill('SIGTERM');

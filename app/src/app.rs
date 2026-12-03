@@ -1,5 +1,6 @@
 use laravel::foundation::ApplicationBuilder;
-use laravel::{Application, inertia, model};
+use laravel::validation::PasswordRule;
+use laravel::{Application, inertia};
 
 use crate::cache::{self, CacheClient};
 use crate::config::mode::AppMode;
@@ -7,8 +8,7 @@ use crate::http::member::{SessionRefused, SignInRequired, drop_refused_session, 
 use crate::http::middleware::{
     HandleInertiaRequests, content_security_policy, example_middleware, static_content_security_policy,
 };
-use crate::models::User;
-use crate::routes;
+use crate::{hosted, routes};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -16,15 +16,21 @@ pub fn configure() -> ApplicationBuilder {
         .with_schema(laravel::db::schema!("database/schema"))
         .with_services(|app| {
             app.singleton::<CacheClient, _, _>(async |app| cache::from_mode(app.config().section::<AppMode>()));
+            app.instance(PasswordRule::min(12).max(72));
         })
-        .with_auth(|auth, _| {
-            auth.session::<model::Users<User>>();
+        .with_auth(|auth, config| {
+            if config.section::<AppMode>().hosted {
+                hosted::register_auth(auth);
+            }
         })
-        .with_routing(|routing, _| {
+        .with_routing(|routing, config| {
             routing
                 .web(routes::web::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
+            if config.section::<AppMode>().hosted {
+                routing.web(hosted::routes);
+            }
         })
         .with_middleware(|middleware, _| {
             middleware.append(static_content_security_policy).web(|web| {

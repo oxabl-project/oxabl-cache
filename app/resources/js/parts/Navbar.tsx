@@ -7,14 +7,15 @@ import { navLinks, signOut } from './nav';
 
 interface Props {
     signedIn: boolean;
+    account: boolean;
 }
 
 // `hidden sm:flex` on the links-and-theme wrapper is the `display: flex` the bar has from 640px up.
 // Below it those two things move into the menu panel: the theme control is the widest object on the
 // bar and the reason the wordmark and the links no longer fit beside it. `sm:hidden` on the menu
 // control and the media query in `chrome/menu.ts` are the same breakpoint and change together.
-export default function Navbar({ signedIn }: Props) {
-    const links = navLinks(signedIn);
+export default function Navbar({ signedIn, account }: Props) {
+    const links = navLinks(signedIn, account);
 
     return (
         <nav className="border-rule bg-paper border-b" aria-label="Primary navigation">
@@ -24,19 +25,23 @@ export default function Navbar({ signedIn }: Props) {
                 </Link>
 
                 <div className="hidden flex-wrap items-center justify-end gap-x-4 gap-y-3 sm:flex">
-                    {signedIn && (
+                    {links.length > 0 && (
                         <div className="font-chrome text-chrome flex items-center gap-2 uppercase md:gap-4">
                             {links.map(({ href, label }) => (
                                 <Link key={href} className="text-ink-muted hover:text-ink" href={href}>
                                     {label}
                                 </Link>
                             ))}
-                            <span className="text-rule-strong" aria-hidden="true">
-                                ·
-                            </span>
-                            <Button data-bare onClick={signOut}>
-                                sign out
-                            </Button>
+                            {signedIn && (
+                                <>
+                                    <span className="text-rule-strong" aria-hidden="true">
+                                        ·
+                                    </span>
+                                    <Button data-bare onClick={signOut}>
+                                        sign out
+                                    </Button>
+                                </>
+                            )}
                         </div>
                     )}
                     <ThemeControl />
