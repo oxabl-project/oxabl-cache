@@ -136,6 +136,14 @@ impl From<Error> for ApiError {
                 "the version in If-Match is stale",
             ),
             Error::BadRequest(why) => Self::bad_request(why),
+            Error::RequiredClaimNeeded => {
+                let mut refused = Self::bad_request(
+                    "a shared issuer needs required_claim: the claim and value that name your \
+                     organization, such as hd for Google or tid for Entra ID",
+                );
+                refused.reason = Some("required_claim_needed");
+                refused
+            }
             Error::TooLarge => Self::too_large(),
             Error::QuotaExceeded => {
                 Self::new(StatusCode::FORBIDDEN, "quota_exceeded", "quota exceeded")

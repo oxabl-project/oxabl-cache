@@ -59,6 +59,11 @@ pub(crate) struct Joining {
 
 impl Joining {
     pub(crate) async fn start() -> Self {
+        Self::start_with("").await
+    }
+
+    /// [`Joining::start`] on a server whose `[oidc]` section also holds `extra`.
+    pub(crate) async fn start_with(extra: &str) -> Self {
         let ca = TestCa::new();
         let ca_dir = TestDir::new("ca").expect("ca directory");
         let ca_path = ca_dir.path().join("ca.pem");
@@ -72,7 +77,7 @@ impl Joining {
         let key = Arc::new(SigningKey::generate(Alg::Es256, "k1"));
         idp.publish(PREFIX, vec![key.clone()]);
         let world = World::start_with(&format!(
-            "allowed_private_ranges = [\"{ADDRESS}/32\"]\nextra_ca_file = \"{}\"\n",
+            "allowed_private_ranges = [\"{ADDRESS}/32\"]\nextra_ca_file = \"{}\"\n{extra}\n",
             ca_path.display()
         ))
         .await;

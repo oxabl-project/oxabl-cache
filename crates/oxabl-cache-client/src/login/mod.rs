@@ -6,6 +6,7 @@ mod device;
 mod discovery;
 mod endpoint;
 mod error;
+mod proof;
 mod server_hint;
 
 use std::time::Duration;
@@ -22,6 +23,7 @@ use crate::state::StateDirs;
 
 pub use device::Challenge;
 pub use error::LoginError;
+pub use proof::ProofLogin;
 pub(crate) use server_hint::{ServerLogin, fetch as fetch_server_login};
 
 /// A person's login against one issuer for one tenant.

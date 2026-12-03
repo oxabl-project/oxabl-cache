@@ -19,6 +19,8 @@ pub enum Error {
     PreconditionFailed,
     /// The request is malformed or out of range.
     BadRequest(String),
+    /// A shared issuer would be registered or kept without a required claim.
+    RequiredClaimNeeded,
     /// The request exceeds a size or count limit.
     TooLarge,
     /// A quota refuses the request.
@@ -98,6 +100,7 @@ impl fmt::Display for Error {
             Self::Conflict(kind) => write!(f, "conflict: {kind:?}"),
             Self::PreconditionFailed => f.write_str("precondition failed"),
             Self::BadRequest(why) => write!(f, "bad request: {why}"),
+            Self::RequiredClaimNeeded => f.write_str("a shared issuer needs a required claim"),
             Self::TooLarge => f.write_str("too large"),
             Self::QuotaExceeded => f.write_str("quota exceeded"),
             Self::RateLimited { retry_after_secs } => {

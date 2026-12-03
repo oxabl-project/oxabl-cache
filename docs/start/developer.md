@@ -142,9 +142,16 @@ your token. You lose access at once, and the cache turns cold once for everyone
 
 ## For the administrator: sign-in setup
 
-Sign-in needs three calls, once per tenant and once per person, by a tenant administrator
-(protocol.md, "Tenant administration"). They have no command yet, so they use `curl` with a header
-file that holds the administrator's token:
+Sign-in is set up by a tenant administrator (protocol.md, "Tenant administration"): once per tenant for the identity provider, once per person for a user and a grant. `oxabl-cache tenant` registers the provider. It needs a `tenant:admin` credential: `oxabl-cache login` as an administrator, or `--admin-token-file`. It runs in a clone, or anywhere with `--server <url> --tenant t_…`. A member who runs it is refused with the missing scope.
+
+```sh
+# once: the identity provider
+oxabl-cache tenant issuer add https://idp.example --id-claim sub --admin-token-file acme-admin.token
+```
+
+A shared provider (Google, GitLab.com, GitHub Actions, the Entra ID consumer tenant) is refused without the organization it is restricted to: add `--required-claim hd=example.com` (the claim and value that name your organization, such as `hd` for Google or `tid` for Entra ID). `tenant issuer list` shows each issuer's audiences and required claim, never the value.
+
+Users and grants have a read command (`tenant users`, `tenant grants`) and no write command yet, so they use `curl` with a header file that holds the administrator's token:
 
 ```sh
 ( umask 077; printf 'Authorization: Bearer %s\n' "$(cat acme-admin.token)" > acme-admin.hdr )
@@ -153,11 +160,6 @@ file that holds the administrator's token:
 Then:
 
 ```sh
-# once: the identity provider
-curl -sS -H @acme-admin.hdr -H 'content-type: application/json' \
-  https://cache.example.com/v1/tenant/oidc/issuers \
-  -d '{"issuer":"https://idp.example","shape":"custom","id_claims":["sub"]}'
-
 # per person: a user, keyed by the issuer and the subject claim
 curl -sS -H @acme-admin.hdr -H 'content-type: application/json' \
   https://cache.example.com/v1/tenant/users \
@@ -170,6 +172,10 @@ curl -sS -X PUT -H @acme-admin.hdr -H 'content-type: application/json' \
   -d '{"principal":"p_34g4zt7sxx6e2mvss9wnaftwe0","cache":"c_6v2k9q3m8x1r4t7w0y5z2b8n4d","scopes":["read","write:personal"]}'
 ```
 
-The identity provider must put exactly `oxabl-cache:<tenant id>` in the `aud` claim of the ID token,
-and it needs a public client for the device grant. An owner can then put the issuer and the client id
+By default the identity provider must put exactly `oxabl-cache:<tenant id>` in the `aud` claim of the ID token.
+A provider that generates client ids (Entra ID gives a GUID) needs the tenant to name its client id:
+`oxabl-cache tenant sign-in set --issuer <url> --client-id <id>` signs you in at the provider with a device code,
+which proves that the tenant owns the registration, and `--id-token-file` takes a token you fetched instead
+(at most 10 minutes old; the file's mode is 0600). `tenant sign-in show` (with the name of the required claim, if any) and `tenant sign-in clear` read and
+remove the pair. The provider needs a public client for the device grant. An owner can then put the issuer and the client id
 in the invite: `oxabl-cache invite --name <codebase> --issuer <url> --client-id <id>`.

@@ -3,6 +3,7 @@
 mod approve;
 mod error;
 mod init;
+mod join_list;
 mod members;
 mod owners;
 mod publish;
@@ -17,6 +18,7 @@ use crate::roster_summary::RosterSummary;
 pub use approve::{ApprovalPass, ApprovalRule, JoinOutcome, join_nonce};
 pub use error::OwnerError;
 pub use init::{InitReport, InitRequest, init};
+pub use join_list::{JoinRequestInfo, JoinRequestState, list_join_requests};
 pub use oxabl_cache_crypto::join::JoinDecision;
 pub use publish::{Published, Purge};
 pub use vault::StoredVault;

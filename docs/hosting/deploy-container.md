@@ -15,8 +15,8 @@ yet:** publishing waits for the repository variable `PUBLISH_IMAGE` (below). Unt
   and no shell or package manager;
 - user `65532`, root filesystem meant to run read-only; the only writable path is the volume at
   `/var/lib/oxabl-cache`;
-- the web dashboard's built files (`web/dist/`) in `/usr/share/oxabl-cache/dashboard`, served under `/app/` when
-  the config has `[dashboard]` (operations.md);
+- no web pages: the image is the headless server. The full product adds the app (`app/README.md`) as a
+  separate application that calls it;
 - entrypoint `oxabl-cache-server`, default command `serve`, default config `/etc/oxabl-cache/server.toml`;
 - ports 8443 (public), 9091 (admin), 9090 (metrics).
 

@@ -6,7 +6,6 @@
 deploy
 docs
 **/*.md
-web
 desktop
 fuzz
 app/.env

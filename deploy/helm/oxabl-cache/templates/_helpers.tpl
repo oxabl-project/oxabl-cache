@@ -59,6 +59,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{/* Fails the render when a value the chosen mode needs is missing. */}}
 {{- define "oxabl-cache.validate" -}}
 {{- $v := .Values -}}
+{{- if hasKey $v "dashboard" -}}{{- fail "dashboard.* was removed: the dashboard moved to the separate app (see app/README.md)" -}}{{- end -}}
 {{- if not (has $v.mode (list "cluster" "single-node")) -}}{{- fail "mode is cluster or single-node" -}}{{- end -}}
 {{- if not $v.publicUrl -}}{{- fail "publicUrl is required (the URL clients reach the public listener on)" -}}{{- end -}}
 {{- if not $v.keys.existingSecret -}}{{- fail "keys.existingSecret is required: a Secret with url-key and claim-key" -}}{{- end -}}
