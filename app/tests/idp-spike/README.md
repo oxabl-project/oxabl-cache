@@ -23,8 +23,8 @@ bash tests/idp-spike/run.sh
 | 3 | The member sign-in through the app, end to end, with no CSP or Trusted Types violation |
 | 4 | Without the web origin the token request fails in the browser |
 | 5 | `join` with a loopback redirect and PKCE required, and an approval by a claim rule |
-| 6 | `login` is refused while the client requires PKCE |
-| 7 | `login` works when PKCE is not required; the session reads the caches |
+| 6 | `login` works while the client requires PKCE (the device grant carries S256); the session reads the caches |
+| 7 | The same with PKCE not required, and the browser sign-in still works |
 | 8 | A policy cannot name a claim inside an object (`realm_access.roles`) |
 | 9 | A device grant with a PKCE challenge works while the client requires PKCE |
 | A to D | No redirect address, no loopback address, no device grant and a confidential client each break one flow |

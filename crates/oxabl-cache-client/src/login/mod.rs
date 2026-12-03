@@ -6,6 +6,7 @@ mod device;
 mod discovery;
 mod endpoint;
 mod error;
+mod pkce;
 mod proof;
 mod server_hint;
 
@@ -91,7 +92,6 @@ impl DeviceLogin {
             &endpoints.device?,
             &endpoints.token,
             &self.client_id,
-            &audience(&self.tenant),
         )
         .await
     }

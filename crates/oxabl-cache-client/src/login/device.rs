@@ -9,6 +9,7 @@ use url::Url;
 use super::LoginError;
 use super::discovery::read_capped;
 use super::endpoint::displayable;
+use super::pkce::{self, SCOPE};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_INTERVAL: u64 = 5;
@@ -27,6 +28,7 @@ pub struct Challenge {
     pub verification_uri_complete: Option<String>,
     pub expires_in: Duration,
     pub(super) device_code: SecretString,
+    pub(super) verifier: SecretString,
     pub(super) interval: Duration,
     pub(super) token_endpoint: Url,
 }
@@ -69,15 +71,16 @@ pub(super) async fn authorize(
     device_endpoint: &Url,
     token_endpoint: &Url,
     client_id: &str,
-    audience: &str,
 ) -> Result<Challenge, LoginError> {
+    let (verifier, challenge) = pkce::pair()?;
     let response = http
         .post(device_endpoint.clone())
         .timeout(TIMEOUT)
         .form(&[
             ("client_id", client_id),
-            ("scope", "openid"),
-            ("audience", audience),
+            ("scope", SCOPE),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
         ])
         .send()
         .await
@@ -106,6 +109,7 @@ pub(super) async fn authorize(
         user_code: raw.user_code,
         expires_in: Duration::from_secs(raw.expires_in.unwrap_or(MAX_LIFETIME).min(MAX_LIFETIME)),
         device_code: SecretString::from(raw.device_code),
+        verifier: SecretString::from(verifier),
         interval: Duration::from_secs(interval),
         token_endpoint: token_endpoint.clone(),
     })
@@ -132,6 +136,7 @@ pub(super) async fn await_id_token(
                 ("grant_type", GRANT),
                 ("device_code", challenge.device_code.expose_secret()),
                 ("client_id", client_id),
+                ("code_verifier", challenge.verifier.expose_secret()),
             ])
             .send()
             .await;
