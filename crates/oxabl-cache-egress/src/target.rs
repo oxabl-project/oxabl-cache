@@ -1,4 +1,4 @@
-//! The URLs an issuer fetch may name.
+//! The URLs an outbound call may name.
 
 use crate::address::permitted;
 use crate::cidr::Cidr;
@@ -7,9 +7,9 @@ use url::{Host, Url};
 
 /// A validated `https` URL on port 443 without credentials.
 #[derive(Debug, Clone)]
-pub(crate) struct Target {
-    pub host: Host<String>,
-    pub path_and_query: String,
+pub struct Target {
+    pub(crate) host: Host<String>,
+    pub(crate) path_and_query: String,
 }
 
 impl Target {

@@ -1,4 +1,4 @@
-//! Address ranges the operator allows an issuer to resolve into.
+//! Address ranges the operator allows an outbound call to resolve into.
 
 use std::net::IpAddr;
 

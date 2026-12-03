@@ -43,6 +43,8 @@ pub struct Config {
     pub shared_issuers: Vec<String>,
     /// Set when the installation serves one tenant only.
     pub single_tenant: Option<SingleTenant>,
+    /// Whether an event sink is configured. Without one, no event is written.
+    pub events: bool,
 }
 
 /// A self-hosted installation with one tenant, whose people never type its id.
@@ -86,6 +88,7 @@ impl Default for Config {
             claim_key: None,
             shared_issuers: Vec::new(),
             single_tenant: None,
+            events: false,
         }
     }
 }

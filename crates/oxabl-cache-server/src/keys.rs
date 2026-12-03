@@ -83,6 +83,12 @@ pub(crate) fn secret_files(config: &Config) -> Vec<&Path> {
         }
     }
     files.extend(config.claim_key.as_ref().and_then(SecretSource::file));
+    files.extend(
+        config
+            .notify
+            .as_ref()
+            .and_then(|notify| notify.secret.file()),
+    );
     files
 }
 

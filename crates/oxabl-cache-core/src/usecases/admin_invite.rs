@@ -14,6 +14,7 @@ use crate::ids::{InviteId, PrincipalId, TenantId};
 use crate::ports::metadata::{MetaTx, User};
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler, TxScope};
 use crate::usecases::credential_text::{generate_invite, hash_secret, parse_invite};
+use crate::usecases::events::raise_admin_bound;
 use subtle::ConstantTimeEq;
 
 const HOUR_SECS: i64 = 60 * 60;
@@ -140,6 +141,7 @@ where
         let proof = self
             .prove_pair(verifier, &issuer, &sign_in.client_id, id_token)
             .await?;
+        let events = self.config.events;
         self.meta
             .transact_in(TxScope::Global, move |tx| {
                 let invite = valid_invite(tx, &tenant, &id, &secret_hash, now)?;
@@ -180,17 +182,16 @@ where
                         scopes: ScopeSet::EMPTY.with(Scope::TenantAdmin),
                     },
                 )?;
-                Ok(Redeemed {
-                    bound: AdminBound {
-                        tenant,
-                        principal,
-                        via: AdminVia::Invite {
-                            invite: id,
-                            created_by: invite.created_by,
-                        },
+                let bound = AdminBound {
+                    tenant,
+                    principal,
+                    via: AdminVia::Invite {
+                        invite: id,
+                        created_by: invite.created_by,
                     },
-                    new_user,
-                })
+                };
+                raise_admin_bound(tx, events, &bound, now)?;
+                Ok(Redeemed { bound, new_user })
             })
             .await
     }
