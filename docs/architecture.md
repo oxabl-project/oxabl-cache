@@ -107,7 +107,7 @@ crates/
   oxabl-cache-format         byte formats: magic, versions, encode/decode, size limits; no keys
   oxabl-cache-crypto         client-only: key hierarchy, lookup ids, seal/open, signatures, roster,
                              join checks, owner vault; `portable` (no `seal`) builds for WebAssembly
-  oxabl-cache-web-crypto     the dashboard's owner operations, compiled to WebAssembly (dashboard.md)
+  oxabl-cache-web-crypto     the app's owner operations, compiled to WebAssembly (app/README.md)
   oxabl-cache-client         public client library used by oxabl
   oxabl-cache-cli            `oxabl-cache` binary (member CLI): identities, roster, rotation, login
   oxabl-cache-core           domain, use cases, ports (MetadataStore, ObjectStore, IdentityVerifier, Clock)
@@ -127,7 +127,7 @@ Dependency direction (arrows mean "depends on"):
 
 ```
 oxabl-cache-cli ─► oxabl-cache-client ─► oxabl-cache-crypto ─► oxabl-cache-format
-web/ (dashboard) ─► oxabl-cache-web-crypto ─► oxabl-cache-crypto (portable)
+app/ (browser worker) ─► oxabl-cache-web-crypto ─► oxabl-cache-crypto (portable)
 oxabl-cache-server ─► oxabl-cache-http ─► oxabl-cache-core ─► oxabl-cache-format
 oxabl-cache-server ─► {meta-sqlite, meta-postgres, store-fs, store-s3, oidc} ─► oxabl-cache-core
 oxabl-cache-admin ─► (HTTP only; no server crate)

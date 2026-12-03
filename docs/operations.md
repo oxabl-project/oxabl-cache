@@ -133,10 +133,6 @@ admin_issuer = "https://sso.example.com/realms/dev"  # also the sign-in issuer
 admin_claim = "groups"                        # default
 admin_value = "/oxabl-admins"                 # members administer the tenant
 
-[dashboard]                                   # optional; without it /app/ answers 404
-dir = "/usr/share/oxabl-cache/dashboard"      # the built web app (web/dist)
-connect_src = ["https://sso.example.com"]     # issuer origins the browser calls
-
 [log]
 level = "info"
 format = "json"
@@ -181,7 +177,7 @@ holds a required claim accepts no token while the key is missing.
 
 `[tenancy] mode = "single"` is for a self-hosted installation with one tenant. `init` and every start create the tenant named `name` when it does not exist, and, with `admin_issuer` and `admin_value`, register that issuer for the tenant and make it the sign-in issuer when none is set, with the tenant's default audience `oxabl-cache:<tenant id>` as its client id; running them again changes nothing. An IdP that generates its own client ids (Entra ID, Okta, Auth0) needs the tenant's client id set afterwards with `PUT /v1/tenant/sign-in` (protocol.md), which takes a fresh ID token for it. The Entra ID `common` and `organizations` issuers are refused as `admin_issuer`, as everywhere: name the issuer of your Entra tenant, `https://login.microsoftonline.com/<tenant id>/v2.0`. The sign-in and `GET /v1/auth/login-config` then need no tenant id. A person whose token from `admin_issuer` carries `admin_value` in `admin_claim` (a scalar claim, or a member of an array claim such as `groups`) is registered at first sign-in and gets `tenant:admin` for that sign-in; out of the group, the next sign-in gets no administration. No tenant admin token is minted. `name` and `admin_*` are refused in multi-tenant mode, and `admin_issuer` and `admin_value` go together.
 
-`[dashboard]` serves the web dashboard under `/app/` on the public listener. The server reads every file of `dir` once at start and refuses to start when `dir` has no `index.html`, holds a symbolic link, a file of an unknown type, more than 4,096 files or more than 64 MiB, or nests deeper than 8 levels. Every answer under `/app/` carries `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' <connect_src>; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'`, with `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin` and HSTS. `connect_src` lists the https origins (no path) of the issuers people sign in with, because the page exchanges its authorization code at the issuer's token endpoint. An owner who unlocks the owner key in the dashboard also needs the origin of the issuer's key set (`jwks_uri` in its discovery document) in the list when it differs from the issuer's origin, because the page reads the keys itself to check each join request. Files under `_astro/` have content-hashed names and are cached for a year; everything else is `no-cache`.
+The server serves no web pages and has no `[dashboard]` section: a config that has one fails to load. The dashboard is the separate app in `app/` (see [dashboard.md](dashboard.md) and `app/README.md`), which calls this server like any other client. A headless install needs nothing in place of the section. To add the app, run it next to the server and point it at the server (`CACHE_SERVER_URL`, `CACHE_SERVER_PUBLIC_URL`); the server's configuration and metadata do not change. The redirect address of the sign-in client becomes `<app>/sign-in/callback`.
 
 `[oidc]` is live:
 - `dns_servers` takes `ip` or `ip:port` (default port 53), queried over UDP;

@@ -31,7 +31,7 @@ Start with the path for your role. Each one ends with a working cache and a chec
 | [security.md](security.md) | The threat model, the key hierarchy, encryption, trust tiers and authentication. |
 | [protocol.md](protocol.md) | The HTTP API and the byte formats. |
 | [client.md](client.md) | The client library and the `oxabl-cache` command line. |
-| [dashboard.md](dashboard.md) | The web dashboard: how it is built, served and tested, how sign-in works, and what each page shows and changes. |
+| [dashboard.md](dashboard.md) | Where the dashboard went (the separate app in `app/`), and what its identity provider needs. |
 | [testing.md](testing.md) | How the tests run the product, and what each scenario protects. |
 | [hosting/provider-analysis.md](hosting/provider-analysis.md) | The cost model and the numbers behind the choice of hosting providers. |
 
