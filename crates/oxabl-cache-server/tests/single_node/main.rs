@@ -12,7 +12,6 @@ mod backup;
 mod bootstrap;
 mod commit_retry;
 mod config_rules;
-mod dashboard;
 mod dictionary_and_reports;
 mod env_secret_rules;
 mod env_secrets;

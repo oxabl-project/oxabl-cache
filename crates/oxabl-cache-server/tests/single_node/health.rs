@@ -33,6 +33,18 @@ fn the_probes_are_not_served_on_the_public_or_admin_listener() {
 }
 
 #[test]
+fn the_server_serves_no_dashboard_files_under_app() {
+    let world = World::start("health-no-app", Options::default());
+    for path in ["/app", "/app/", "/app/index.html", "/app/callback/"] {
+        assert_eq!(
+            request(&world.server.public, "GET", path, &[], b"").status,
+            404,
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn the_public_health_route_is_204_without_a_body_or_a_credential() {
     let world = World::start("health-public", Options::default());
     let answer = request(&world.server.public, "GET", "/v1/health", &[], b"");

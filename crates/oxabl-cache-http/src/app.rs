@@ -1,6 +1,5 @@
 //! The state every route shares.
 
-use crate::dashboard::Dashboard;
 use crate::limiter::RateLimiter;
 use crate::metrics::Metrics;
 use crate::public_admin::PublicAdmin;
@@ -54,8 +53,6 @@ pub struct App<B: Backend> {
     pub metrics: Arc<Metrics>,
     /// Rates for tenants created without explicit ones.
     pub defaults: TenantDefaults,
-    /// The web dashboard served under `/app/`, when one is configured.
-    pub dashboard: Option<Dashboard>,
     pub(crate) public_admin: Option<PublicAdmin>,
     pub(crate) limiter: RateLimiter,
     leader: AtomicBool,
@@ -76,18 +73,10 @@ impl<B: Backend> App<B> {
             local,
             metrics,
             defaults,
-            dashboard: None,
             public_admin: None,
             limiter: RateLimiter::default(),
             leader: AtomicBool::new(false),
         }
-    }
-
-    /// Serves `dashboard` under `/app/`.
-    #[must_use]
-    pub fn with_dashboard(mut self, dashboard: Dashboard) -> Self {
-        self.dashboard = Some(dashboard);
-        self
     }
 
     /// Serves the operator API to scoped operator tokens on the public listener, and

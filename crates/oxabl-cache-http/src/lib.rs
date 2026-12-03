@@ -9,7 +9,6 @@ mod audit;
 mod auth;
 mod body;
 mod ctx;
-mod dashboard;
 mod envelope;
 mod error;
 mod frames;
@@ -24,7 +23,6 @@ mod public_admin;
 mod routes;
 
 pub use app::{App, AppEngine, Backend, TenantDefaults};
-pub use dashboard::Dashboard;
 pub use metered::{MeteredMeta, MeteredStore};
 pub use metrics::Metrics;
 pub use public_admin::PublicAdmin;
