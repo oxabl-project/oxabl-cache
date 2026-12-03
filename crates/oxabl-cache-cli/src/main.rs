@@ -30,6 +30,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::Token(command) => commands::token::run(&context, command).await,
         Command::Tenant(args) => commands::tenant::run(&context, args).await,
         Command::JoinRequests(command) => commands::join_requests::run(&context, command).await,
+        Command::Webhook(args) => commands::webhook::run(&context, args).await,
         Command::CacheToml(args) => commands::cache_toml::run(&context, args).await,
         Command::Onboard(OnboardCommand::Ci(args)) => commands::onboard::ci(&context, args).await,
         Command::Invite(args) => commands::invite::run(&context, args),
