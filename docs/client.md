@@ -754,8 +754,11 @@ It prints the request id; `--json` also gives the identity file, whether it was 
 with the client `--client-id` (also `OXABL_CACHE_OIDC_ISSUER`, `OXABL_CACHE_OIDC_CLIENT_ID`;
 neither is secret). Without them it uses the `[login]` table of `.oxabl/cache.toml`, and the
 client id then comes from `login-config` when it names the same issuer, else it is `oxabl-cache:<tenant>`; with no issuer, it exits 2 and names the table. It reads the issuer's discovery document, which must name that issuer, asks
-for a device code with `scope=openid` and `audience=oxabl-cache:<tenant>`, and prints the
-verification page and the code on stderr. The issuer must be registered for the tenant and
+for a device code with `scope=openid profile email` (the scope `join` asks for, so the issuer gives
+`preferred_username` and `email`) and PKCE S256 (`code_challenge` on the device authorization, the
+`code_verifier` on each token poll, a new verifier for each login), and prints the
+verification page and the code on stderr. It sends no `audience`. `login` is the device grant only
+and `join` the loopback code flow only: an issuer that cannot do the device grant cannot serve `login`. The issuer must be registered for the tenant and
 must put `oxabl-cache:<tenant>` or the client id in the ID token's audience (an identity provider that
 generates client ids, such as Entra ID, puts the client id). The client refuses any other audience before
 anything is sent to the cache server (as for every ID token), exchanges the token at
