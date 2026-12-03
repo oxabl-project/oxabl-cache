@@ -12,7 +12,7 @@ export function newEmail(): string {
 /** Signs up on the sign-up page and waits for the page that asks to verify the email. */
 export async function signUp(page: Page, app: RunningApp, email: string, password = PASSWORD): Promise<void> {
     await page.goto(`${app.origin}/sign-up`);
-    await page.getByLabel('Name').fill('Ada Lovelace');
+    await page.getByLabel('Name').fill('Ada Example');
     await page.getByLabel('Email').fill(email);
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByLabel('The password again').fill(password);

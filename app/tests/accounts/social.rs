@@ -56,7 +56,7 @@ async fn a_new_person_signs_up_with_a_verified_provider_email(app: Application) 
     let social = social::fake().with(
         Provider::GITHUB,
         social::User::fake(SUBJECT)
-            .name("Ada Lovelace")
+            .name("Ada Example")
             .verified_email("Ada@Example.test"),
     );
 
@@ -67,7 +67,7 @@ async fn a_new_person_signs_up_with_a_verified_provider_email(app: Application) 
     let user = the_account(EMAIL).await.expect("a new account");
     assert!(user.email_verified_at.is_some(), "the provider verified it");
     assert!(!user.has_password());
-    assert_eq!(user.name, "Ada Lovelace");
+    assert_eq!(user.name, "Ada Example");
     let bound = bindings().await;
     assert_eq!(bound.len(), 1);
     assert_eq!(
