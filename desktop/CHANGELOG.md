@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-desktop-v0.1.0...oxabl-cache-desktop-v0.2.0) (2026-12-03)
+
+
+### Features
+
+* **cli:** `approve` verifies join requests and admits devices by group ([01dd101](https://github.com/oxabl-project/oxabl-cache/commit/01dd1018597c2f8d43eac201847e52a280a3273b))
+* dashboard-first onboarding with sign-in, join requests and in-browser approval ([099b5b7](https://github.com/oxabl-project/oxabl-cache/commit/099b5b748863734ce1109b400ceacb00a7b70377))
+
 ## 0.1.0 (2026-11-11)
 
 
