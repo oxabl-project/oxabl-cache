@@ -74,6 +74,36 @@ test('a tenant admin sets a new pair through a check, then a member signs in wit
     await member?.close();
 });
 
+test("a check of a pair on another issuer sends its code to that issuer's token endpoint on a second origin", async ({
+    page,
+    app,
+    world,
+}) => {
+    const subject = await signInAsAdmin(page, app, world);
+    await world.registerSecondIssuer();
+    const clientId = randomUUID();
+    await world.idp.signInWith('echo', subject, clientId, 'second');
+    const tokenRequests = watchRequests(page, world.idp.tokenOrigin);
+    await page.goto(`${app.origin}${SETTINGS}`);
+
+    await page.getByLabel('Issuer', { exact: true }).first().selectOption(world.idp.secondIssuer);
+    await page.getByRole('textbox', { name: 'Client id' }).fill(clientId);
+    await page.getByRole('button', { name: 'Check this pair' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Confirm the new sign-in pair' })).toBeVisible();
+    const check = (await world.idp.authorizations('second')).at(-1);
+    expect(check?.get('client_id')).toBe(clientId);
+    expect(tokenRequests, "the code went to the second issuer's token endpoint on its own origin").toEqual([
+        'POST /staff/token',
+    ]);
+
+    await page.getByRole('button', { name: 'Use this pair' }).click();
+
+    await expect(
+        page.getByText(`People now sign in with ${world.idp.secondIssuer} and the client id ${clientId}.`),
+    ).toBeVisible();
+});
+
 test('a check whose nonce does not match is refused and sets nothing', async ({ page, app, world }) => {
     const subject = await signInAsAdmin(page, app, world);
     const clientId = randomUUID();

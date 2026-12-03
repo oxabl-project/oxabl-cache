@@ -222,6 +222,29 @@ async fn the_callback_exchanges_the_id_token_and_keeps_the_session(app: Applicat
 }
 
 #[laravel::test]
+async fn a_recorded_sign_in_gives_the_same_result_on_any_later_day(app: Application) {
+    for later in [30.days(), 400.days()] {
+        app.travel(later);
+        let _http = serve(&[login_config(), Recorded::load("exchange.200"), Recorded::load("me.200")]);
+        let (started, state, nonce) = start(&app).await;
+
+        let finished = app
+            .post("/sign-in/callback")
+            .with_cookies_from(&started)
+            .json(json!({"state": state, "id_token": id_token(&nonce)}))
+            .await;
+
+        finished.assert_ok().assert_exact_json(json!({"location": "/caches"}));
+        app.get("/caches")
+            .with_cookies_from(&finished)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .component("Caches");
+    }
+}
+
+#[laravel::test]
 async fn a_callback_with_another_state_is_refused_and_starts_no_session(app: Application) {
     let http = serve(&[login_config(), Recorded::load("exchange.200")]);
     let (started, _state, nonce) = start(&app).await;

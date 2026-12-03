@@ -15,6 +15,7 @@ use crate::recorded::{Recorded, context};
 const TOKEN: &str = "oxs_member_session_of_the_admin";
 const SETTINGS: &str = "/settings/sign-in";
 const NEW_CLIENT_ID: &str = "3f6b2a9e-0c4d-4e8f-a1b2-c3d4e5f60718";
+const SECOND_ISSUER: &str = "https://login.example.org/tenant-a/v2.0";
 
 const NO_PROOF: &str = "No checked sign-in pair is waiting, or it took longer than ten minutes. Check the pair again.";
 const NOT_IN_PROGRESS: &str = "No check of a sign-in pair is in progress in this tab, or it took too long. Start again from the sign-in settings.";
@@ -36,7 +37,6 @@ fn panels() -> Vec<Recorded> {
         Recorded::load("sign_in.200"),
         Recorded::load("tenant_oidc_issuers.200"),
         Recorded::load("access_policies.200"),
-        Recorded::load("login_config.200"),
     ]
 }
 
@@ -87,11 +87,19 @@ fn proof_token(nonce: &str) -> String {
 
 /// What a check reads from the server, and `then`.
 fn checked(then: Recorded) -> Vec<Recorded> {
-    vec![
-        Recorded::load("tenant_oidc_issuers.200"),
-        Recorded::load("login_config.200"),
-        then,
-    ]
+    vec![Recorded::load("tenant_oidc_issuers.200"), then]
+}
+
+/// The recorded issuers and one more, registered by the tenant but not its sign-in issuer, whose
+/// token endpoint and key set are on origins of their own, as Google's are.
+fn with_second_issuer() -> Recorded {
+    Recorded::load("tenant_oidc_issuers.200").with_body(|body| {
+        let mut other = body["issuers"][0].clone();
+        other["issuer"] = json!(SECOND_ISSUER);
+        other["token_endpoint_origin"] = json!("https://tokens.example.net");
+        other["jwks_uri_origin"] = json!("https://keys.example.org");
+        body["issuers"].as_array_mut().expect("issuers").push(other);
+    })
 }
 
 /// Starts a check of the recorded issuer with a new client id, as the admin.
@@ -154,41 +162,28 @@ async fn a_tenant_admin_sees_the_pair_the_issuers_and_the_policies(app: Applicat
             "issuers.value.0.audiences",
             json!([ctx.client_id, format!("oxabl-cache:{}", ctx.tenant)]),
         )
+        .equals("issuers.value.0.required_claim", json!(null))
+        .equals("issuers.value.1.issuer", "https://idp.test/staff")
+        .equals("issuers.value.1.required_claim", json!({"claim": "hd"}))
         .equals("policies.status", "ready")
         .equals("policies.value.0.name", "readers")
         .equals("policies.value.0.claim", "groups")
         .equals("caches.0.id", ctx.cache.as_str())
         .equals("caches.0.display_name", "codebase")
         .equals("proof", json!(null));
-    assert_eq!(
-        http.sent().len(),
-        5,
-        "me, the pair, the issuers, the policies and login-config"
-    );
+    assert_eq!(http.sent().len(), 4, "me, the pair, the issuers and the policies");
     for request in http.sent() {
-        if !request.url().contains("/v1/auth/login-config") {
-            assert!(by_admin(&request), "{} carries the admin's token", request.url());
-        }
+        assert!(by_admin(&request), "{} carries the admin's token", request.url());
     }
 }
 
 #[laravel::test]
-async fn the_page_may_reach_every_registered_issuer_and_the_token_endpoint_of_the_sign_in_issuer(app: Application) {
-    let issuers = Recorded::load("tenant_oidc_issuers.200").with_body(|body| {
-        let mut other = body["issuers"][0].clone();
-        other["issuer"] = json!("https://login.example.org/tenant-a/v2.0");
-        body["issuers"].as_array_mut().expect("issuers").push(other);
-    });
-    let login = Recorded::load("login_config.200").with_body(|body| {
-        body["token_endpoint_origin"] = json!("https://tokens.idp.test:8443");
-        body["jwks_uri_origin"] = json!("https://keys.idp.test");
-    });
+async fn the_page_may_reach_every_registered_issuer_with_its_token_endpoint_and_key_set(app: Application) {
     let _http = serve(&[
         me_as_admin(),
         Recorded::load("sign_in.200"),
-        issuers,
+        with_second_issuer(),
         Recorded::load("access_policies.200"),
-        login,
     ]);
 
     app.get(SETTINGS)
@@ -197,22 +192,21 @@ async fn the_page_may_reach_every_registered_issuer_and_the_token_endpoint_of_th
         .assert_ok()
         .assert_header_contains(
             "content-security-policy",
-            "connect-src 'self' https://idp.test https://login.example.org https://tokens.idp.test:8443 https://keys.idp.test;",
+            "connect-src 'self' https://idp.test https://login.example.org https://tokens.example.net https://keys.example.org;",
         );
 }
 
 #[laravel::test]
 async fn an_origin_the_server_names_that_is_not_https_is_left_out(app: Application) {
-    let login = Recorded::load("login_config.200").with_body(|body| {
-        body["token_endpoint_origin"] = json!("http://tokens.idp.test; script-src *");
-        body["jwks_uri_origin"] = json!(null);
+    let issuers = Recorded::load("tenant_oidc_issuers.200").with_body(|body| {
+        body["issuers"][0]["token_endpoint_origin"] = json!("http://tokens.idp.test; script-src *");
+        body["issuers"][0]["jwks_uri_origin"] = json!(null);
     });
     let _http = serve(&[
         me_as_admin(),
         Recorded::load("sign_in.200"),
-        Recorded::load("tenant_oidc_issuers.200"),
+        issuers,
         Recorded::load("access_policies.200"),
-        login,
     ]);
 
     app.get(SETTINGS)
@@ -392,10 +386,10 @@ async fn starting_a_check_keeps_a_pending_proof_and_leaves_the_session_as_it_is(
 
 #[laravel::test]
 async fn the_callback_page_of_a_check_may_reach_the_token_endpoint_on_a_second_origin(app: Application) {
-    let login = Recorded::load("login_config.200").with_body(|body| {
-        body["token_endpoint_origin"] = json!("https://idp.test:8443");
+    let issuers = Recorded::load("tenant_oidc_issuers.200").with_body(|body| {
+        body["issuers"][0]["token_endpoint_origin"] = json!("https://idp.test:8443");
     });
-    let _http = serve(&[Recorded::load("tenant_oidc_issuers.200"), login]);
+    let _http = serve(&[issuers]);
     let (started, _state, _nonce) = start(&app).await;
 
     app.get("/sign-in/callback")
@@ -404,6 +398,33 @@ async fn the_callback_page_of_a_check_may_reach_the_token_endpoint_on_a_second_o
         .assert_header_contains(
             "content-security-policy",
             "connect-src 'self' https://idp.test https://idp.test:8443;",
+        );
+}
+
+#[laravel::test]
+async fn a_check_on_another_issuer_than_the_sign_in_issuer_may_reach_its_own_endpoints(app: Application) {
+    let _http = serve(&[with_second_issuer()]);
+
+    let started = app
+        .post("/settings/sign-in/proof")
+        .with_session(member_session(TOKEN))
+        .json(json!({"issuer": SECOND_ISSUER, "client_id": NEW_CLIENT_ID}))
+        .await;
+
+    started.assert_ok().assert_session_has(
+        "pending_sign_in_proof.connect_src",
+        json!([
+            "https://login.example.org",
+            "https://tokens.example.net",
+            "https://keys.example.org"
+        ]),
+    );
+    app.get("/sign-in/callback")
+        .with_cookies_from(&started)
+        .await
+        .assert_header_contains(
+            "content-security-policy",
+            "connect-src 'self' https://login.example.org https://tokens.example.net https://keys.example.org;",
         );
 }
 

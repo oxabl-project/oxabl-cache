@@ -73,6 +73,17 @@ async fn an_owner_who_is_a_tenant_admin_sees_every_panel_in_one_page(app: Applic
     rest.extend(owner_answers());
     let http = serving(me_as(true, true), rest);
     let ctx = context();
+    // The server lists tokens by id, and ids are random: find each by its name.
+    let listed = Recorded::load("tenant_tokens.200").body.expect("a body");
+    let position = |name: &str| {
+        listed["tokens"]
+            .as_array()
+            .expect("tokens")
+            .iter()
+            .position(|token| token["name"] == name)
+            .expect("the token is listed")
+    };
+    let (owner, admin) = (position("owner"), position("admin"));
 
     app.get(address())
         .with_session(member_session(TOKEN))
@@ -98,10 +109,13 @@ async fn an_owner_who_is_a_tenant_admin_sees_every_panel_in_one_page(app: Applic
         .equals("vault.value.version", 1)
         .equals("join_requests.value", 1)
         .has_count("tokens.value", 2)
-        .equals("tokens.value.0.name", "owner")
-        .equals("tokens.value.0.grants", "read, cache:admin on this cache")
-        .equals("tokens.value.1.name", "admin")
-        .equals("tokens.value.1.grants", "tenant:admin on every cache")
+        .equals(&format!("tokens.value.{owner}.name"), "owner")
+        .equals(
+            &format!("tokens.value.{owner}.grants"),
+            "read, cache:admin on this cache",
+        )
+        .equals(&format!("tokens.value.{admin}.name"), "admin")
+        .equals(&format!("tokens.value.{admin}.grants"), "tenant:admin on every cache")
         .equals("users.value.0.label", "alice")
         .equals("users.value.0.access", "read, write:personal")
         .equals("grants.value.0.principal", "alice")

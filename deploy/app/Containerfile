@@ -34,7 +34,8 @@ COPY --from=wasm /src/app/resources/js/wasm ./resources/js/wasm
 RUN pnpm run build
 
 # Alpine's gcc is a musl C compiler, which `ring` needs: the image is pinned by digest, so the
-# compiler is too.
+# compiler is too. This stage runs on the target platform (linux/amd64 or linux/arm64), so the
+# host triple is the target's: x86_64- or aarch64-unknown-linux-musl.
 FROM ${RUST_IMAGE} AS build
 RUN apk add --no-cache build-base cmake perl
 WORKDIR /src
@@ -48,7 +49,7 @@ ENV CARGO_PROFILE_RELEASE_STRIP=symbols \
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     triple="$(rustc -vV | sed -n 's/^host: //p')" \
-    && test "$triple" = x86_64-unknown-linux-musl \
+    && case "$triple" in x86_64-unknown-linux-musl | aarch64-unknown-linux-musl) ;; *) exit 1 ;; esac \
     && cargo build --release --locked --target "$triple" \
     && install -D -m 0555 "target/$triple/release/oxabl-cache-app" /out/app/oxabl-cache-app \
     && install -d -m 0750 /out/app/storage/app /out/app/storage/framework /out/app/storage/logs

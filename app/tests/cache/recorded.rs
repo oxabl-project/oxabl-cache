@@ -24,10 +24,20 @@ pub struct Recorded {
 }
 
 impl Recorded {
+    /// The recording `name`, with every time in its body moved by the age of the recording, as if
+    /// the server had answered at the application's `laravel::now()`. A session issued for 12 hours
+    /// is then still valid for 12 hours, on whatever day the test runs.
     pub fn load(name: &str) -> Self {
         let text = std::fs::read_to_string(directory().join(format!("{name}.json")))
             .unwrap_or_else(|error| panic!("the recording {name}: {error}"));
-        serde_json::from_str(&text).unwrap_or_else(|error| panic!("the recording {name}: {error}"))
+        let mut recorded: Self =
+            serde_json::from_str(&text).unwrap_or_else(|error| panic!("the recording {name}: {error}"));
+        let age = laravel::now().timestamp().as_second() - context().recorded_at;
+        if let Some(body) = recorded.body.as_mut() {
+            move_times(body, age);
+        }
+
+        recorded
     }
 
     pub fn body_bytes(&self) -> Vec<u8> {
@@ -79,6 +89,29 @@ pub struct Context {
     /// The client id of the tenant's sign-in pair.
     pub client_id: String,
     pub join_request: JoinRequestId,
+    /// When the recording started, in Unix seconds: no time in a recorded answer is earlier.
+    pub recorded_at: i64,
+}
+
+/// Whether a member holds a time in Unix seconds, as the protocol names them.
+fn is_time(name: &str) -> bool {
+    name.ends_with("_at") || name.starts_with("expires") || matches!(name, "exp" | "iat" | "nbf" | "delete_after")
+}
+
+/// Adds `seconds` to every time in `value`, at any depth. A `null` time stays `null`.
+fn move_times(value: &mut Value, seconds: i64) {
+    match value {
+        Value::Object(members) => {
+            for (name, member) in members.iter_mut() {
+                match member.as_i64() {
+                    Some(time) if is_time(name) => *member = Value::from(time + seconds),
+                    _ => move_times(member, seconds),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| move_times(item, seconds)),
+        _ => {}
+    }
 }
 
 pub fn context() -> Context {

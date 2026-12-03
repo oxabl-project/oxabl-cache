@@ -1,5 +1,7 @@
 # Dashboard
 
+> **This page describes the Astro dashboard in `web/`, which milestone 2 of [plans/hosted-product.md](plans/hosted-product.md) removes.** Its replacement is the app in `app/` (Laravel for Rust, Inertia, React): see [app/README.md](../app/README.md) for its pages, sign-in, owner key, page lock-down and tests. The IdP redirect address moves from `<server>/app/callback/` to `<app>/sign-in/callback`. Milestone 2 rewrites this page for the app.
+
 The dashboard is a static web app in `web/`. It signs a person in through the tenant's identity provider and shows what the API already knows about a cache: the ids, the owner keys, the tokens and users, and a ready `.oxabl/cache.toml`. This page says how it is built, how it is served and how it is tested. The plan is in [plans/onboarding-dashboard.md](plans/onboarding-dashboard.md) (milestone M5, the web shell).
 
 The dashboard holds no owner key until an owner unlocks one. It changes the sign-in issuer and the access policies for a tenant admin. For a cache owner who unlocks the owner key in the tab, it also approves join requests: it publishes a roster and saves the owner vault ([Owner key](#owner-key)). Without an unlocked key it changes no cache and no roster.

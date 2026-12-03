@@ -6,12 +6,13 @@
 //! `<name>` with `<address>`, and prints one JSON line with what it started. Then it reads one
 //! JSON command per line on stdin and answers each with one line:
 //!
-//! - `{"sign_in": {"client_id": "…", "nonce": "echo" | "wrong", "subject": "…"}}` signs the
-//!   subject (`ada` when it is left out) in for that client, with the nonce the browser sent or
-//!   with a forged one.
+//! - `{"sign_in": {"client_id": "…", "nonce": "echo" | "wrong", "subject": "…", "issuer":
+//!   "second"}}` signs the subject (`ada` when it is left out) in for that client, with the nonce
+//!   the browser sent or with a forged one, at the second issuer when `issuer` is `second`.
 //! - `{"proof": {"client_id": "…"}}` answers `{"id_token": "…"}`: a fresh ID token of the issuer
 //!   for that client id, with a `jti` of its own, as a tenant admin's sign-in change needs.
-//! - `{"authorizations": true}` lists the query strings of the authorization requests.
+//! - `{"authorizations": true}` lists the query strings of the authorization requests;
+//!   `{"authorizations": "second"}` those of the second issuer.
 //! - `{"member_token": {"client_id": "…", "subject": "…", "nonce": "…", "signer": "issuer" |
 //!   "stranger"}}` answers `{"id_token": "…"}`: a person's ID token for that client id, with the
 //!   groups of the access policies and the nonce when one is given. A stranger's key signs it under
@@ -41,6 +42,8 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 mod owner;
 
 const ISSUER_PATH: &str = "/people";
+/// A second issuer of the same provider, which a tenant may register besides its sign-in issuer.
+const SECOND_ISSUER_PATH: &str = "/staff";
 const PEM_LINE_CHARS: usize = 64;
 
 fn pem(label: &str, der: &[u8]) -> String {
@@ -65,8 +68,19 @@ fn free_loopback_address() -> SocketAddr {
         .expect("a free loopback port")
 }
 
+/// The issuer path a command names: the second issuer's when it says `second`.
+fn issuer_path(choice: &Value) -> &'static str {
+    if choice.as_str() == Some("second") {
+        SECOND_ISSUER_PATH
+    } else {
+        ISSUER_PATH
+    }
+}
+
 /// Signs a person in, with the groups the browser tests' access policies name.
-fn sign_in(idp: &Idp, key: &Arc<SigningKey>, command: &Value) -> Value {
+fn sign_in(idp: &Idp, keys: [&Arc<SigningKey>; 2], command: &Value) -> Value {
+    let path = issuer_path(&command["issuer"]);
+    let key = if path == SECOND_ISSUER_PATH { keys[1] } else { keys[0] };
     let Some(client_id) = command["client_id"].as_str() else {
         return json!({"error": "sign_in needs a client_id"});
     };
@@ -77,7 +91,7 @@ fn sign_in(idp: &Idp, key: &Arc<SigningKey>, command: &Value) -> Value {
     };
     let subject = command["subject"].as_str().unwrap_or("ada");
     idp.code(
-        ISSUER_PATH,
+        path,
         CodeLogin {
             client_id: client_id.to_owned(),
             key: Arc::clone(key),
@@ -147,6 +161,8 @@ async fn main() {
     let idp = Idp::start(idp_address, &ca, &[name.as_str()]).await;
     let signing = Arc::new(SigningKey::generate(Alg::Es256, "people-1"));
     idp.publish(ISSUER_PATH, vec![Arc::clone(&signing)]);
+    let second = Arc::new(SigningKey::generate(Alg::Es256, "staff-1"));
+    idp.publish(SECOND_ISSUER_PATH, vec![Arc::clone(&second)]);
     let stranger = SigningKey::generate(Alg::Es256, "stranger-1");
 
     let issuer = format!("https://{name}{ISSUER_PATH}");
@@ -154,6 +170,7 @@ async fn main() {
         "{}",
         json!({"ready": {
             "issuer": issuer,
+            "second_issuer": format!("https://{name}{SECOND_ISSUER_PATH}"),
             "dns": dns.addr.to_string(),
             "idp": idp_address.to_string(),
             "ca_file": ca_file,
@@ -166,11 +183,11 @@ async fn main() {
     while let Ok(Some(line)) = lines.next_line().await {
         let command: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         let answer = if command.get("sign_in").is_some() {
-            sign_in(&idp, &signing, &command["sign_in"])
+            sign_in(&idp, [&signing, &second], &command["sign_in"])
         } else if command.get("proof").is_some() {
             proof(&issuer, &signing, &command["proof"])
         } else if command.get("authorizations").is_some() {
-            json!({"authorizations": idp.authorizations(ISSUER_PATH)})
+            json!({"authorizations": idp.authorizations(issuer_path(&command["authorizations"]))})
         } else if command.get("member_token").is_some() {
             member_token(&issuer, &signing, &stranger, &command["member_token"])
         } else if command.get("join_nonce").is_some() {

@@ -8,13 +8,13 @@
       "profile",
       "email"
     ],
-    "tenant": "t_440ettxdp8dsa7jskv2kfn41ss",
+    "tenant": "t_0463bctw7qh3sd4vszjadgbdg3",
     "token_endpoint_origin": "https://idp.test"
   },
   "headers": {
     "content-type": "application/json"
   },
   "method": "GET",
-  "path": "/v1/auth/login-config?tenant=t_440ettxdp8dsa7jskv2kfn41ss",
+  "path": "/v1/auth/login-config?tenant=t_0463bctw7qh3sd4vszjadgbdg3",
   "status": 200
 }

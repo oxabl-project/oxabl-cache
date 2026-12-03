@@ -23,19 +23,29 @@ export type CacheName = (typeof CACHE_NAMES)[number];
 
 export type NonceBehaviour = 'echo' | 'wrong';
 
+/** Which of the provider's issuers: the tenant's sign-in issuer, or a second one it may register. */
+export type IssuerChoice = 'sign-in' | 'second';
+
 /** What the fake identity provider of tests/e2e does and saw, through its world process. */
 export interface IdentityProvider {
     readonly issuer: string;
+    /** A second issuer of the provider, registered only after `registerSecondIssuer`. */
+    readonly secondIssuer: string;
     readonly name: string;
     /** The origin of the token endpoint: a second origin, as some real providers have. */
     readonly tokenOrigin: string;
     /**
      * Who the provider signs in next, with which nonce, for which client id (the tenant's default
-     * one when it is left out).
+     * one when it is left out), at which issuer (the sign-in issuer when it is left out).
      */
-    readonly signInWith: (nonce: NonceBehaviour, subject?: string, clientId?: string) => Promise<void>;
-    /** The query strings of the authorization requests the browser sent. */
-    readonly authorizations: () => Promise<URLSearchParams[]>;
+    readonly signInWith: (
+        nonce: NonceBehaviour,
+        subject?: string,
+        clientId?: string,
+        issuer?: IssuerChoice,
+    ) => Promise<void>;
+    /** The query strings of the authorization requests the browser sent to an issuer. */
+    readonly authorizations: (issuer?: IssuerChoice) => Promise<URLSearchParams[]>;
 }
 
 /** How a stored join request is changed behind the owner's back, as a lying server would. */
@@ -53,8 +63,10 @@ export interface World {
     readonly tenant: string;
     /** The tenant's default audience, the client id of its sign-in when the world starts. */
     readonly defaultClientId: string;
-    /** Sets the tenant's sign-in pair back to the default client id when a test changed it. */
+    /** Sets the tenant's sign-in pair back to the default issuer and client id when a test changed it. */
     readonly restoreSignIn: () => Promise<void>;
+    /** Registers the provider's second issuer for the tenant, once its token endpoint is known. */
+    readonly registerSecondIssuer: () => Promise<void>;
     /** Gives a member tenant-wide `tenant:admin`; it holds it from its next sign-in. */
     readonly grantTenantAdmin: (subject: string) => Promise<void>;
     readonly caches: Readonly<Record<CacheName, string>>;
@@ -97,6 +109,7 @@ export interface World {
 
 interface Ready {
     readonly issuer: string;
+    readonly second_issuer: string;
     readonly dns: string;
     readonly idp: string;
     readonly ca_file: string;
@@ -414,8 +427,13 @@ export async function startWorld(parallelIndex: number): Promise<World> {
     try {
         const issuer = provider.ready.issuer;
         const made = await makeTenant(started.listening, started.operator, issuer, provider.ask);
-        const signInWith = async (nonce: NonceBehaviour, subject = 'ada', client = made.clientId): Promise<void> => {
-            const command = { sign_in: { client_id: client, nonce, subject } };
+        const signInWith = async (
+            nonce: NonceBehaviour,
+            subject = 'ada',
+            client = made.clientId,
+            choice: IssuerChoice = 'sign-in',
+        ): Promise<void> => {
+            const command = { sign_in: { client_id: client, nonce, subject, issuer: choice } };
             const answer = (await provider.ask(command)) as { ok?: boolean };
             if (answer.ok !== true) {
                 throw new Error(`the identity provider refused the sign-in set-up: ${JSON.stringify(answer)}`);
@@ -487,11 +505,22 @@ export async function startWorld(parallelIndex: number): Promise<World> {
             defaultClientId: made.clientId,
             restoreSignIn: async () => {
                 const current = (await call(started.listening.public, made.admin, 'GET', '/v1/tenant/sign-in')) as {
+                    issuer: string;
                     client_id: string;
                 };
-                if (current.client_id !== made.clientId) {
+                if (current.issuer !== issuer || current.client_id !== made.clientId) {
                     await setSignIn(started.listening, made.admin, issuer, made.clientId, provider.ask);
                 }
+            },
+            registerSecondIssuer: async () => {
+                // As for the sign-in issuer: the grant first, so the discovery document the server
+                // reads and keeps names the token endpoint.
+                await signInWith('echo', 'ada', made.clientId, 'second');
+                await call(server, made.admin, 'POST', '/v1/tenant/oidc/issuers', {
+                    issuer: provider.ready.second_issuer,
+                    shape: 'custom',
+                    id_claims: ['sub'],
+                });
             },
             grantTenantAdmin: async (subject) => {
                 await call(started.listening.public, made.admin, 'PUT', '/v1/tenant/grants', {
@@ -584,11 +613,14 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                 }),
             idp: {
                 issuer,
+                secondIssuer: provider.ready.second_issuer,
                 name,
                 tokenOrigin: `https://${name}:${String(TOKEN_PORT)}`,
                 signInWith,
-                authorizations: async () => {
-                    const answer = (await provider.ask({ authorizations: true })) as { authorizations: string[] };
+                authorizations: async (choice: IssuerChoice = 'sign-in') => {
+                    const answer = (await provider.ask({ authorizations: choice === 'second' ? 'second' : true })) as {
+                        authorizations: string[];
+                    };
                     return answer.authorizations.map((query) => new URLSearchParams(query));
                 },
             },

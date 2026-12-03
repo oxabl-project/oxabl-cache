@@ -20,8 +20,8 @@ pub use owner::{
 };
 pub use protocol::{CacheInfo, CacheSummary, GRANTS_MAX, Grant, LoginConfig, Me, NewSession, Quota, Store};
 pub use tenant::{
-    AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, NewSignIn, PolicyGrant, PrincipalGrant, SavedPolicy,
-    SignInIssuer, User, WorkloadPolicy,
+    AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, NewSignIn, PolicyGrant, PrincipalGrant, RequiredClaim,
+    SavedPolicy, SignInIssuer, User, WorkloadPolicy,
 };
 
 use crate::config::mode::AppMode;

@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::cache::{CacheClient, Error, NewSignIn, SignInIssuer};
 use crate::http::handlers::caches::Panel;
 use crate::http::member::{Member, refused};
-use crate::http::sign_in::{Identity, Proof, origins, with_connect_src};
+use crate::http::sign_in::{Identity, Proof, issuer_origins, origins, with_connect_src};
 
 pub const SETTINGS_PATH: &str = "/settings/sign-in";
 
@@ -99,8 +99,8 @@ fn panel<T>(result: Result<T, Error>) -> laravel::Result<Panel<T>> {
 }
 
 /// The settings page. Its panels are fetched together and rendered once. The page may reach every
-/// issuer registered for the tenant, where a check of a new pair starts, and the token endpoint
-/// and key set of the current sign-in issuer.
+/// issuer registered for the tenant, where a check of a new pair starts, with the token endpoint
+/// and key set the server names for each.
 pub async fn show(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
@@ -122,28 +122,17 @@ pub async fn show(
         return Err(laravel::abort_with(403, NEEDS_TENANT_ADMIN));
     }
 
-    let (sign_in, issuers, policies, login) = task::join!(
+    let (sign_in, issuers, policies) = task::join!(
         client.sign_in(&member.token),
         client.issuers(&member.token),
         client.access_policies(&member.token),
-        client.login_config(Some(&me.tenant)),
     );
     let sign_in: Result<Option<SignInIssuer>, Error> = match sign_in {
         Err(error) if error.is_not_found() => Ok(None),
         other => other.map(Some),
     };
-    let mut reachable: Vec<&str> = Vec::new();
-    if let Ok(issuers) = &issuers {
-        reachable.extend(issuers.iter().map(|issuer| issuer.issuer.as_str()));
-    }
-    if let Ok(login) = &login {
-        reachable.extend(
-            [login.token_endpoint_origin.as_deref(), login.jwks_uri_origin.as_deref()]
-                .into_iter()
-                .flatten(),
-        );
-    }
-    let connect_src = origins(reachable);
+    let reachable: Vec<String> = issuers.iter().flatten().flat_map(issuer_origins).collect();
+    let connect_src = origins(reachable.iter().map(String::as_str));
     let caches: Vec<CacheChoice> = me
         .caches
         .into_iter()
