@@ -5,9 +5,15 @@ export interface NavLink {
     readonly label: string;
 }
 
-/** What the primary navigation offers: a guest has the sign-in page and no links. */
-export function navLinks(signedIn: boolean): readonly NavLink[] {
-    return signedIn ? [{ href: '/caches', label: 'caches' }] : [];
+/**
+ * What the primary navigation offers: the caches to a member who holds a cache session, the account
+ * page to an account of the hosted service, and no links to a guest.
+ */
+export function navLinks(signedIn: boolean, account = false): readonly NavLink[] {
+    return [
+        ...(signedIn ? [{ href: '/caches', label: 'caches' }] : []),
+        ...(account ? [{ href: '/account', label: 'account' }] : []),
+    ];
 }
 
 export function signOut(): void {
