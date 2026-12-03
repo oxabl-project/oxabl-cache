@@ -117,7 +117,7 @@ async fn the_sign_in_issuer_accepts_its_client_id_and_workloads_keep_the_default
     let sign_in = env.admin("GET", "/v1/tenant/sign-in", None).await;
     assert_eq!(
         sign_in.json(),
-        json!({"issuer": PEOPLE, "client_id": CLIENT_ID})
+        json!({"issuer": PEOPLE, "client_id": CLIENT_ID, "required_claim": null})
     );
 
     let workload = tokens::github(
