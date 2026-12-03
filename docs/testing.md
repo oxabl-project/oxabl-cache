@@ -144,6 +144,14 @@ and the storage attacks below use it, so it also checks the spec.
   unreachable: `127.0.0.1`, `::1`, `10.0.0.5`, `172.16.0.1`, `192.168.1.1`,
   `100.64.0.1` and `169.254.169.254`. A refusal is therefore proven by "no
   connection reached the decoy", not by "connect failed".
+- **Fake event receiver.** `receiver::Receiver` serves HTTPS with a certificate of the
+  test CA on its own thread, records every request of the server's event sink with the
+  status it answered, and answers 200, a chosen status or a redirect, scripted per
+  request. `Delivery::signed_by` checks the signature as protocol.md documents it. The
+  event tests (`single_node` `events`, on both stores, and `oidc` `events`) run it in a
+  network namespace at `10.99.0.20:443`, which `[notify] allowed_private_ranges` lets the
+  server reach; a second listener at `10.99.0.21`, never allowed, proves that a redirect
+  is not followed and that a name resolving to a private address is not called.
 - **Secret Service.** `secret_service::SecretService` starts a private D-Bus session bus on
   an abstract socket and an unlocked `gnome-keyring-daemon` on it (both from the devshell),
   so a child given its environment stores and reads a passphrase without prompting and

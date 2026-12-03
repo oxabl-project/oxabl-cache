@@ -159,7 +159,8 @@ used, registers the token's subject as a user of the sign-in issuer (labelled as
 sign-in) or finds that user, and gives them the tenant-wide `tenant:admin` grant. A
 disabled user is refused. Every refusal is 403 `forbidden` and leaves the invitation
 unused. 201 `{"principal": "p_…"}` when the person was not a user yet, 200 when they were.
-The server writes an `admin_bound` line (operations.md, "Audit lines"). The person then
+The server writes an `admin_bound` line (operations.md, "Audit lines") and raises an
+`admin.bound` event (below, "Event sink"). The person then
 signs in with `POST /v1/auth/oidc`. Like the other `/v1/auth/` routes, the call sits
 outside the tenant rate limit; a front proxy limits it.
 
@@ -433,7 +434,7 @@ size.
 | `GET, PUT /v1/tenant/caches/{cache}/owner-keys` | The owner public keys the server uses to check roster signatures. |
 | `GET, POST /v1/tenant/tokens`; `DELETE /v1/tenant/tokens/{id}` | The secret is returned once on creation. |
 | `GET, POST /v1/tenant/users`; `DELETE /v1/tenant/users/{id}` | Human principals, keyed by issuer and subject. Deleting a user revokes their sessions. |
-| `GET, PUT /v1/tenant/grants` | Principal × cache × scopes. A PUT that gives a principal `tenant:admin` it did not hold writes an `admin_bound` line. |
+| `GET, PUT /v1/tenant/grants` | Principal × cache × scopes. A PUT that gives a principal `tenant:admin` it did not hold writes an `admin_bound` line and raises an `admin.bound` event. |
 | `GET, POST /v1/tenant/admin-invites`; `DELETE /v1/tenant/admin-invites/{id}` | Invitations to become the tenant's administrator, for a person who may never have signed in. POST `{"expires_in_hours"?}` (1 to 168, default 24) returns 201 `{"id": "i_…", "invite": "oxi_…", "created_by", "created_at", "expires_at"}`; `invite` holds a 256-bit secret, is shown this once and is stored only as a hash. A tenant has at most 16 pending invitations (400 for the 17th). GET lists the pending ones without their text. DELETE revokes one (204, 404 when it is unknown or already used). The invitee redeems it with `POST /v1/auth/admin-invite`; a used or revoked invitation is deleted. |
 | `GET, POST, DELETE /v1/tenant/oidc/issuers` | The tenant's issuers. POST `{"issuer": "https://…", "shape": "github" \| "gitlab" \| "custom", "id_claims": ["…"]}` (`shape` defaults to `custom`; `id_claims` is required for `custom`). 201 when new, 200 when identical, 409 for the same issuer with another shape or claims, 400 when the SSRF guard or the operator allowlist refuses it (one generic message). The Entra ID `common` and `organizations` issuers (`https://login.microsoftonline.com/common/v2.0` and the like) get 400 with their own message: their discovery `issuer` is a template that no token carries; register `https://login.microsoftonline.com/<tenant id>/v2.0`. `"required_claim": {"claim": "hd", "value": "example.com"}` restricts the issuer to one organization: every token of the issuer must then carry the value for this tenant, as a scalar claim or as a member of an array claim (Authentication). The value is stored only as a keyed hash (501 `not_configured` without `[keys] claim_hash_key_file`). A shared issuer needs one (400 without): `https://accounts.google.com`, `https://gitlab.com`, `https://token.actions.githubusercontent.com`, the Entra ID consumer tenant (`https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0` and `https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/`) and the issuers of `[oidc] shared_issuers` (case and a trailing slash do not matter). A registration with another required claim is a 409. Each issuer in GET and POST lists its `audiences` (`oxabl-cache:<tenant>`, and the sign-in's client id for the sign-in issuer) and `required_claim` (`{"claim": "hd"}`, never the value, or `null`). GET also lists `token_endpoint_origin` and `jwks_uri_origin` per issuer, as `GET /v1/auth/login-config` does (`null` when unknown), so that a page can allow the origins it calls to check a pair. DELETE `{"issuer": "…"}` returns 204 and revokes every session opened through its policies and users; a client id it accepted stays reserved as after `DELETE /v1/tenant/sign-in`. |
 | `GET, POST, DELETE /v1/tenant/oidc/policies` | Workload trust policies. POST `{"name": "…", "issuer": "…", "claims": {"repository_id": 123456789, "ref": "refs/heads/main"}, "grants": [{"cache": "c_…", "scopes": ["read", "write:trusted"]}]}`. Claim values are a string, an integer or a boolean, compared as text, and stored only as keyed hashes. 201, 200 for an identical policy, 409 for the same name with other content. 400 when no immutable id claim is matched, when an admin scope is requested (only `read`, `write:personal`, `write:trusted`), or when the issuer is not registered. 501 `not_configured` without `[keys] claim_hash_key_file`. GET lists names, issuers, claim names and grants, never values. DELETE `{"name": "…"}` returns 204 and revokes the policy's sessions. |
@@ -475,18 +476,71 @@ With `[server] admin_on_public = true` the same routes are also served on the pu
 | Route | Purpose |
 | --- | --- |
 | `GET /admin/v1/tenants`; `GET /admin/v1/tenants/{t}` | List the tenants, or read one. A tenant is `{"id", "name", "status", "hard_bytes", "egress_bytes", "rate", "burst", "created_at", "suspended_at"}`; `suspended_at` is when the tenant went from `active` to `suspended` (unix seconds), `null` while it is active. |
-| `POST /admin/v1/tenants` | Create a tenant: `{"name", "hard_bytes"?, "egress_bytes"?, "rate"?, "burst"?, "admin"?}`. The name is the natural key: the identical request again is a 200. Without `admin` it needs an unscoped token. With `"admin": {"issuer", "client_id", "id_token", "required_claim"?}`, one transaction creates the tenant with its limits, registers the issuer (vetted as for the admins route, `custom` with `sub` as its id claim), makes (issuer, client id) the tenant's sign-in and binds the token's subject as the tenant's administrator. `id_token` must be signed by the issuer for exactly `client_id`, at most 10 minutes old and never used before (403 otherwise); a pair another tenant holds or reserved is 409 `audience_held`. A failure creates nothing. 201 with the tenant, and an `admin_bound` audit line (`via: tenant_creation`, with the operator token's id); the same request with the same `id_token` again is 200 with the same tenant; the same `id_token` for another name is 403; a name another request took is 409 `exists`. `required_claim` `{"claim", "value"}` becomes the issuer's required claim (see `/v1/tenant/oidc/issuers`), which the `id_token` must carry (403 otherwise); a shared issuer needs one (400), and without the claim hash key it is a 501. Any other field of `admin` is a 400. |
+| `POST /admin/v1/tenants` | Create a tenant: `{"name", "hard_bytes"?, "egress_bytes"?, "rate"?, "burst"?, "admin"?}`. The name is the natural key: the identical request again is a 200. Without `admin` it needs an unscoped token. With `"admin": {"issuer", "client_id", "id_token", "required_claim"?}`, one transaction creates the tenant with its limits, registers the issuer (vetted as for the admins route, `custom` with `sub` as its id claim), makes (issuer, client id) the tenant's sign-in and binds the token's subject as the tenant's administrator. `id_token` must be signed by the issuer for exactly `client_id`, at most 10 minutes old and never used before (403 otherwise); a pair another tenant holds or reserved is 409 `audience_held`. A failure creates nothing. 201 with the tenant, an `admin_bound` audit line (`via: tenant_creation`, with the operator token's id) and an `admin.bound` event; the same request with the same `id_token` again is 200 with the same tenant; the same `id_token` for another name is 403; a name another request took is 409 `exists`. `required_claim` `{"claim", "value"}` becomes the issuer's required claim (see `/v1/tenant/oidc/issuers`), which the `id_token` must carry (403 otherwise); a shared issuer needs one (400), and without the claim hash key it is a 501. Any other field of `admin` is a 400. |
 | `PATCH /admin/v1/tenants/{t}` | `{"status": "active" \| "suspended"}`. Suspending an active tenant stamps `suspended_at` with the server's clock; suspending a suspended tenant keeps it; resuming clears it. |
 | `DELETE /admin/v1/tenants/{t}` | 202 with no body. The tenant and all its caches are tombstoned in one transaction. From then on its tokens and sessions get 401, it is neither listed nor patchable, and a second DELETE gets 404. The GC teardown removes its caches' bytes and rows, then its own rows (policies, issuers, tokens, sessions, grants, users), after the grace. The name is freed once the teardown finishes. Usage ledger rows remain. An unscoped token deletes at once. A scoped token deletes only a tenant `suspended` for at least 30 days by the server's clock; before that it gets 409 `reason: delete_hold` with `deletable_at` (`suspended_at` plus 30 days, `null` for an active tenant). |
 | `GET, POST /admin/v1/operator-tokens` | List operator tokens, without secrets (with `revoked_at` and `scopes`, `null` for an unscoped token); or create one (`{"name": "…", "expires_in_days": n, "scopes": ["…"]}`), returning the secret once. Without `scopes` the token is unscoped; an empty list or an unknown name is a 400. A scoped caller creates only a scoped token whose scopes it holds itself (403 otherwise). |
 | `DELETE /admin/v1/operator-tokens/{id}` | Revoke (204); the token gets 401 on its next call. Revoking the last token that is still valid is refused with 409 `reason: last_operator_token`, because `init` will not mint again once a token exists: mint a second token first. A scoped caller cannot revoke an unscoped token (403). |
 | `PUT /admin/v1/tenants/{t}/quota` | Live-byte quotas (soft and hard), monthly egress, rate. |
-| `POST /admin/v1/tenants/{t}/admins` | Unscoped tokens only (headless bootstrap and lockout recovery). `{"issuer": "https://…", "subject": "…"}` makes that OIDC subject the tenant's administrator, with a tenant-wide `tenant:admin` grant. `{"issuer", "client_id", "id_token", "required_claim"?}` instead binds the token's subject and makes (issuer, client id) the tenant's sign-in, with the proof rules of tenant creation; `required_claim` replaces the issuer's, without it the stored one applies, and a shared issuer needs one; the tenant's previous client id is released into the reservation. 201 `{"id": …}` when new, 200 with the same id when it already is, 409 if that subject exists with another role. A 201 writes an `admin_bound` audit line (`via: operator`, with the operator token's id; operations.md, "Observability"). An issuer not yet registered for the tenant is vetted (SSRF guard, operator allowlist; 400 if refused) and registered as `custom` with `sub` as its id claim; the `subject` form refuses to register a shared issuer (400), which needs a required claim. Operator tokens only; a tenant token gets 401. |
+| `POST /admin/v1/tenants/{t}/admins` | Unscoped tokens only (headless bootstrap and lockout recovery). `{"issuer": "https://…", "subject": "…"}` makes that OIDC subject the tenant's administrator, with a tenant-wide `tenant:admin` grant. `{"issuer", "client_id", "id_token", "required_claim"?}` instead binds the token's subject and makes (issuer, client id) the tenant's sign-in, with the proof rules of tenant creation; `required_claim` replaces the issuer's, without it the stored one applies, and a shared issuer needs one; the tenant's previous client id is released into the reservation. 201 `{"id": …}` when new, 200 with the same id when it already is, 409 if that subject exists with another role. A 201 writes an `admin_bound` audit line (`via: operator`, with the operator token's id; operations.md, "Observability") and raises an `admin.bound` event. An issuer not yet registered for the tenant is vetted (SSRF guard, operator allowlist; 400 if refused) and registered as `custom` with `sub` as its id claim; the `subject` form refuses to register a shared issuer (400), which needs a required claim. Operator tokens only; a tenant token gets 401. |
 | `POST /admin/v1/tenants/{t}/tokens` | Create a `tenant:admin` token for the tenant; the secret is returned once (`oxabl-cache-admin tenant bootstrap-admin` and `token create --tenant`). |
 | `GET /admin/v1/usage?month=2026-10&format=csv` | One row per tenant, cache and metric: `month,tenant,cache,metric,value`. |
 | `POST /admin/v1/caches/{c}/scrub` | Re-verify every pack of a cache now. |
 | `GET /admin/v1/health` | Store, metadata and GC leader status, with the same 2 s probe as `/readyz`. |
 | `POST /admin/v1/audiences/release` | The dispute route: `{"tenant", "issuer", "audience", "skip_reservation"}` takes an (issuer, audience) pair away from the tenant that holds it. 404 when no tenant holds the pair, 409 `holder_mismatch` when another tenant than `tenant` holds it, 409 `holder_active` when the holder is `active` (suspend it first). On success (204) the holder's issuer stops accepting the audience, a sign-in on the pair is cleared, and the pair stays reserved for 14 days for no tenant, or is free at once with `skip_reservation: true`. Every release is logged as an `audience_released` line with the operator token's id. |
+
+## Event sink
+
+With `[notify] url` set (operations.md), the server posts what happened to that URL, for a
+service such as the hosted app to send notices. A headless server without it writes no
+event.
+
+Each event is written to an outbox in the transaction of the change that raises it, so a
+change that is refused or rolls back raises nothing. Every 5 s the GC leader posts the due
+events, oldest first, at most 100 in one request:
+
+```
+POST <notify url>
+Content-Type: application/json
+User-Agent: oxabl-cache-server/<version>
+Oxabl-Cache-Timestamp: <unix seconds>
+Oxabl-Cache-Signature: v1=<hex HMAC-SHA256>
+
+{"events": [{"id": "e_…", "kind": "…", "tenant": "t_…", "created_at": <unix seconds>,
+             "data": {…}}]}
+```
+
+The signature is the HMAC-SHA256, in lowercase hex after `v1=`, keyed with the secret of
+`[notify] secret_file` or `secret_env` (its UTF-8 bytes, without a final line break), over
+the string `<Oxabl-Cache-Timestamp value>.<raw body>`: the timestamp's decimal digits, one
+`.`, then the body bytes exactly as received. A receiver:
+- computes the HMAC over the raw bytes before it parses them, and compares it in constant
+  time; a request without both headers, or with another signature, is refused;
+- refuses a timestamp more than 5 minutes from its own clock, so a captured request cannot
+  be replayed later;
+- answers 2xx once it has stored the batch; any other status, a redirect included, is a
+  failure;
+- deduplicates by `id`: delivery is at least once, and an event whose 2xx was lost is sent
+  again, in a later batch.
+
+A failed batch is tried again, each event after 5 s, then 10 s, doubling up to one hour.
+The server never follows a redirect. An event not delivered within 3 days is dropped
+(an `event_dropped` log line). A delivered event is kept for 7 days, then purged.
+
+| `kind` | When | `data` |
+| --- | --- | --- |
+| `join_request.created` | A person files a join request (`POST /v1/caches/{cache}/join-requests`, 201). | `tenant`, `cache`, `request`, `principal` |
+| `token.expiring` | An unrevoked API token is 14 days, and again 3 days, from its expiry. A token whose whole lifetime is shorter than a threshold skips it. Once per token and threshold. | `tenant`, `token` (the public id), `principal`, `expires_at`, `days` (14 or 3) |
+| `quota.warning` | Live plus pending bytes reach 80% of a hard quota. | `tenant`, `cache` (`null` for the tenant's quota), `used_bytes`, `quota_bytes` |
+| `quota.full` | Live plus pending bytes reach a hard quota. | as `quota.warning` |
+| `tenant.suspended` | An operator suspends an active tenant (a repeated suspension raises none). | `tenant`, `suspended_at` |
+| `admin.bound` | A principal becomes a tenant administrator: by an invitation, an administrator's grant, tenant creation with its first administrator, or the operator admins route (201 only). | `tenant`, `principal`, `via` (`invite` with `invite` and `invited_by`, `promotion` with `by`, `tenant_creation` or `operator` with `operator`, the operator token's id) |
+
+Quotas are checked for each cache and, when it has one, for each tenant, at each GC run
+(`[gc] interval`), as are token expiries. After `quota.warning` or `quota.full` for a
+quota, no other notice of that quota is raised until its usage falls below 75%; a quota
+that goes straight to full raises `quota.full` alone. Data holds ids and numbers only:
+never a token, a secret, an ID token, an invitation, a descriptor or a name.
 
 ## Byte formats
 
