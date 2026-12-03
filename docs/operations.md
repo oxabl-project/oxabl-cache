@@ -131,6 +131,10 @@ url = "https://app.example.com/hooks/cache"   # https on 443; the event sink (pr
 secret_file = "/etc/oxabl-cache/notify.secret"  # or secret_env; at least 32 characters
 # allowed_private_ranges = [], dns_servers = [], extra_ca_file = "": as in [oidc], for the sink
 
+[webhooks]                                    # optional; customer webhooks work without it
+# allowed_private_ranges = [], dns_servers = [], extra_ca_file = "": as in [oidc], for
+# webhook calls only; for tests and closed networks
+
 [tenancy]                                     # optional; default mode = "multi"
 mode = "single"                               # one tenant; nobody types its id
 name = "default"                              # the tenant's name
@@ -220,6 +224,17 @@ written, so a headless server pays nothing.
   A failed post is retried with backoff (5 s doubling to 1 h); an event undelivered for
   3 days is dropped, and a delivered one purged after 7 days. A restart resumes from the
   outbox. Watch `oxabl_cache_events_pending` (Observability).
+
+Customer webhooks (protocol.md, "Customer webhooks") need no configuration: a cache
+administrator adds them through the API, and they work with or without `[notify]`.
+Every 5 s the GC leader starts a task for each webhook with due deliveries, at most 32 at
+once, each request limited to 10 s. `[webhooks]` holds the egress settings of these calls
+only: `allowed_private_ranges`, `dns_servers` and `extra_ca_file`, as in `[oidc]`. Leave
+`allowed_private_ranges` empty in production: it lets every tenant's webhooks reach the
+ranges it names. Quota notices for webhooks are checked at each GC run when a webhook
+exists, with or without `[notify]`. Watch `oxabl_cache_webhook_deliveries_pending` and
+`oxabl_cache_webhooks_disabled_total` (Observability); a webhook's own state is in
+`GET /v1/caches/{cache}/webhooks`, which its cache administrators can read.
 
 The URL key may list two keys during rotation; both are accepted and the first signs.
 The server warns at start (`<file> is readable by other users; chmod 600 it`) for each secret file it reads that
@@ -609,6 +624,10 @@ Prometheus metrics on `metrics_listen`, and on the public listener with
 | `oxabl_cache_events_delivered_total` | `kind` |
 | `oxabl_cache_events_failed_total` (events in a post that failed) | `reason` = status, redirect, refused_address, resolve, connect, tls, http, timeout |
 | `oxabl_cache_events_dropped_total` (undelivered for 3 days) | `kind` |
+| `oxabl_cache_webhook_deliveries_total` (each attempt to post to a customer webhook) | `outcome` = delivered, status, redirect, refused_address, resolve, connect, tls, http, timeout |
+| `oxabl_cache_webhook_deliveries_pending` (undelivered webhook deliveries, set by the leader every 5 s) | |
+| `oxabl_cache_webhook_deliveries_dropped_total` (undelivered for 3 days) | |
+| `oxabl_cache_webhooks_disabled_total` (webhooks disabled after failing for 3 days) | |
 
 Tenant and cache ids are not metric labels; per-tenant figures live in the usage
 ledger. Suggested alerts: any confirmed report; no GC leader for 30 min; a rising
@@ -645,6 +664,13 @@ same transaction as the binding (protocol.md, "Event sink").
 failure) is written at `warn` for each failed post to the event sink, and
 `event_dropped` (`event`, `kind`) for each event dropped after 3 days. Neither carries
 the URL or the secret.
+
+`webhook_delivery_failed` (`webhook`, `cache`, `reason` as in the metric's `outcome`,
+and `status` for a status failure) is written at `warn` for each failed post to a
+customer webhook, `webhook_delivery_dropped` (the same and `delivery`) for each delivery
+dropped after 3 days, and `webhook_disabled` (`webhook`, `cache`, `reason`) when a
+webhook is disabled. None carries the URL or the secret. A failing customer webhook is
+the customer's to fix; these lines tell the operator which cache it is.
 
 `operator_refused` (`listener`, `reason`, `request_id`, and `token`, the operator token's
 id, when the token authenticated) is written for each operator credential refused on the

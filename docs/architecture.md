@@ -355,7 +355,9 @@ and `token_grants`, `sessions` and `session_grants`, `oidc_issuers` and
 hashes with expiry, revocation and a scope mask, `NULL` for an unscoped token),
 `event_outbox` (events for the event sink: id, kind, tenant, data, a unique dedup key,
 attempts, next attempt and delivery time) and `event_marks` (the thresholds a token or a
-quota has crossed, so a notice is raised once per crossing), and
+quota has crossed, so a notice is raised once per crossing), `webhooks` (each cache's
+customer webhooks: URL, signing secret, kinds and delivery state; the outbox rows of a
+webhook carry its `webhook_id`), and
 `gc_leader` (the fencing epoch).
 `tenants` and `caches` carry `deleted_at`, the tombstone; `tenants` also carries
 `suspended_at`, which starts the delete hold of a scoped operator token. The schema
@@ -650,6 +652,15 @@ sink through `oxabl-cache-egress` and records the outcome; like the GC jobs, the
 transactions are fenced by the leader epoch. Delivery is at least once: an event whose
 answer was lost is sent again, and the receiver deduplicates by event id. Without
 `[notify]` no event is written. protocol.md, "Event sink", has the wire format.
+
+Customer webhooks ride on the same outbox. The use case that raises an event of a cache
+also writes one row per webhook of the cache that hears of it, through the `WebhooksTx`
+port, in the same transaction, whether or not `[notify]` is set; these rows carry the
+webhook's id, and the event sink's reads skip them. Their retry, drop and purge are the
+outbox's, per row. The ticker starts one task per webhook with due rows, so a slow
+receiver holds up only its own webhook, and the webhook itself backs off and is disabled
+after 3 days of failures. Deleting a webhook, its cache or its tenant deletes its rows in
+the same transaction. protocol.md, "Customer webhooks", has the wire format.
 
 ## Corruption-proofing summary
 

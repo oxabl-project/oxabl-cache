@@ -151,7 +151,12 @@ and the storage attacks below use it, so it also checks the spec.
   event tests (`single_node` `events`, on both stores, and `oidc` `events`) run it in a
   network namespace at `10.99.0.20:443`, which `[notify] allowed_private_ranges` lets the
   server reach; a second listener at `10.99.0.21`, never allowed, proves that a redirect
-  is not followed and that a name resolving to a private address is not called.
+  is not followed and that a name resolving to a private address is not called. It can
+  also hold a request before it answers (`Reply::Stall`), and records when each request
+  arrived. The webhook tests (`oidc` `webhooks`, on both stores) run receivers at
+  `10.99.0.20` and `10.99.0.22`, which `[webhooks] allowed_private_ranges` lets the
+  server reach, with a fake DNS server of their own and a libfaketime clock file;
+  `CacheServer::restart` kills the server and starts it again on the same database.
 - **Secret Service.** `secret_service::SecretService` starts a private D-Bus session bus on
   an abstract socket and an unlocked `gnome-keyring-daemon` on it (both from the devshell),
   so a child given its environment stores and reads a passphrase without prompting and

@@ -402,6 +402,15 @@ A signed-in person's device asks to be added to the roster, and an owner's clien
 
 The server cannot be trusted to say who asked: an owner's client fetches the issuer's keys itself, verifies the ID token's signature, issuer, audience and age, recomputes the nonce from the descriptor, and only then adds the member to the roster.
 
+### `…/v1/caches/{cache}/webhooks`
+
+A cache's customer webhooks: HTTPS URLs that hear of the cache's events (below, "Customer webhooks"). Every call needs `cache:admin` on the cache (403 otherwise), from a session or a token; a tenant administrator needs it too.
+
+- `POST /v1/caches/{cache}/webhooks` `{"url": "https://…", "events": ["join_request.created"]}` answers 201 with the webhook as listed, plus `url` and `secret`. `events` is optional: the default is every kind a webhook can hear of, `join_request.created`, `quota.warning` and `quota.full`. The URL must be `https` on port 443, without a user or a password, and must not name a private, loopback, link-local or metadata address (400 otherwise; the message never quotes the URL). A name is checked when it is resolved, at each delivery. The `secret` is 64 lowercase hex characters (256 random bits): the server shows it this once and never again. A cache holds at most 10 webhooks (400 beyond).
+- `GET /v1/caches/{cache}/webhooks` answers `{"webhooks": [{"id": "w_…", "host": "hooks.example.com", "events": […], "created_by": "p_…", "created_at": …, "last_attempt_at": … | null, "last_status": "delivered" | "<reason>" | null, "failures": 0, "disabled_at": … | null}]}`, oldest first. It shows the URL's host only: the path or query of a receiver's URL often holds a credential of its own. It never shows the secret. `failures` counts failed attempts since the last delivery; `last_status` is `delivered` or the reason of the last failure (as in the `outcome` label of `oxabl_cache_webhook_deliveries_total`, operations.md).
+- `PATCH /v1/caches/{cache}/webhooks/{id}` `{"enabled": true}` enables a disabled webhook again, as if it had never failed, and answers 200 with the webhook as listed. Deleting and adding it again does the same with a new secret.
+- `DELETE /v1/caches/{cache}/webhooks/{id}` answers 204, or 404 for an unknown webhook. Its undelivered deliveries go with it. Deleting the cache or the tenant deletes its webhooks and their deliveries at once.
+
 ### `…/v1/caches/{cache}/vault`
 
 An owner's key, sealed by the owner's browser, kept so that the owner can open it from any browser. The vault is an age file (scrypt) that the client seals with a passphrase the server never sees. The server stores the bytes and cannot open them. Each principal has at most one vault for each cache, and every call reaches only the caller's own: there is no route to another principal's vault, not even for a tenant administrator. All three calls need `cache:admin` on the cache (403 otherwise), from a session or a token. Every answer carries `Cache-Control: no-store`.
@@ -493,7 +502,7 @@ With `[server] admin_on_public = true` the same routes are also served on the pu
 
 With `[notify] url` set (operations.md), the server posts what happened to that URL, for a
 service such as the hosted app to send notices. A headless server without it writes no
-event.
+event for the sink. Customer webhooks (below) work with or without it.
 
 Each event is written to an outbox in the transaction of the change that raises it, so a
 change that is refused or rolls back raises nothing. Every 5 s the GC leader posts the due
@@ -541,6 +550,38 @@ Quotas are checked for each cache and, when it has one, for each tenant, at each
 quota, no other notice of that quota is raised until its usage falls below 75%; a quota
 that goes straight to full raises `quota.full` alone. Data holds ids and numbers only:
 never a token, a secret, an ID token, an invitation, a descriptor or a name.
+
+## Customer webhooks
+
+A cache administrator adds webhooks to a cache (`…/v1/caches/{cache}/webhooks`, above). Each event of the cache that a webhook hears of becomes a delivery of its own, written to the same outbox as the event sink's events, in the transaction of the change that raises it. No `[notify]` section is needed. The GC leader posts due deliveries every 5 s, each webhook's oldest first:
+
+```
+POST <webhook url>
+Content-Type: application/json
+User-Agent: oxabl-cache-server/<version>
+Oxabl-Cache-Timestamp: <unix seconds>
+Oxabl-Cache-Signature: v1=<hex HMAC-SHA256>
+
+{"events": [{"id": "e_…", "kind": "join_request.created", "created_at": <unix seconds>,
+             "data": {"cache": "c_…", "request": "j_…", "label": "…"}}]}
+```
+
+The headers, the signed string and the receiver's checks are those of the event sink, with one difference: **the key is the webhook's own secret**, the one `POST …/webhooks` showed, as the UTF-8 bytes of its 64 hex characters. Each request carries exactly one event. Each delivery has its own `id`, kept across retries: the receiver deduplicates by it. The body names no tenant, and carries no token, ID token, descriptor or secret.
+
+| `kind` | When | `data` |
+| --- | --- | --- |
+| `join_request.created` | A person files a join request for the cache. | `cache`, `request`, `label` (the person's label, as the join request list shows it) |
+| `quota.warning` | The cache's live plus pending bytes reach 80% of its hard quota. | `cache`, `used_bytes`, `quota_bytes` |
+| `quota.full` | The cache's live plus pending bytes reach its hard quota. | as `quota.warning` |
+
+Quotas are checked at each GC run, as for the event sink, and a webhook hears of its own cache's quota only.
+
+A delivery the receiver does not take (any status but 2xx, a redirect included, or no answer within 10 s) is a failure. Then:
+- the delivery is tried again after 5 s, 10 s, doubling up to one hour, and is dropped when it is 3 days old;
+- the webhook waits as long before its next attempt, and stops at its first failure in each round;
+- a webhook that has failed for 3 days with no delivery between is disabled: its deliveries are dropped, it hears of nothing more, and `GET` shows `disabled_at`. `PATCH {"enabled": true}`, or deleting and adding it again, starts it afresh.
+
+The server resolves the name itself, refuses it when any address it resolves to is private, loopback, link-local or a metadata address, and connects only to an address it checked. It never follows a redirect. Each webhook is posted to by its own task, with a 10 s limit for each request, so a slow or failing receiver delays only its own webhook. Delivery is at least once, and the order of deliveries is not guaranteed.
 
 ## Byte formats
 
