@@ -1,7 +1,9 @@
 //! The subcommands other than `serve`.
 
-use crate::config::{Config, Metadata};
+use crate::cli::NewOperatorToken;
+use crate::config::{Config, Metadata, SecretSource, parse_duration};
 use crate::{keys, wiring};
+use oxabl_cache_core::domain::operator::OperatorScopes;
 use oxabl_cache_core::ids::CacheId;
 use oxabl_cache_core::ports::{MetadataStore, ObjectStore};
 use serde_json::json;
@@ -10,11 +12,13 @@ use std::path::Path;
 const PLACEHOLDER_URL: &str = "http://localhost";
 
 /// Creates missing key files, opens the database (which migrates it) and prints the
-/// first operator token once, on stdout.
+/// first operator token once, on stdout. A key from the environment is left alone.
 pub(crate) async fn init(config: &Config) -> Result<(), String> {
-    let mut created = vec![&config.url_key_file];
-    created.extend(config.claim_hash_key_file.as_ref());
-    for path in created {
+    let files = [&config.url_key, &config.claim_key]
+        .into_iter()
+        .flatten()
+        .filter_map(SecretSource::file);
+    for path in files {
         if keys::create_if_missing(path)? {
             eprintln!("created key file {}", path.display());
         }
@@ -38,12 +42,51 @@ pub(crate) async fn init(config: &Config) -> Result<(), String> {
     }
     let token = app
         .engine
-        .create_operator_token("bootstrap".to_owned(), None)
+        .create_operator_token("bootstrap".to_owned(), None, None)
         .await
         .map_err(|error| error.to_string())?;
     println!("{}", token.secret);
     eprintln!(
         "operator token printed once above; it expires at unix time {}",
+        token.expires_at
+    );
+    Ok(())
+}
+
+/// Prints a fresh claim hash key once, on stdout, for `keys.claim_hash_key_env`.
+pub(crate) fn keygen() -> Result<(), String> {
+    print!("{}", keys::fresh_key_text()?);
+    Ok(())
+}
+
+/// Opens the stores as `init` does (the metadata database is migrated), stores a scoped
+/// operator token and prints it once, on stdout. Only `init` makes an unscoped token.
+pub(crate) async fn create_operator_token(
+    config: &Config,
+    wanted: &NewOperatorToken,
+) -> Result<(), String> {
+    let scopes = OperatorScopes::parse(wanted.scopes.split(',').map(str::trim))
+        .map_err(|error| error.to_string())?;
+    let lifetime = wanted
+        .expires
+        .as_deref()
+        .map(|text| {
+            let duration = parse_duration(text)?;
+            i64::try_from(duration.as_secs()).map_err(|_| "--expires is out of range".to_owned())
+        })
+        .transpose()?;
+    let app = wiring::build(config, PLACEHOLDER_URL).await?;
+    let token = app
+        .engine
+        .create_operator_token(wanted.name.clone(), lifetime, Some(scopes))
+        .await
+        .map_err(|error| error.to_string())?;
+    println!("{}", token.secret);
+    let names: Vec<&str> = scopes.iter().map(|scope| scope.name()).collect();
+    eprintln!(
+        "operator token {} with scopes {} printed once above; it expires at unix time {}",
+        token.id,
+        names.join(","),
         token.expires_at
     );
     Ok(())

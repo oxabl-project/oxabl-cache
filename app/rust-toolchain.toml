@@ -1,0 +1,6 @@
+# Same channel and targets as ../rust-toolchain.toml (`pnpm run wasm` needs the WebAssembly target). Laravel Cloud builds from this directory, so the pin lives here too.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

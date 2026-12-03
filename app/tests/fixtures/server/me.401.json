@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "unauthenticated",
+      "message": "unauthenticated",
+      "request_id": "5784th1aaxzybq9bxrc8dv1kry",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/me",
+  "status": 401
+}

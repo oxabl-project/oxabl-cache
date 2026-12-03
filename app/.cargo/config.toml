@@ -1,0 +1,6 @@
+include = [{ path = "config.local.toml", optional = true }]
+
+[build]
+# Each checkout builds into its own target: a shared build directory lets one
+# worktree run another worktree's test binaries, which read that worktree's files.
+build-dir = "{workspace-root}/target"

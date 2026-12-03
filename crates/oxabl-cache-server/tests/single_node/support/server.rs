@@ -26,8 +26,18 @@ pub struct Options {
     pub metadata_url: Option<String>,
     /// Freezes the server's clock at the moment it starts.
     pub frozen_clock: bool,
+    /// Runs the server's clock from this file: a UTC time, `YYYY-MM-DD hh:mm:ss`, which
+    /// freezes the clock there until the test writes another.
+    pub clock_file: Option<PathBuf>,
     /// Configures a claim hash key file, `claim.key`, which `init` creates.
     pub claim_key: bool,
+    /// Environment variables of every run of the binary: `init`, `serve` and [`Server::cli`].
+    pub env: Vec<(&'static str, String)>,
+    /// Names every secret by a `*_env` variable instead of a `*_file`: the keys come from
+    /// `keygen`, and the files the store or TLS would read are removed.
+    pub secrets_from_env: bool,
+    /// A subcommand run instead of `init`; its stdout is the operator token.
+    pub instead_of_init: Option<Vec<&'static str>>,
 }
 
 impl Default for Options {
@@ -42,7 +52,11 @@ impl Default for Options {
             tls: false,
             metadata_url: None,
             frozen_clock: false,
+            clock_file: None,
             claim_key: false,
+            env: Vec::new(),
+            secrets_from_env: false,
+            instead_of_init: None,
         }
     }
 }
@@ -57,8 +71,12 @@ pub struct Server {
     pub objects: Objects,
     pub operator: String,
     config: PathBuf,
+    env: Vec<(String, String)>,
+    /// The values of the secrets [`Options::secrets_from_env`] put into the environment.
+    pub secrets: Vec<String>,
     runs: u32,
     frozen_clock: bool,
+    clock_file: Option<PathBuf>,
 }
 
 const BIN: &str = env!("CARGO_BIN_EXE_oxabl-cache-server");
@@ -91,6 +109,77 @@ fn config_text(dir: &Path, metadata_url: &str, objects: &Objects, options: &Opti
     }
 }
 
+/// A claim key or URL key as `keygen` prints it.
+pub fn keygen() -> String {
+    let output = Command::new(BIN).arg("keygen").output().expect("keygen");
+    assert!(output.status.success(), "keygen failed");
+    String::from_utf8(output.stdout)
+        .expect("utf8")
+        .trim()
+        .to_owned()
+}
+
+/// Replaces the line `{key} = "…"` of `text` with `{key_env} = "{name}"` and returns the
+/// replaced value.
+fn swap_line(text: &mut String, key: &str, env_key: &str, name: &str) -> Option<String> {
+    let prefix = format!("{key} = \"");
+    let line = text
+        .lines()
+        .find(|line| line.starts_with(&prefix))?
+        .to_owned();
+    let value = line[prefix.len()..line.len() - 1].to_owned();
+    *text = text.replace(&line, &format!("{env_key} = \"{name}\""));
+    Some(value)
+}
+
+/// Moves every secret of the configuration `text` into environment variables: the
+/// variables and their values. A Postgres URL gains a password, which a URL may carry
+/// only from the environment, and `password_env` another one; the test cluster trusts
+/// loopback and ignores both.
+fn secrets_into_env(text: &mut String) -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    if swap_line(text, "url_key_file", "url_key_env", "OXT_URL_KEY").is_some() {
+        env.push(("OXT_URL_KEY".to_owned(), keygen()));
+    }
+    if swap_line(
+        text,
+        "claim_hash_key_file",
+        "claim_hash_key_env",
+        "OXT_CLAIM_KEY",
+    )
+    .is_some()
+    {
+        env.push(("OXT_CLAIM_KEY".to_owned(), keygen()));
+    }
+    for (key, name) in [
+        ("key_file", "OXT_TLS_KEY"),
+        ("access_key_id_file", "OXT_S3_KEY_ID"),
+        ("secret_access_key_file", "OXT_S3_SECRET"),
+    ] {
+        let env_key = key.replace("_file", "_env");
+        if let Some(path) = swap_line(text, key, &env_key, name) {
+            let value = fs::read_to_string(&path).expect("secret file");
+            fs::remove_file(&path).expect("remove the secret file");
+            env.push((name.to_owned(), value));
+        }
+    }
+    let url = swap_line(text, "url", "url_env", "OXT_DATABASE_URL").expect("metadata url");
+    let url = match url.strip_prefix("postgres://postgres@") {
+        Some(rest) => {
+            let password = format!("db-password-{}", std::process::id());
+            *text = text.replace(
+                "url_env = \"OXT_DATABASE_URL\"",
+                "url_env = \"OXT_DATABASE_URL\"\npassword_env = \"OXT_DATABASE_PASSWORD\"",
+            );
+            env.push(("OXT_DATABASE_PASSWORD".to_owned(), password.clone()));
+            format!("postgres://postgres:{password}-in-url@{rest}")
+        }
+        None => url,
+    };
+    env.push(("OXT_DATABASE_URL".to_owned(), url));
+    env
+}
+
 impl Server {
     pub fn start(name: &str, options: Options) -> Self {
         let dir =
@@ -109,20 +198,36 @@ impl Server {
             .metadata_url
             .clone()
             .unwrap_or_else(|| backend::metadata_url(&dir));
-        fs::write(
-            &config,
-            config_text(&dir, &metadata_url, &objects, &options),
-        )
-        .expect("config");
+        let mut text = config_text(&dir, &metadata_url, &objects, &options);
+        let mut env: Vec<(String, String)> = options
+            .env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect();
+        let mut secrets = Vec::new();
+        if options.secrets_from_env {
+            for (name, value) in secrets_into_env(&mut text) {
+                if !value.starts_with("sqlite://") {
+                    secrets.push(value.clone());
+                }
+                env.push((name, value));
+            }
+        }
+        fs::write(&config, text).expect("config");
+        let first = options
+            .instead_of_init
+            .clone()
+            .unwrap_or_else(|| vec!["init"]);
         let init = Command::new(BIN)
             .arg("-c")
             .arg(&config)
-            .arg("init")
+            .args(&first)
+            .envs(env.iter().map(|(name, value)| (name, value)))
             .output()
             .expect("init");
         assert!(
             init.status.success(),
-            "init failed: {}",
+            "{first:?} failed: {}",
             String::from_utf8_lossy(&init.stderr)
         );
         let operator = String::from_utf8(init.stdout)
@@ -139,8 +244,11 @@ impl Server {
             objects,
             operator,
             config,
+            env,
+            secrets,
             runs: 0,
             frozen_clock: options.frozen_clock,
+            clock_file: options.clock_file,
         };
         server.spawn();
         server
@@ -158,6 +266,7 @@ impl Server {
             .arg("-c")
             .arg(&self.config)
             .arg("serve")
+            .envs(self.env.iter().map(|(name, value)| (name, value)))
             .process_group(0)
             .stdout(Stdio::piped())
             .stderr(Stdio::from(stderr));
@@ -165,6 +274,11 @@ impl Server {
             command.envs(oxabl_cache_e2e::faketime::environment(
                 &oxabl_cache_e2e::faketime::frozen_now(),
             ));
+        }
+        if let Some(file) = &self.clock_file {
+            command
+                .envs(oxabl_cache_e2e::faketime::adjustable(file))
+                .env("TZ", "UTC");
         }
         let mut child = command.spawn().expect("spawn server");
         let stdout = child.stdout.take().expect("stdout");
@@ -197,8 +311,23 @@ impl Server {
             .arg("-c")
             .arg(&self.config)
             .args(args)
+            .envs(self.env.iter().map(|(name, value)| (name, value)))
             .output()
             .expect("run subcommand")
+    }
+
+    /// The value of an environment variable the runs get.
+    pub fn env_value(&self, name: &str) -> Option<String> {
+        self.env
+            .iter()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value.clone())
+    }
+
+    /// Sets an environment variable of the next runs.
+    pub fn set_env(&mut self, name: &str, value: &str) {
+        self.env.retain(|(set, _)| set != name);
+        self.env.push((name.to_owned(), value.to_owned()));
     }
 
     pub fn pid(&self) -> u32 {

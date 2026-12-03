@@ -60,6 +60,27 @@ nix develop -c pnpm check:csp
 nix develop -c pnpm test   # Playwright, in the Chromium of the nix shell
 ```
 
+A change under `app/` (the web app, see `app/README.md`) runs the steps of the `app` job in `.github/workflows/ci.yml`, in `app/`:
+
+```sh
+cd app
+nix develop -c pnpm install --frozen-lockfile
+nix develop -c pnpm run wasm
+nix develop -c pnpm run check
+nix develop -c pnpm run types:check
+nix develop -c pnpm run build
+nix develop -c pnpm run check:csp
+nix develop -c cargo fmt --check
+nix develop -c cargo clippy --all-targets --locked -- -D warnings
+nix develop -c cargo test --locked
+nix develop -c pnpm run test:scripts
+nix develop -c pnpm run check:fixtures   # the recordings against a real server, by shape
+nix develop -c pnpm run test:full-stack  # the app's client against a real server
+nix develop -c pnpm run test:browser     # Playwright, in the Chromium of the nix shell
+```
+
+The last three need unprivileged user namespaces. A change to a route or a field of the server's `/v1` API that the app reads fails `check:fixtures`: run `app/scripts/record-server-fixtures.sh`, adapt the app and commit the new recordings. `app/tests/browser/world` is a member of the root workspace, so it shares the root `Cargo.lock`.
+
 A change to `crates/oxabl-cache-crypto` or `crates/oxabl-cache-web-crypto` also checks the WebAssembly build:
 
 ```sh

@@ -1,0 +1,632 @@
+/* The oxabl.org tokens, type roles and base layer (same names and values), and the theme that gives
+   them to ui-sdk. ui-sdk's own sheet sits in the `components` layer, so a rule of ours in that
+   layer or outside any layer wins over it. */
+@layer ui-sdk;
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@import '@ui-sdk/core/web.css' layer(components);
+
+@source '../js';
+
+/* The faces are the Latin subsets of the packages oxabl.org imports, as woff2 only. `optional` ends
+   the swap: a face that is ready in the first 100ms (the root view preloads it) is the one the
+   page uses, and a face that is late waits for the next page, so no text changes its shape or its
+   width after it is first painted. */
+@font-face {
+    font-family: 'IBM Plex Sans Variable';
+    font-style: normal;
+    font-display: optional;
+    font-weight: 100 700;
+    src: url('../fonts/ibm-plex-sans-latin-wght-normal.woff2') format('woff2-variations');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+        U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'Michroma';
+    font-style: normal;
+    font-display: optional;
+    font-weight: 400;
+    src: url('../fonts/michroma-latin-400-normal.woff2') format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+        U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'IBM Plex Mono';
+    font-style: normal;
+    font-display: optional;
+    font-weight: 400;
+    src: url('../fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+        U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'Martian Mono Chrome';
+    font-style: normal;
+    font-display: optional;
+    font-weight: 400 500;
+    src: url('../fonts/martian-mono-chrome.woff2') format('woff2-variations');
+    unicode-range: U+0020-0040, U+0041-005A, U+005B-0060, U+007B-007E;
+}
+
+/* What a page wears while a face is not there, and for the whole page when the face is late. Each
+   rule scales a system face to the advance widths and the line metrics of the face it stands for,
+   so a page set in it has the same line breaks and the same heights. The numbers come from
+   `scripts/measure-fallback-faces.ts`, which measures the real faces in Chromium. */
+@font-face {
+    font-family: 'IBM Plex Sans Fallback';
+    src: local('Arial'), local('Liberation Sans'), local('Helvetica');
+    size-adjust: 100.85%;
+    ascent-override: 101.63%;
+    descent-override: 27.27%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'Michroma Fallback';
+    src: local('Arial'), local('Liberation Sans'), local('Helvetica');
+    size-adjust: 139.13%;
+    ascent-override: 83.09%;
+    descent-override: 19.12%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'IBM Plex Mono Fallback';
+    src: local('Courier New'), local('Liberation Mono');
+    size-adjust: 99.98%;
+    ascent-override: 102.52%;
+    descent-override: 27.5%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'Martian Mono Fallback';
+    src: local('Courier New'), local('Liberation Mono');
+    size-adjust: 116.65%;
+    ascent-override: 85.73%;
+    descent-override: 17.15%;
+    line-gap-override: 0%;
+}
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+    /* Paper */
+    --paper: oklch(0.985 0.002 80);
+    --paper-sunk: oklch(0.965 0.003 80);
+    --ink: oklch(0.2 0.006 80);
+    --ink-muted: oklch(0.48 0.006 80);
+    --rule: oklch(0.86 0.004 80);
+    --rule-strong: oklch(0.72 0.005 80);
+
+    /* Screen */
+    --screen: oklch(0.16 0.01 150);
+    --screen-rule: oklch(0.32 0.014 150);
+    --screen-ink: oklch(0.93 0.006 150);
+    --screen-ink-muted: oklch(0.66 0.008 150);
+
+    /* Signal on paper */
+    --ok: oklch(0.62 0.14 150);
+    --error: oklch(0.55 0.2 25);
+    --warn: oklch(0.62 0.13 75);
+
+    /* Signal on screen */
+    --ok-screen: oklch(0.78 0.15 150);
+    --error-screen: oklch(0.7 0.18 25);
+
+    --type-display-size: 2.25rem;
+    --type-display-line-height: 2.5rem;
+}
+
+.dark {
+    --paper: oklch(0.17 0.004 80);
+    --paper-sunk: oklch(0.14 0.004 80);
+    --ink: oklch(0.94 0.004 80);
+    --ink-muted: oklch(0.66 0.005 80);
+    --rule: oklch(0.3 0.005 80);
+    --rule-strong: oklch(0.42 0.006 80);
+    --screen: oklch(0.13 0.01 150);
+
+    /* Signal on dark paper. Severity has to stay legible against paper, and paper is the thing that
+       moved. */
+    --ok: oklch(0.76 0.14 150);
+    --error: oklch(0.7 0.18 25);
+    --warn: oklch(0.8 0.12 75);
+}
+
+/* ui-sdk reads these tokens, so every one of its parts takes the oxabl look: square corners, no
+   shadow, ink on paper, 1px rules. Unlayered, so they outrank the defaults in its sheet. */
+:root {
+    --ui-background: var(--paper);
+    --ui-foreground: var(--ink);
+    --ui-muted: var(--paper-sunk);
+    --ui-muted-foreground: var(--ink-muted);
+    --ui-border: var(--rule);
+    --ui-input: var(--rule-strong);
+    --ui-primary: var(--ink);
+    --ui-primary-foreground: var(--paper);
+    --ui-destructive: var(--error);
+    --ui-ring: transparent;
+    --ui-ring-border: var(--ink);
+    --ui-overlay: color-mix(in oklab, var(--ink) 25%, transparent);
+    --ui-shadow: none;
+    --ui-radius: 0;
+    --ui-font-size: 0.875rem;
+    --ui-line-height: 1.5rem;
+    --ui-font-sans: var(--font-sans);
+    --ui-font-mono: var(--font-code);
+}
+
+@theme inline {
+    --font-wordmark: 'Michroma', 'Michroma Fallback', sans-serif;
+    --font-chrome: 'Martian Mono Chrome', 'Martian Mono Fallback', monospace;
+    --font-sans: 'IBM Plex Sans Variable', 'IBM Plex Sans Fallback', sans-serif;
+    --font-code: 'IBM Plex Mono', 'IBM Plex Mono Fallback', monospace;
+    --font-mono: 'IBM Plex Mono', 'IBM Plex Mono Fallback', monospace;
+
+    --text-display: var(--type-display-size);
+    --text-display--line-height: var(--type-display-line-height);
+    --text-display--letter-spacing: -0.02em;
+    --text-heading: 1.5rem;
+    --text-heading--line-height: 2rem;
+    --text-body: 1.0625rem;
+    --text-body--line-height: 1.75rem;
+    --text-chrome: 0.75rem;
+    --text-chrome--line-height: 1rem;
+    --text-chrome--letter-spacing: 0.14em;
+    --text-code: 0.875rem;
+    --text-code--line-height: 1.5rem;
+
+    --color-paper: var(--paper);
+    --color-paper-sunk: var(--paper-sunk);
+    --color-ink: var(--ink);
+    --color-ink-muted: var(--ink-muted);
+    --color-rule: var(--rule);
+    --color-rule-strong: var(--rule-strong);
+    --color-screen: var(--screen);
+    --color-screen-rule: var(--screen-rule);
+    --color-screen-ink: var(--screen-ink);
+    --color-screen-ink-muted: var(--screen-ink-muted);
+    --color-ok: var(--ok);
+    --color-error: var(--error);
+    --color-warn: var(--warn);
+    --color-ok-screen: var(--ok-screen);
+    --color-error-screen: var(--error-screen);
+}
+
+@media (min-width: 48rem) {
+    :root {
+        --type-display-size: 3.5rem;
+        --type-display-line-height: 3.75rem;
+    }
+}
+
+@layer base {
+    *,
+    *::before,
+    *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        border: 0 solid;
+        border-color: var(--rule);
+        outline-color: var(--rule-strong);
+    }
+
+    html {
+        /* The system decides until the theme script, or the reader, says otherwise. */
+        color-scheme: light dark;
+        background: var(--paper);
+        scroll-behavior: smooth;
+    }
+
+    body {
+        min-width: 20rem;
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        font-size: 1.0625rem;
+        font-weight: 400;
+        line-height: 1.75rem;
+    }
+
+    ul,
+    ol {
+        list-style: none;
+    }
+
+    button,
+    code {
+        color: inherit;
+        font: inherit;
+    }
+
+    /* The UA sheet gives a button its own fill, tracking and case: a fill is against law 1, and a
+       chrome button would paint its lowercase in the fallback face and lose its spacing. */
+    button {
+        background: none;
+        letter-spacing: inherit;
+        text-transform: inherit;
+    }
+}
+
+@layer components {
+    /* ui-sdk underlines every link, and its sheet outranks the base layer. */
+    a {
+        color: inherit;
+        text-decoration: none;
+    }
+
+    h1,
+    h2 {
+        @apply text-heading font-medium;
+    }
+
+    h3 {
+        font-weight: 500;
+    }
+
+    code,
+    pre {
+        @apply font-code text-code;
+    }
+
+    code {
+        background: none;
+        padding: 0;
+        overflow-wrap: anywhere;
+    }
+
+    /* The focus ring of the old dashboard: one ink line, kept off the edge. */
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    [tabindex]:focus-visible,
+    [data-slot]:focus-visible {
+        outline: 1px solid var(--ink);
+        outline-offset: 4px;
+    }
+
+    main p a {
+        text-decoration: underline;
+        text-decoration-color: var(--rule-strong);
+        text-underline-offset: 4px;
+    }
+
+    main p a:hover {
+        text-decoration-color: var(--ink);
+    }
+
+    .skip {
+        @apply font-chrome text-chrome uppercase;
+        position: absolute;
+        left: -999px;
+    }
+
+    .skip:focus {
+        top: 16px;
+        left: 16px;
+        z-index: 60;
+        padding: 8px 12px;
+        border: 1px solid var(--ink);
+        background: var(--paper);
+    }
+
+    .notice {
+        color: var(--ink-muted);
+    }
+
+    .notice.error {
+        padding: 12px 16px;
+        border: 1px solid var(--error);
+        color: var(--error);
+    }
+
+    /* ui-sdk's parts in chrome type: labels and buttons are set in the label face, in capitals,
+       with no fill. */
+    :is([data-slot='button'], [data-slot='dialog-close']):not([data-variant], [data-bare], [data-menu-row]) {
+        @apply font-chrome text-chrome uppercase;
+        min-height: 40px;
+        height: auto;
+        border-color: var(--rule-strong);
+        background: none;
+        color: var(--ink-muted);
+        font-weight: 400;
+    }
+
+    :is([data-slot='button'], [data-slot='dialog-close']):not([data-variant], [data-bare], [data-menu-row]):hover:not(
+            [data-disabled]
+        ) {
+        background: none;
+        color: var(--ink);
+    }
+
+    [data-slot='button'][data-variant='solid'] {
+        @apply font-chrome text-chrome uppercase;
+        min-height: 40px;
+        height: auto;
+        border-color: var(--ink);
+        background: none;
+        color: var(--ink);
+        font-weight: 400;
+    }
+
+    [data-slot='button'][data-variant='solid']:hover:not([data-disabled]) {
+        background: none;
+        color: var(--ink);
+    }
+
+    [data-slot='button'][data-disabled] {
+        border-color: var(--rule);
+        color: var(--ink-muted);
+        cursor: not-allowed;
+    }
+
+    [data-slot='field-label'] {
+        @apply font-chrome text-chrome text-ink-muted uppercase;
+        font-weight: 400;
+    }
+
+    [data-slot='field-error'] {
+        @apply text-code;
+    }
+
+    :is(input, select, textarea, [data-slot='input'], [data-slot='password-input-control']) {
+        @apply font-code text-code;
+        font-weight: 400;
+    }
+
+    @media (pointer: coarse) {
+        [data-slot='button'],
+        input,
+        select {
+            min-height: 44px;
+        }
+    }
+
+    /* A usage bar is a 1px box with square corners, and the used part is filled solid. */
+    [data-slot='meter-label'],
+    [data-slot='meter-value'] {
+        @apply font-chrome text-chrome text-ink-muted uppercase;
+        font-weight: 400;
+    }
+
+    [data-slot='meter-track'] {
+        height: 16px;
+        border: 1px solid var(--rule-strong);
+        background: none;
+    }
+
+    [data-slot='meter-indicator'] {
+        background: var(--ink-muted);
+    }
+
+    /* A cache's usage bar: 160px wide, warn from 80% of the quota, error at the quota. */
+    [data-slot='meter'][data-usage] [data-slot='meter-track'] {
+        width: 160px;
+    }
+
+    [data-slot='meter'][data-usage][data-level='warn'] [data-slot='meter-indicator'] {
+        background: var(--warn);
+    }
+
+    [data-slot='meter'][data-usage][data-level='full'] [data-slot='meter-indicator'] {
+        background: var(--error);
+    }
+
+    /* A list of caches, or of rows on a cache page: rules between rows, ids and numbers in the code
+       face. */
+    :is(table.caches, table.rows) {
+        @apply text-code;
+        border-collapse: collapse;
+    }
+
+    :is(table.caches, table.rows) :is(th, td) {
+        padding: 8px 16px 8px 0;
+        border-bottom: 1px solid var(--rule);
+        text-align: left;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+
+    :is(table.caches, table.rows) thead th {
+        @apply font-chrome text-chrome text-ink-muted uppercase;
+        font-weight: 400;
+    }
+
+    table.caches tbody th {
+        font-weight: 500;
+    }
+
+    /* An id in a table is read and copied whole; the scroll area takes the width instead. */
+    table.rows td code {
+        white-space: nowrap;
+    }
+
+    /* Labelled values: the label in chrome type, the value beside it, above it on a narrow screen. */
+    .facts {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 8px 24px;
+    }
+
+    .facts dt {
+        @apply font-chrome text-chrome text-ink-muted uppercase;
+        padding-top: 6px;
+    }
+
+    @media (max-width: 40rem) {
+        .facts {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 0;
+        }
+
+        .facts dd {
+            margin-bottom: 12px;
+        }
+
+        .facts dt {
+            padding-top: 0;
+        }
+    }
+
+    .badge {
+        @apply font-chrome text-chrome uppercase;
+        margin-left: 8px;
+        padding: 0 4px;
+        border: 1px solid var(--rule-strong);
+        font-weight: 400;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+        transition-property: none !important;
+        animation: none !important;
+    }
+}
+
+/* The chrome: header, theme control and the menu panel below 640px. The breakpoint is Tailwind's
+   `sm`, written as `sm:` in the markup and as `(min-width: 40rem)` in `chrome/menu.ts`. */
+@layer components {
+    [data-slot='segmented-control'][data-theme-control] {
+        @apply font-chrome text-chrome uppercase;
+        gap: 0;
+        padding: 0;
+        border: 1px solid var(--rule-strong);
+        background: none;
+    }
+
+    /* The radio behind each cell is hidden, and the UA still rounds it. */
+    [data-slot='segmented-control-input'] {
+        appearance: none;
+        border-radius: 0;
+    }
+
+    [data-theme-control] [data-slot='segmented-control-item'] {
+        @apply font-chrome text-chrome uppercase;
+        height: auto;
+        padding: 4px 8px;
+        border-right: 1px solid var(--rule);
+        color: var(--ink-muted);
+        font-weight: 400;
+    }
+
+    [data-theme-control] [data-slot='segmented-control-item']:last-of-type {
+        border-right-width: 0;
+    }
+
+    [data-theme-control] [data-slot='segmented-control-item']:hover,
+    [data-theme-control] [data-slot='segmented-control-item'][data-checked] {
+        color: var(--ink);
+    }
+
+    [data-theme-control] [data-slot='segmented-control-item'][data-checked] {
+        background: var(--paper-sunk);
+    }
+
+    /* The panel reuses the bar's theme control, so its cells arrive carrying the pointer-sized
+       padding they wear on the bar. Sizing them for a thumb happens from outside that component. */
+    [data-menu-panel] [data-theme-control] [data-slot='segmented-control-item'] {
+        min-width: 44px;
+        min-height: 44px;
+        padding-inline: 16px;
+    }
+
+    /* A control that is only chrome text: no frame, no fill. */
+    [data-slot='button'][data-bare] {
+        @apply font-chrome text-chrome uppercase;
+        height: auto;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--ink-muted);
+        font-weight: 400;
+    }
+
+    [data-slot='button'][data-bare]:hover:not([data-disabled]) {
+        background: none;
+        color: var(--ink);
+    }
+
+    [data-slot='dialog-trigger'][data-menu-control] {
+        display: flex;
+        width: 44px;
+        height: 44px;
+        flex-direction: column;
+        gap: 6px;
+        padding: 0;
+        border: 1px solid var(--rule-strong);
+        background: none;
+        color: var(--ink-muted);
+    }
+
+    [data-slot='dialog-trigger'][data-menu-control]:hover:not([data-disabled]) {
+        background: none;
+        color: var(--ink);
+    }
+
+    [data-slot='dialog-close'][data-menu-close] {
+        @apply font-chrome text-chrome uppercase;
+        min-width: 44px;
+        min-height: 44px;
+        height: auto;
+        padding-inline: 16px;
+        border: 1px solid var(--rule-strong);
+        background: none;
+        color: var(--ink-muted);
+        font-weight: 400;
+    }
+
+    [data-slot='dialog-close'][data-menu-row] {
+        @apply font-chrome text-chrome uppercase;
+        display: flex;
+        width: 100%;
+        min-height: 44px;
+        height: auto;
+        justify-content: flex-start;
+        padding: 0;
+        border-width: 0 0 1px;
+        border-color: var(--rule);
+        background: none;
+        color: var(--ink-muted);
+        font-weight: 400;
+    }
+
+    [data-slot='dialog-close'][data-menu-close]:hover,
+    [data-slot='dialog-close'][data-menu-row]:hover {
+        background: none;
+        color: var(--ink);
+    }
+
+    [data-slot='dialog-content'][data-menu-panel] {
+        inset: auto 0 0 0;
+        width: 100%;
+        max-width: none;
+        max-height: 100%;
+        margin: 0;
+        padding: 0;
+        gap: 0;
+        border-width: 1px 0 0;
+        border-color: var(--rule-strong);
+        background: var(--paper);
+    }
+
+    [data-slot='dialog-backdrop'] {
+        background: color-mix(in oklab, var(--ink) 25%, transparent);
+    }
+}

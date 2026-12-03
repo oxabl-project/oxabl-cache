@@ -5,8 +5,11 @@ use crate::error::ApiError;
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
+use oxabl_cache_core::domain::oidc::Issuer;
 use oxabl_cache_core::domain::scope::{Scope, ScopeSet};
+use oxabl_cache_core::usecases::{RequiredClaim, RequiredClaimChange};
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 /// The size limit of JSON bodies.
@@ -61,4 +64,50 @@ pub(crate) fn parse_scopes(names: &[String]) -> Result<ScopeSet, ApiError> {
             Scope::parse(name).ok_or_else(|| ApiError::bad_request(format!("unknown scope {name}")))
         })
         .collect()
+}
+
+/// `required_claim` in a request body: `{"claim", "value"}`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RequiredClaimBody {
+    claim: String,
+    value: String,
+}
+
+impl From<RequiredClaimBody> for RequiredClaim {
+    fn from(body: RequiredClaimBody) -> Self {
+        Self {
+            claim: body.claim,
+            value: body.value,
+        }
+    }
+}
+
+/// Reads a field that may be absent (the outer `None`, through `#[serde(default)]`),
+/// `null` or a value.
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// An absent `required_claim` keeps the stored one, `null` clears it, an object sets it.
+pub(crate) fn required_claim_change(
+    field: Option<Option<RequiredClaimBody>>,
+) -> RequiredClaimChange {
+    match field {
+        None => RequiredClaimChange::Keep,
+        Some(None) => RequiredClaimChange::Clear,
+        Some(Some(body)) => RequiredClaimChange::Set(body.into()),
+    }
+}
+
+/// The issuer's required claim as a response shows it: the claim name, never the value.
+pub(crate) fn required_claim_json(issuer: &Issuer) -> Value {
+    issuer
+        .required_claim
+        .as_ref()
+        .map_or(Value::Null, |condition| json!({"claim": condition.claim}))
 }

@@ -1,0 +1,20 @@
+{
+  "body": {
+    "expires_at": 1796351913,
+    "grants": [
+      {
+        "cache": "c_1xj5c3jtx4p3p5bbc9b91pfreh",
+        "scopes": [
+          "read"
+        ]
+      }
+    ],
+    "token": "oxs_recorded_session_placeholder"
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/v1/auth/oidc",
+  "status": 200
+}

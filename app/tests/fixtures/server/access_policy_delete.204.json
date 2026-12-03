@@ -1,0 +1,6 @@
+{
+  "headers": {},
+  "method": "DELETE",
+  "path": "/v1/tenant/access-policies",
+  "status": 204
+}

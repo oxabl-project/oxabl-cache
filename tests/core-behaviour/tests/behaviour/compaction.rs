@@ -151,11 +151,11 @@ async fn a_reader_with_a_url_resolved_before_compaction_still_reads_within_the_u
             env.engine.clock().now(),
         )
         .expect("the URL is still valid");
-    for hit in 0..3 {
+    for (hit, segment) in built.segments.iter().enumerate().take(3) {
         let bytes = read_hit(&env, &resolved, hit)
             .await
             .expect("the old location still serves its bytes");
-        assert_eq!(SegmentId::of_bytes(&bytes), built.segments[hit].id);
+        assert_eq!(SegmentId::of_bytes(&bytes), segment.id);
     }
 }
 

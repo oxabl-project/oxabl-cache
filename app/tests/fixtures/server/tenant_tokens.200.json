@@ -1,0 +1,45 @@
+{
+  "body": {
+    "tokens": [
+      {
+        "created_at": 1796308713,
+        "expires_at": 1804084713,
+        "grants": [
+          {
+            "cache": null,
+            "scopes": [
+              "tenant:admin"
+            ]
+          }
+        ],
+        "id": "a37zcf670yf5zvzq",
+        "name": "admin",
+        "principal": "p_4j03h1ebdvg3vw8n9y2qqxt2q1",
+        "revoked_at": null
+      },
+      {
+        "created_at": 1796308713,
+        "expires_at": 1804084713,
+        "grants": [
+          {
+            "cache": "c_1xj5c3jtx4p3p5bbc9b91pfreh",
+            "scopes": [
+              "read",
+              "cache:admin"
+            ]
+          }
+        ],
+        "id": "wdg8e8b8xrt2bp6a",
+        "name": "owner",
+        "principal": "p_3y283r5xkmzpbmepsqg99fwcwp",
+        "revoked_at": null
+      }
+    ]
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/tokens",
+  "status": 200
+}

@@ -114,44 +114,76 @@ macro_rules! prefixed_id {
 
 prefixed_id!(
     /// A customer account, `t_` plus 26 base32 characters.
-    TenantId, 16, "t_"
+    TenantId,
+    16,
+    "t_"
 );
 prefixed_id!(
     /// A cache, `c_` plus 26 base32 characters.
-    CacheId, 16, "c_"
+    CacheId,
+    16,
+    "c_"
 );
 prefixed_id!(
     /// A user, a workload or a token owner, `p_` plus 26 base32 characters.
-    PrincipalId, 16, "p_"
+    PrincipalId,
+    16,
+    "p_"
 );
 prefixed_id!(
     /// A request to join a cache's roster, `j_` plus 26 base32 characters.
-    JoinRequestId, 16, "j_"
+    JoinRequestId,
+    16,
+    "j_"
+);
+prefixed_id!(
+    /// An invitation to become a tenant administrator, `i_` plus 26 base32 characters.
+    InviteId,
+    16,
+    "i_"
+);
+prefixed_id!(
+    /// An event for the event sink, `e_` plus 26 base32 characters.
+    EventId,
+    16,
+    "e_"
+);
+prefixed_id!(
+    /// A customer webhook of a cache, `w_` plus 26 base32 characters.
+    WebhookId,
+    16,
+    "w_"
 );
 hex_id!(
     /// A pack, 32 hex characters.
-    PackId, 16
+    PackId,
+    16
 );
 hex_id!(
     /// A segment, the BLAKE3 hash of its sealed bytes, 64 hex characters.
-    SegmentId, 32
+    SegmentId,
+    32
 );
 hex_id!(
     /// A keyed lookup id, 64 hex characters.
-    LookupId, 32
+    LookupId,
+    32
 );
 hex_id!(
     /// A client-chosen retry key for one pack reservation.
-    ClientRef, 16
+    ClientRef,
+    16
 );
 hex_id!(
     /// A server process, drawn at each start.
-    NodeId, 16
+    NodeId,
+    16
 );
 
 byte_id!(
     /// The public id of a token or session, 16 base32 characters.
-    CredentialId, 10
+    CredentialId,
+    10
 );
 
 impl fmt::Display for CredentialId {

@@ -135,6 +135,73 @@ jobs:
       - name: Every scene renders
         run: nix develop --command bash -c 'cargo build --manifest-path desktop/Cargo.toml --locked && desktop/scripts/previews.sh'
 
+  app:
+    name: Web app
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    env:
+      # The tests run on Postgres, the production database; local work uses SQLite.
+      DB_CONNECTION: postgres
+      DATABASE_URL: postgres://postgres@127.0.0.1:5432/app
+    steps:
+      - uses: actions/checkout@v6
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.rustup/toolchains
+            app/target
+            target
+          key: app-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'app/Cargo.lock', 'app/rust-toolchain.toml', 'flake.lock') }}
+          restore-keys: app-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: app-pnpm-${{ runner.os }}-${{ hashFiles('app/pnpm-lock.yaml', 'flake.lock') }}
+          restore-keys: app-pnpm-${{ runner.os }}-
+      - name: Install the pinned toolchain
+        run: nix develop --command rustup toolchain install
+      - name: Start Postgres
+        run: |
+          nix develop --command initdb -D "$RUNNER_TEMP/pg" -U postgres --auth=trust
+          nix develop --command pg_ctl -D "$RUNNER_TEMP/pg" -o "-p 5432 -k $RUNNER_TEMP -c listen_addresses=127.0.0.1" -l "$RUNNER_TEMP/pg.log" start
+          nix develop --command createdb -h 127.0.0.1 -U postgres app
+      - name: Install
+        run: nix develop --command pnpm install --frozen-lockfile
+      - name: Owner cryptography to WebAssembly
+        run: nix develop --command pnpm run wasm
+      - name: Frontend lint and format
+        run: nix develop --command pnpm run check
+      - name: Frontend types
+        run: nix develop --command pnpm run types:check
+      - name: Build the frontend
+        run: nix develop --command pnpm run build
+      - name: The built frontend fits the Content-Security-Policy
+        run: nix develop --command pnpm run check:csp
+      - name: Format
+        run: nix develop --command cargo fmt --check
+      - name: Clippy
+        run: nix develop --command cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: nix develop --command cargo test --locked
+      - name: Scripts
+        run: nix develop --command pnpm run test:scripts
+      # The server, the provider and the browser each run in a network namespace of their own.
+      - name: Allow unprivileged user namespaces for the server and the browser
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Contract, the recordings match the server in shape
+        run: nix develop --command pnpm run check:fixtures
+      - name: Contract, the app's calls against a real server
+        run: nix develop --command pnpm run test:full-stack
+      - name: Build the cache server and the browser world
+        run: nix develop --command sh scripts/build-browser-world.sh
+      - name: Browser tests
+        run: nix develop --command pnpm run test:browser
+
   deploy-artifacts:
     name: Deploy artifacts
     runs-on: ubuntu-latest

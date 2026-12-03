@@ -17,12 +17,12 @@ use serde_json::{Value, json};
 use crate::support::person::Person;
 use crate::support::world::World;
 
-const ADDRESS: &str = "10.99.0.10";
-const PREFIX: &str = "/people";
+pub(crate) const ADDRESS: &str = "10.99.0.10";
+pub(crate) const PREFIX: &str = "/people";
 
 /// The documented join nonce: hex BLAKE3 of the domain, the cache id's 16 bytes and the
 /// descriptor. Ids spell their bytes as one big-endian number in lowercase Crockford base32.
-fn join_nonce(cache: &str, descriptor: &str) -> String {
+pub(crate) fn join_nonce(cache: &str, descriptor: &str) -> String {
     const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
     let bits: Vec<u8> = cache
         .strip_prefix("c_")
@@ -44,19 +44,21 @@ fn join_nonce(cache: &str, descriptor: &str) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-struct Joining {
-    world: World,
-    key: Arc<SigningKey>,
-    ca_file: String,
-    issuer: String,
-    cache: String,
-    owner: Person,
+pub(crate) struct Joining {
+    pub(crate) world: World,
+    pub(crate) key: Arc<SigningKey>,
+    pub(crate) ca_file: String,
+    pub(crate) issuer: String,
+    pub(crate) cache: String,
+    pub(crate) owner: Person,
+    /// The audience of the tokens people sign in with; `oxabl-cache:<tenant>` when `None`.
+    pub(crate) client_id: Option<String>,
     _ca_dir: TestDir,
-    _idp: Idp,
+    pub(crate) _idp: Idp,
 }
 
 impl Joining {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let ca = TestCa::new();
         let ca_dir = TestDir::new("ca").expect("ca directory");
         let ca_path = ca_dir.path().join("ca.pem");
@@ -133,17 +135,21 @@ impl Joining {
             issuer,
             cache,
             owner,
+            client_id: None,
             _ca_dir: ca_dir,
             _idp: idp,
         }
     }
 
-    fn id_token(&self, subject: &str, group: &str, nonce: Option<&str>) -> String {
-        let mut claims = tokens::generic(
-            &self.issuer,
-            &format!("oxabl-cache:{}", self.world.tenant),
-            subject,
-        );
+    /// The audience people's ID tokens carry.
+    pub(crate) fn audience(&self) -> String {
+        self.client_id
+            .clone()
+            .unwrap_or_else(|| format!("oxabl-cache:{}", self.world.tenant))
+    }
+
+    pub(crate) fn id_token(&self, subject: &str, group: &str, nonce: Option<&str>) -> String {
+        let mut claims = tokens::generic(&self.issuer, &self.audience(), subject);
         let object = claims.as_object_mut().expect("object");
         object.insert("groups".into(), json!([group]));
         object.insert("preferred_username".into(), json!(subject));
@@ -154,7 +160,7 @@ impl Joining {
     }
 
     /// A person with an identity file who signs in and files a join request for it.
-    async fn join(&self, name: &str, group: &str) -> (Person, Reply) {
+    pub(crate) async fn join(&self, name: &str, group: &str) -> (Person, Reply) {
         let mut person = Person::new(name);
         person.use_repo(self.world.repo.path());
         let made = person
@@ -326,7 +332,7 @@ impl Joining {
 
 impl Joining {
     /// A browser for the CLI: follows the sign-in page's redirects to the loopback callback.
-    fn browser(&self, dir: &std::path::Path) -> String {
+    pub(crate) fn browser(&self, dir: &std::path::Path) -> String {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join("browser.sh");
         fs::write(
@@ -341,9 +347,9 @@ impl Joining {
         path.display().to_string()
     }
 
-    fn code_login(&self, subject: &str, nonce_override: Option<&str>) -> CodeLogin {
+    pub(crate) fn code_login(&self, subject: &str, nonce_override: Option<&str>) -> CodeLogin {
         CodeLogin {
-            client_id: format!("oxabl-cache:{}", self.world.tenant),
+            client_id: self.audience(),
             key: self.key.clone(),
             subject: subject.to_owned(),
             claims: json!({"groups": ["/oxabl-readers"], "preferred_username": subject}),
@@ -447,7 +453,7 @@ async fn a_sign_in_that_does_not_carry_the_device_nonce_files_nothing() {
 }
 
 /// The owner vault on the server: its version and the age file it holds.
-async fn stored_vault(env: &Joining) -> (u64, Vec<u8>) {
+pub(crate) async fn stored_vault(env: &Joining) -> (u64, Vec<u8>) {
     use base64::Engine;
     let got = env
         .world
@@ -467,7 +473,7 @@ async fn stored_vault(env: &Joining) -> (u64, Vec<u8>) {
     (body["version"].as_u64().expect("version"), sealed)
 }
 
-fn open_vault(sealed: &[u8], passphrase: &str) -> Option<Value> {
+pub(crate) fn open_vault(sealed: &[u8], passphrase: &str) -> Option<Value> {
     let identity =
         age::scrypt::Identity::new(age::secrecy::SecretString::from(passphrase.to_owned()));
     let plain = age::decrypt(&identity, sealed).ok()?;
@@ -498,6 +504,12 @@ async fn an_owner_keeps_their_key_in_a_vault_only_its_passphrase_opens() {
     assert_eq!(document["cache"], env.cache);
     assert_eq!(document["tenant"], env.world.tenant);
     assert_eq!(document["issuer"], env.issuer);
+    assert_eq!(document["version"], 2);
+    assert_eq!(
+        document["client_id"],
+        format!("oxabl-cache:{}", env.world.tenant),
+        "a repository without a client id pins the tenant's default"
+    );
     assert_eq!(document["high_water"], 1);
     assert_eq!(document["owner_keys"].as_array().expect("pins").len(), 1);
     assert!(!document["identity"].as_str().expect("identity").is_empty());

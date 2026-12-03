@@ -1,0 +1,50 @@
+{
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta \"pnpm run dev:server\" \"pnpm run dev:queue\" \"pnpm run dev:vite\"",
+        "dev:server": "nodemon --watch src --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
+        "dev:queue": "nodemon --watch src --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run --quiet -- queue:work\"",
+        "dev:vite": "vp dev",
+        "wasm": "sh scripts/build-wasm.sh",
+        "fonts:measure": "node scripts/measure-fallback-faces.ts",
+        "build": "vp build",
+        "build:ssr": "vp build && vp build --ssr",
+        "ssr": "node bootstrap/ssr/app.js",
+        "types:check": "tsc --noEmit",
+        "check": "vp check",
+        "check:fix": "vp check --fix",
+        "check:csp": "node --experimental-strip-types scripts/check-csp.ts",
+        "test:scripts": "node --experimental-strip-types --test scripts/*.test.ts",
+        "check:fixtures": "sh scripts/check-server-fixtures.sh",
+        "test:full-stack": "sh scripts/full-stack.sh",
+        "test:browser": "cargo build --locked --bins && sh scripts/build-browser-world.sh && sh scripts/in-netns.sh playwright test"
+    },
+    "dependencies": {
+        "@inertiajs/react": "3.11.0",
+        "@ui-sdk/core": "0.1.0-beta.20",
+        "@ui-sdk/react": "0.1.0-beta.20",
+        "react": "19.3.1",
+        "react-dom": "19.3.1"
+    },
+    "devDependencies": {
+        "@inertiajs/vite": "3.11.0",
+        "@playwright/test": "1.65.1",
+        "@tailwindcss/vite": "4.3.5",
+        "@types/node": "22.20.7",
+        "@types/react": "19.3.3",
+        "@types/react-dom": "19.3.0",
+        "@vitejs/plugin-react": "6.3.0",
+        "concurrently": "10.0.7",
+        "laravel-vite-plugin": "3.2.1",
+        "nodemon": "3.1.11",
+        "tailwindcss": "4.3.5",
+        "typescript": "5.9.3",
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+        "vite-plus": "1.8.0"
+    },
+    "engines": {
+        "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+    },
+    "packageManager": "pnpm@12.9.0"
+}

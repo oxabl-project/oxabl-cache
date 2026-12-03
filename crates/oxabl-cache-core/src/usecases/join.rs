@@ -1,6 +1,7 @@
 //! Join requests: a signed-in person's device asks to be added to a cache's roster,
 //! and an owner's client decides.
 
+use crate::domain::event::{EventData, EventKind};
 use crate::domain::join::{JoinRequest, JoinState};
 use crate::domain::principal::Caller;
 use crate::domain::scope::Scope;
@@ -9,6 +10,7 @@ use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::ids::{CacheId, JoinRequestId};
 use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAssembler, TxScope};
+use crate::usecases::events::{fan_out, raise};
 use crate::usecases::scoped_cache::scoped_cache;
 
 /// The domain separator of the join nonce.
@@ -54,7 +56,8 @@ where
 {
     /// Files a request to add the caller's device to the cache's roster. The caller
     /// is a signed-in user who reads the cache, and `id_token` is a fresh ID token of
-    /// that same person whose `nonce` is [`join_nonce`] of the descriptor. A new request
+    /// that same person whose `nonce` is [`join_nonce`] of the descriptor, carrying its
+    /// issuer's required claim. A new request
     /// replaces the caller's pending one for the cache.
     pub async fn file_join_request<V: IdentityVerifier>(
         &self,
@@ -80,8 +83,16 @@ where
                 Ok((user, tx.issuers_of(&tenant)?))
             })
             .await?;
-        let urls: Vec<String> = issuers.into_iter().map(|issuer| issuer.url).collect();
-        let identity = verifier.verify(&tenant, &urls, &id_token).await?;
+        let identity = verifier.verify(&issuers, &id_token).await?;
+        let issuer = issuers
+            .iter()
+            .find(|issuer| issuer.url == identity.issuer)
+            .ok_or(Error::Unauthenticated)?;
+        if !self.carries_required_claim(issuer, &identity)? {
+            return Err(Error::Forbidden(
+                "the ID token does not carry the issuer's required claim",
+            ));
+        }
         if identity.issuer != user.issuer || identity.subject != user.subject {
             return Err(Error::Forbidden("the ID token names another person"));
         }
@@ -109,6 +120,8 @@ where
             decided_at: None,
         };
         let id = request.id;
+        let label = request.label.clone();
+        let events = self.config.events;
         self.meta
             .transact_in(TxScope::Tenant(tenant), move |tx| {
                 tx.withdraw_join_requests(&cache, &principal)?;
@@ -117,11 +130,38 @@ where
                         "the cache has too many pending join requests",
                     ));
                 }
-                if tx.insert_join_request(&request)? {
-                    Ok(())
-                } else {
-                    Err(Error::internal("a new join request id collided"))
+                if !tx.insert_join_request(&request)? {
+                    return Err(Error::internal("a new join request id collided"));
                 }
+                let data = EventData::new()
+                    .text("tenant", &tenant.to_string())
+                    .text("cache", &cache.to_string())
+                    .text("request", &id.to_string())
+                    .text("principal", &principal.to_string());
+                let dedup = format!("{}:{id}", EventKind::JoinRequestCreated.name());
+                let hook_data = EventData::new()
+                    .text("cache", &cache.to_string())
+                    .text("request", &id.to_string())
+                    .text("label", &label);
+                fan_out(
+                    tx,
+                    EventKind::JoinRequestCreated,
+                    tenant,
+                    &cache,
+                    hook_data,
+                    &dedup,
+                    now,
+                )?;
+                raise(
+                    tx,
+                    events,
+                    EventKind::JoinRequestCreated,
+                    tenant,
+                    data,
+                    Some(dedup),
+                    now,
+                )?;
+                Ok(())
             })
             .await?;
         Ok(id)

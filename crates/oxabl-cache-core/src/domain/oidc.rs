@@ -43,8 +43,57 @@ pub struct Issuer {
     pub shape: IssuerShape,
     /// The declared id claims of a custom issuer; empty for the other shapes.
     pub id_claims: Vec<String>,
+    /// The audiences its tokens may carry, ordered: always [`default_audience`], and the
+    /// client id of the tenant's sign-in when this issuer is the sign-in issuer.
+    pub audiences: Vec<String>,
+    /// A claim every token of the issuer must carry for this tenant, such as the
+    /// organization of a shared issuer; only a keyed hash of the value is kept.
+    pub required_claim: Option<ClaimCondition>,
     /// Registration time, unix seconds.
     pub created_at: i64,
+}
+
+/// Issuers whose accounts belong to many organizations: a tenant registers them only with
+/// a required claim. The operator adds more with `[oidc] shared_issuers`.
+pub const SHARED_ISSUERS: [&str; 5] = [
+    "https://accounts.google.com",
+    "https://gitlab.com",
+    "https://token.actions.githubusercontent.com",
+    "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+    "https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/",
+];
+
+/// The prefix of every default audience. Only a tenant's own default carries it.
+pub const AUDIENCE_PREFIX: &str = "oxabl-cache:";
+
+/// Seconds a released (issuer, audience) pair stays reserved: the longest age of a sign-in
+/// an owner's client accepts, so a token minted for the old holder expires before
+/// another tenant can accept it.
+pub const AUDIENCE_RESERVATION_SECS: i64 = 14 * 24 * 60 * 60;
+
+/// The audience every issuer of a tenant accepts: `oxabl-cache:<tenant>`. Workload
+/// issuers, such as GitHub Actions, mint tokens for it.
+pub fn default_audience(tenant: &TenantId) -> String {
+    format!("{AUDIENCE_PREFIX}{tenant}")
+}
+
+/// An audience at an issuer; held by at most one tenant across the installation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudiencePair {
+    /// The issuer URL.
+    pub issuer: String,
+    /// The audience its tokens carry.
+    pub audience: String,
+}
+
+/// How the people of a tenant sign in: the issuer and the client id of the tenant's
+/// registration at it, which is the audience of their ID tokens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    /// The issuer URL, registered for the tenant.
+    pub issuer: String,
+    /// The client id at the issuer; [`default_audience`] when the tenant chose it.
+    pub client_id: String,
 }
 
 impl Issuer {

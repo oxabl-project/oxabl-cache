@@ -1,7 +1,9 @@
-//! Issuer key sets: fetched through the guard, cached for at most an hour.
+//! Issuer key sets and endpoint origins: fetched through the guard, cached for at most
+//! an hour.
 
 use crate::fetch::Fetcher;
 use crate::jwk::{Jwk, parse_jwks};
+use oxabl_cache_core::ports::IssuerOrigins;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,7 +15,15 @@ const REFETCH_COOLDOWN: Duration = Duration::from_secs(1);
 
 struct Cached {
     fetched: Instant,
-    keys: Arc<Vec<Jwk>>,
+    discovered: Arc<Discovered>,
+}
+
+/// What an issuer's discovery document and key set say.
+pub(crate) struct Discovered {
+    /// The keys of the key set; never empty.
+    pub keys: Vec<Jwk>,
+    /// The origins of the document's `token_endpoint` and `jwks_uri`.
+    pub origins: IssuerOrigins,
 }
 
 /// Why keys could not be provided.
@@ -26,11 +36,21 @@ pub(crate) struct KeySets {
     entries: std::sync::Mutex<HashMap<String, Arc<Mutex<Option<Cached>>>>>,
 }
 
+/// The `scheme://host[:port]` of an http or https URL.
+fn origin(url: Option<&str>) -> Option<String> {
+    let url = url::Url::parse(url?).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let origin = url.origin();
+    origin.is_tuple().then(|| origin.ascii_serialization())
+}
+
 /// Fetches discovery and the key set of an issuer, uncached.
 pub(crate) async fn fetch_keys(
     fetcher: &Fetcher,
     issuer: &str,
-) -> Result<Vec<Jwk>, KeysUnavailable> {
+) -> Result<Discovered, KeysUnavailable> {
     let discovery_url = format!(
         "{}/.well-known/openid-configuration",
         issuer.trim_end_matches('/')
@@ -48,8 +68,12 @@ pub(crate) async fn fetch_keys(
         .and_then(Value::as_str)
         .ok_or(KeysUnavailable)?;
     let jwks = fetcher.get(jwks_uri).await.map_err(|_| KeysUnavailable)?;
+    let origins = IssuerOrigins {
+        token_endpoint: origin(document.get("token_endpoint").and_then(Value::as_str)),
+        jwks_uri: origin(Some(jwks_uri)),
+    };
     match parse_jwks(&jwks) {
-        Some(keys) if !keys.is_empty() => Ok(keys),
+        Some(keys) if !keys.is_empty() => Ok(Discovered { keys, origins }),
         _ => Err(KeysUnavailable),
     }
 }
@@ -67,14 +91,14 @@ impl KeySets {
         Arc::clone(entries.entry(issuer.to_owned()).or_default())
     }
 
-    /// The issuer's keys. A set older than an hour is refetched. A `kid` the cached set
-    /// lacks refetches it once, unless it was fetched a moment ago. When the hour is up
-    /// and the refetch fails there are no keys.
-    pub async fn keys(
+    /// The issuer's keys and origins. A set older than an hour is refetched. A `kid` the
+    /// cached set lacks refetches it once, unless it was fetched a moment ago. When the
+    /// hour is up and the refetch fails there is nothing.
+    pub async fn discovered(
         &self,
         issuer: &str,
         kid: Option<&str>,
-    ) -> Result<Arc<Vec<Jwk>>, KeysUnavailable> {
+    ) -> Result<Arc<Discovered>, KeysUnavailable> {
         let slot = self.slot(issuer);
         let mut cached = slot.lock().await;
         let usable = cached
@@ -82,26 +106,31 @@ impl KeySets {
             .is_some_and(|c| c.fetched.elapsed() < MAX_AGE);
         if usable {
             let held = cached.as_ref().expect("checked above");
-            let known = kid.is_none_or(|kid| held.keys.iter().any(|key| key.kid() == Some(kid)));
+            let known = kid.is_none_or(|kid| {
+                held.discovered
+                    .keys
+                    .iter()
+                    .any(|key| key.kid() == Some(kid))
+            });
             if known || held.fetched.elapsed() < REFETCH_COOLDOWN {
-                return Ok(Arc::clone(&held.keys));
+                return Ok(Arc::clone(&held.discovered));
             }
         }
         match fetch_keys(&self.fetcher, issuer).await {
-            Ok(keys) => {
-                let keys = Arc::new(keys);
+            Ok(discovered) => {
+                let discovered = Arc::new(discovered);
                 *cached = Some(Cached {
                     fetched: Instant::now(),
-                    keys: Arc::clone(&keys),
+                    discovered: Arc::clone(&discovered),
                 });
-                Ok(keys)
+                Ok(discovered)
             }
             Err(failure) => {
                 if !usable {
                     *cached = None;
                 }
                 match cached.as_ref() {
-                    Some(held) if usable => Ok(Arc::clone(&held.keys)),
+                    Some(held) if usable => Ok(Arc::clone(&held.discovered)),
                     _ => Err(failure),
                 }
             }

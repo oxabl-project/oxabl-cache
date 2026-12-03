@@ -2,11 +2,12 @@
 
 use crate::domain::credential::CredentialKind;
 use crate::encoding::{base32_decode, base32_encode};
-use crate::ids::CredentialId;
+use crate::ids::{CredentialId, InviteId};
 use sha2::{Digest, Sha256};
 
 const SECRET_BYTES: usize = 32;
 const OPERATOR_PREFIX: &str = "oxo_";
+const INVITE_PREFIX: &str = "oxi_";
 
 /// A credential split into its parts.
 pub(crate) struct ParsedCredential {
@@ -67,4 +68,27 @@ pub(crate) fn parse_operator(text: &str) -> Option<ParsedOperator> {
         id: id.parse().ok()?,
         secret: base32_decode(secret)?,
     })
+}
+
+/// A fresh invitation id and secret, and the text that is shown once.
+pub(crate) fn generate_invite() -> (InviteId, [u8; SECRET_BYTES], String) {
+    let id = InviteId::random();
+    let mut secret = [0u8; SECRET_BYTES];
+    getrandom::fill(&mut secret).expect("the operating system provides randomness");
+    let text = format!(
+        "{INVITE_PREFIX}{}_{}",
+        base32_encode(id.as_bytes()),
+        base32_encode(&secret)
+    );
+    (id, secret, text)
+}
+
+/// Splits invitation text into its id and secret; anything not in canonical form is
+/// `None`.
+pub(crate) fn parse_invite(text: &str) -> Option<(InviteId, [u8; SECRET_BYTES])> {
+    let (id, secret) = text.strip_prefix(INVITE_PREFIX)?.split_once('_')?;
+    Some((
+        InviteId::from_bytes(base32_decode(id)?),
+        base32_decode(secret)?,
+    ))
 }

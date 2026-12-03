@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "missing scope",
+      "request_id": "2b8mgc098ey7fx2gb9qszhzvgt",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/caches",
+  "status": 403
+}

@@ -11,9 +11,16 @@ use serde_json::{Map, Value, json};
 
 pub fn run(admin: &Admin, json: bool, command: OperatorTokenCommand) -> Result<(), Failure> {
     match command {
-        OperatorTokenCommand::Create { expires, name } => {
+        OperatorTokenCommand::Create {
+            expires,
+            scopes,
+            name,
+        } => {
             let mut body = Map::new();
             body.insert("name".into(), name.into());
+            if let Some(scopes) = scopes {
+                body.insert("scopes".into(), parse_scopes(&scopes)?.into());
+            }
             if let Some(expires) = expires {
                 body.insert("expires_in_days".into(), parse_days(&expires)?.into());
             }
@@ -25,7 +32,7 @@ pub fn run(admin: &Admin, json: bool, command: OperatorTokenCommand) -> Result<(
             if json {
                 print_json(&created);
             } else {
-                print_fields(&created, &["id", "expires_at", "token"]);
+                print_fields(&created, &["id", "expires_at", "scopes", "token"]);
             }
         }
         OperatorTokenCommand::List => {
@@ -39,7 +46,14 @@ pub fn run(admin: &Admin, json: bool, command: OperatorTokenCommand) -> Result<(
             } else {
                 print_table(
                     &tokens,
-                    &["id", "name", "created_at", "expires_at", "revoked_at"],
+                    &[
+                        "id",
+                        "name",
+                        "created_at",
+                        "expires_at",
+                        "revoked_at",
+                        "scopes",
+                    ],
                 );
             }
         }
@@ -54,4 +68,20 @@ pub fn run(admin: &Admin, json: bool, command: OperatorTokenCommand) -> Result<(
         }
     }
     Ok(())
+}
+
+/// Splits `tenants:read,usage` into names; the server checks each name.
+fn parse_scopes(text: &str) -> Result<Vec<String>, Failure> {
+    let names: Vec<String> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if names.is_empty() {
+        return Err(Failure::usage(
+            "--scopes names at least one scope, such as tenants:read",
+        ));
+    }
+    Ok(names)
 }

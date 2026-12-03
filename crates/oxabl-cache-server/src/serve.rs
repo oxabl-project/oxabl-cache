@@ -1,6 +1,8 @@
 //! `serve`: bind the listeners, run the background work, drain on a signal.
 
 use crate::config::{Config, Transport};
+use crate::sink::Sink;
+use crate::webhook::Hooks;
 use crate::{keys, listener, meta, scheduler, tls, wiring};
 use oxabl_cache_http::log::{self, Level, emit};
 use oxabl_cache_http::{admin_router, metrics_router, public_router};
@@ -36,7 +38,10 @@ pub(crate) async fn run(config: Config) -> Result<(), String> {
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
 
-    let public = bind("server.listen", config.listen).await?;
+    let listen = config
+        .listen
+        .ok_or("server.listen is not set and neither is PORT: name the address to serve on")?;
+    let public = bind("server.listen", listen).await?;
     let admin = bind("server.admin_listen", config.admin_listen).await?;
     let metrics = bind("server.metrics_listen", config.metrics_listen).await?;
     let local = |listener: &TcpListener| listener.local_addr().map_err(|error| error.to_string());
@@ -60,7 +65,9 @@ pub(crate) async fn run(config: Config) -> Result<(), String> {
 
     let (stop, stopped) = watch::channel(false);
     let election = meta::Election::new(&config.metadata)?;
-    let background = scheduler::spawn(&app, config.gc, election, &stopped).await;
+    let sink = config.notify.as_ref().map(Sink::new).transpose()?;
+    let hooks = Hooks::new(&config.webhooks)?;
+    let background = scheduler::spawn(&app, config.gc, election, sink, hooks, &stopped).await;
     let drain = config.shutdown_timeout;
     let serving = vec![
         tokio::spawn(listener::run(

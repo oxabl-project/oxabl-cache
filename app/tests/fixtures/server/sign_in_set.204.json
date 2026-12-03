@@ -1,0 +1,6 @@
+{
+  "headers": {},
+  "method": "PUT",
+  "path": "/v1/tenant/sign-in",
+  "status": 204
+}

@@ -3,6 +3,7 @@ use oxabl_cache_e2e::fake_dns::FakeDns;
 use oxabl_cache_e2e::idp::ca::TestCa;
 use oxabl_cache_e2e::idp::keys::{Alg, SigningKey};
 use oxabl_cache_e2e::idp::server::{Decoy, Idp};
+use oxabl_cache_e2e::idp::tokens;
 use oxabl_cache_e2e::workdir::TestDir;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -51,6 +52,11 @@ impl Env {
 
     /// `extra` is added to the `[oidc]` section.
     pub async fn with(extra: &str) -> Self {
+        Self::with_environment(extra, &[]).await
+    }
+
+    /// [`Self::with`], with `environment` added to the server's.
+    pub async fn with_environment(extra: &str, environment: &[(String, String)]) -> Self {
         let ca = TestCa::new();
         let ca_dir = TestDir::new("ca").expect("ca dir");
         let ca_file = ca_dir.path().join("ca.pem");
@@ -67,13 +73,14 @@ impl Env {
             decoys.push(Decoy::start(at(host)).await);
         }
         decoys.push(Decoy::start("[::1]:443".parse().expect("addr")).await);
-        let server = CacheServer::start_on(
+        let server = CacheServer::start_with(
             crate::BACKEND,
             &format!(
                 "allowed_private_ranges = [\"{PUBLIC}/32\"]\ndns_servers = [\"{}\"]\nextra_ca_file = \"{}\"\n{extra}",
                 dns.addr,
                 ca_file.display()
             ),
+            environment,
         )
         .await;
         let tenant = server.tenant("acme").await;
@@ -119,6 +126,20 @@ impl Env {
             })),
         )
         .await
+    }
+
+    /// `PUT /v1/tenant/sign-in` with `admin`'s token.
+    pub async fn set_sign_in(
+        &self,
+        admin: &str,
+        issuer: &str,
+        client_id: &str,
+        id_token: &str,
+    ) -> Reply {
+        let body = json!({"issuer": issuer, "client_id": client_id, "id_token": id_token});
+        self.server
+            .api(admin, "PUT", "/v1/tenant/sign-in", Some(&body))
+            .await
     }
 
     pub async fn exchange_for(&self, tenant: &str, id_token: &str) -> Reply {
@@ -168,4 +189,19 @@ pub fn error_code(reply: &Reply) -> String {
 
 pub fn token_of(reply: &Reply) -> String {
     reply.json()["token"].as_str().expect("token").to_owned()
+}
+
+/// A fresh ID token of `issuer` for `audience` with a `jti` of its own: the proof a
+/// sign-in change needs.
+pub fn proof(key: &SigningKey, issuer: &str, audience: &str) -> String {
+    let mut claims = tokens::generic(issuer, audience, "admin-person");
+    claims["jti"] = json!(oxabl_cache_e2e::random::hex(16));
+    tokens::sign(key, &claims)
+}
+
+pub fn conflict_reason(reply: &Reply) -> String {
+    reply.json()["error"]["reason"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }

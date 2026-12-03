@@ -1,7 +1,6 @@
 //! Operator settings of the verifier.
 
-use crate::cidr::Cidr;
-use crate::dns::Resolver;
+use oxabl_cache_egress::{Cidr, Resolver};
 
 /// Operator settings for issuer fetches and registration.
 #[derive(Debug, Clone)]

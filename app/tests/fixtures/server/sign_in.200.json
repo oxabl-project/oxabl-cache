@@ -1,0 +1,12 @@
+{
+  "body": {
+    "client_id": "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17",
+    "issuer": "https://idp.test/people"
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/sign-in",
+  "status": 200
+}

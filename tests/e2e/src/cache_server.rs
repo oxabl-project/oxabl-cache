@@ -77,10 +77,13 @@ pub enum Metadata {
 
 /// A running server with its operator token.
 pub struct CacheServer {
-    _process: Supervised,
+    process: Option<Supervised>,
     dir: TestDir,
+    config: std::path::PathBuf,
+    environment: Vec<(String, String)>,
     pub public: String,
     pub admin: String,
+    pub metrics: String,
     pub operator: String,
     postgres_url: Option<String>,
     http: reqwest::Client,
@@ -94,6 +97,15 @@ impl CacheServer {
 
     /// Starts a server on `metadata` whose `[oidc]` section is `oidc`.
     pub async fn start_on(metadata: Metadata, oidc: &str) -> Self {
+        Self::start_with(metadata, oidc, &[]).await
+    }
+
+    /// [`Self::start_on`], with `environment` added to the server's own (not to `init`'s).
+    pub async fn start_with(
+        metadata: Metadata,
+        oidc: &str,
+        environment: &[(String, String)],
+    ) -> Self {
         let dir = TestDir::new("srv").expect("test dir");
         let root = dir.path().display();
         let mut postgres_url = None;
@@ -139,26 +151,16 @@ impl CacheServer {
             .expect("utf8")
             .trim()
             .to_owned();
-        let mut command = Command::new(&binary);
-        command.arg("-c").arg(&config).arg("serve");
-        let mut process = Supervised::spawn("server", command, dir.path()).expect("spawn server");
-        let log = dir.path().join("server.log");
-        let ready = wait::until(Duration::from_secs(20), || {
-            process.ensure_running()?;
-            let text = fs::read_to_string(&log)?;
-            text.lines()
-                .find(|line| line.starts_with("{\"ready\""))
-                .map(str::to_owned)
-                .ok_or_else(|| anyhow::anyhow!("no ready line yet"))
-        })
-        .expect("the server is ready");
-        let ready: Value = serde_json::from_str(&ready).expect("ready line");
+        let (process, ready) = serve(&config, environment, dir.path());
         let address = |key: &str| ready["ready"][key].as_str().expect("address").to_owned();
         Self {
             public: address("listen"),
             admin: address("admin_listen"),
-            _process: process,
+            metrics: address("metrics_listen"),
+            process: Some(process),
             dir,
+            config,
+            environment: environment.to_vec(),
             operator,
             postgres_url,
             http: reqwest::Client::builder()
@@ -166,6 +168,28 @@ impl CacheServer {
                 .build()
                 .expect("client"),
         }
+    }
+
+    /// Kills the server and starts it again on the same configuration, database and
+    /// environment; its listeners get new ports. The log starts afresh.
+    pub fn restart(&mut self) {
+        drop(self.process.take());
+        let (process, ready) = serve(&self.config, &self.environment, self.dir.path());
+        let address = |key: &str| ready["ready"][key].as_str().expect("address").to_owned();
+        self.public = address("listen");
+        self.admin = address("admin_listen");
+        self.metrics = address("metrics_listen");
+        self.process = Some(process);
+    }
+
+    /// The value of the series `series` (name and labels, as rendered) on the metrics page.
+    pub async fn metric(&self, series: &str) -> Option<f64> {
+        let page = self.send(&self.metrics, "", "GET", "/metrics", None).await;
+        page.body.lines().find_map(|line| {
+            line.strip_prefix(series)
+                .and_then(|rest| rest.strip_prefix(' '))
+                .and_then(|value| value.parse().ok())
+        })
     }
 
     async fn send(
@@ -290,6 +314,29 @@ impl CacheServer {
             cache: cache.json()["id"].as_str().expect("cache").to_owned(),
         }
     }
+}
+
+/// Starts `serve` on `config` and waits for its ready line.
+fn serve(
+    config: &std::path::Path,
+    environment: &[(String, String)],
+    dir: &std::path::Path,
+) -> (Supervised, Value) {
+    let mut command = Command::new(binary());
+    command.arg("-c").arg(config).arg("serve");
+    command.envs(environment.iter().map(|(name, value)| (name, value)));
+    let mut process = Supervised::spawn("server", command, dir).expect("spawn server");
+    let log = dir.join("server.log");
+    let ready = wait::until(Duration::from_secs(20), || {
+        process.ensure_running()?;
+        let text = fs::read_to_string(&log)?;
+        text.lines()
+            .find(|line| line.starts_with("{\"ready\""))
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow::anyhow!("no ready line yet"))
+    })
+    .expect("the server is ready");
+    (process, serde_json::from_str(&ready).expect("ready line"))
 }
 
 /// A tenant with an administrator token and a cache.

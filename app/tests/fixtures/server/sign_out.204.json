@@ -1,0 +1,6 @@
+{
+  "headers": {},
+  "method": "DELETE",
+  "path": "/v1/auth/session",
+  "status": 204
+}

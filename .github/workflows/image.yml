@@ -3,9 +3,11 @@ name: Image
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v*", "oxabl-cache-app-v*"]
   pull_request:
     paths:
+      - "app/**"
+      - "deploy/app/**"
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -18,13 +20,54 @@ on:
 
 env:
   IMAGE: ghcr.io/oxabl-project/oxabl-cache-server
+  APP_IMAGE: ghcr.io/oxabl-project/oxabl-cache-app
 
 permissions:
   contents: read
 
 jobs:
+  # A server tag builds the server image only, an app tag the app image only. A branch or a pull
+  # request builds the images whose inputs changed; when the diff cannot be read, both build.
+  changes:
+    name: Which images
+    runs-on: ubuntu-24.04
+    outputs:
+      server: ${{ steps.which.outputs.server }}
+      app: ${{ steps.which.outputs.app }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Match the changed files to the images
+        id: which
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          server_paths='^(crates/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|deploy/container/|deploy/lib/|flake\.nix$|flake\.lock$|\.github/workflows/image\.yml$)'
+          app_paths='^(app/|deploy/app/|crates/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|flake\.nix$|flake\.lock$|\.github/workflows/image\.yml$)'
+          case "$REF" in
+            refs/tags/oxabl-cache-app-v*) server=false app=true ;;
+            refs/tags/v*) server=true app=false ;;
+            *)
+              server=true app=true
+              if files="$(git diff --name-only "$BASE...$HEAD" 2>/dev/null)" && [ -n "$files" ]; then
+                if [ "$EVENT" = pull_request ]; then
+                  grep -Eq "$server_paths" <<< "$files" || server=false
+                fi
+                grep -Eq "$app_paths" <<< "$files" || app=false
+              fi
+              ;;
+          esac
+          echo "server=$server" >> "$GITHUB_OUTPUT"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.platform }}
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -102,7 +145,7 @@ jobs:
   publish:
     name: Publish and sign
     if: github.event_name != 'pull_request' && vars.PUBLISH_IMAGE == 'true'
-    needs: build
+    needs: [changes, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -149,3 +192,130 @@ jobs:
       - uses: sigstore/cosign-installer@v4.1.2
       - name: Sign the image (keyless)
         run: cosign sign --yes "${IMAGE}@${{ steps.digest.outputs.digest }}"
+
+  # The app image for both platforms, each on a runner of its own architecture, so the musl build
+  # runs natively (Laravel Cloud runs on arm64). Each platform is smoke-tested before it is pushed.
+  app:
+    name: Build the app image ${{ matrix.platform }}
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            suffix: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            suffix: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - name: Source date
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct)" >> "$GITHUB_ENV"
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/app/Containerfile
+          platforms: ${{ matrix.platform }}
+          build-args: SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          load: true
+          tags: oxabl-cache-app:smoke
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=app-${{ matrix.suffix }}
+          cache-to: type=gha,scope=app-${{ matrix.suffix }},mode=max
+      - name: Smoke test
+        run: deploy/app/smoke.sh oxabl-cache-app:smoke
+      - name: Log in to the registry
+        if: github.event_name != 'pull_request' && vars.PUBLISH_IMAGE == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push by digest
+        id: push
+        if: github.event_name != 'pull_request' && vars.PUBLISH_IMAGE == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/app/Containerfile
+          platforms: ${{ matrix.platform }}
+          build-args: SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=app-${{ matrix.suffix }}
+          outputs: type=image,name=${{ env.APP_IMAGE }},push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true
+      - name: Export the digest
+        if: github.event_name != 'pull_request' && vars.PUBLISH_IMAGE == 'true'
+        run: |
+          mkdir -p "${{ runner.temp }}/digests"
+          digest="${{ steps.push.outputs.digest }}"
+          touch "${{ runner.temp }}/digests/${digest#sha256:}"
+      - name: Upload the digest
+        if: github.event_name != 'pull_request' && vars.PUBLISH_IMAGE == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-digest-${{ matrix.suffix }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  app-publish:
+    name: Publish and sign the app image
+    if: github.event_name != 'pull_request' && vars.PUBLISH_IMAGE == 'true'
+    needs: [changes, app]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: app-digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.APP_IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=sha,format=long
+            type=match,pattern=oxabl-cache-app-v(\d+\.\d+\.\d+),group=1
+            type=match,pattern=oxabl-cache-app-v(\d+\.\d+)\.\d+,group=1
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/oxabl-cache-app-v') }}
+      - name: Create the multi-arch manifest
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          tags=()
+          while read -r tag; do tags+=(-t "$tag"); done < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          sources=()
+          for digest in *; do sources+=("${APP_IMAGE}@sha256:${digest}"); done
+          [ "${#sources[@]}" = 2 ] || { echo "expected 2 platform digests, got ${#sources[@]}" >&2; exit 1; }
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+      - name: Resolve the digest
+        id: digest
+        run: |
+          tag="$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
+          digest="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r .digest)"
+          [ -n "$digest" ] && [ "$digest" != null ] || exit 1
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@v4.1.2
+      - name: Sign the image (keyless)
+        run: cosign sign --yes "${APP_IMAGE}@${{ steps.digest.outputs.digest }}"

@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "unauthenticated",
+      "message": "unauthenticated",
+      "request_id": "2fgc07a7w4t34a1tyxpfc7yr7h",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/v1/auth/oidc",
+  "status": 401
+}

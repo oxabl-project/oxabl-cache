@@ -2407,6 +2407,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxabl-cache-app-browser-world"
+version = "0.0.1"
+dependencies = [
+ "age",
+ "base64 0.22.1",
+ "oxabl-cache-crypto",
+ "oxabl-cache-e2e",
+ "oxabl-cache-format",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "oxabl-cache-cli"
 version = "0.3.0"
 dependencies = [
@@ -2523,6 +2536,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxabl-cache-egress"
+version = "0.3.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustls",
+ "rustls-native-certs",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
 name = "oxabl-cache-format"
 version = "0.3.0"
 dependencies = [
@@ -2541,6 +2569,7 @@ dependencies = [
  "getrandom 0.4.3",
  "http-body-util",
  "oxabl-cache-core",
+ "oxabl-cache-egress",
  "oxabl-cache-format",
  "oxabl-cache-store-fs",
  "serde",
@@ -2578,16 +2607,10 @@ version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
- "getrandom 0.4.3",
- "http-body-util",
- "hyper",
- "hyper-util",
  "oxabl-cache-core",
- "rustls",
- "rustls-native-certs",
+ "oxabl-cache-egress",
  "serde_json",
  "tokio",
- "tokio-rustls",
  "url",
 ]
 
@@ -2595,6 +2618,7 @@ dependencies = [
 name = "oxabl-cache-server"
 version = "0.3.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "blake3",
@@ -2604,6 +2628,7 @@ dependencies = [
  "nix",
  "oxabl-cache-core",
  "oxabl-cache-e2e",
+ "oxabl-cache-egress",
  "oxabl-cache-format",
  "oxabl-cache-http",
  "oxabl-cache-meta-postgres",

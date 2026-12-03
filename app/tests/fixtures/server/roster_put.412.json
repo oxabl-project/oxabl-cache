@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "precondition_failed",
+      "message": "the version in If-Match is stale",
+      "request_id": "6fkse9s1vv4s7p21shzw4my9et",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/caches/c_1xj5c3jtx4p3p5bbc9b91pfreh/roster",
+  "status": 412
+}

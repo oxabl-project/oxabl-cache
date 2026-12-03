@@ -81,7 +81,7 @@ pub(super) async fn authorize(
         ])
         .send()
         .await
-        .map_err(|_| LoginError::Unreachable)?;
+        .map_err(|e| LoginError::unreachable(&e))?;
     if !response.status().is_success() {
         return Err(LoginError::Protocol("the device authorization was refused"));
     }
@@ -135,12 +135,15 @@ pub(super) async fn await_id_token(
             ])
             .send()
             .await;
-        let Ok(response) = response else {
-            failures += 1;
-            if failures > MAX_TRANSPORT_FAILURES {
-                return Err(LoginError::Unreachable);
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                failures += 1;
+                if failures > MAX_TRANSPORT_FAILURES {
+                    return Err(LoginError::unreachable(&error));
+                }
+                continue;
             }
-            continue;
         };
         failures = 0;
         let success = response.status().is_success();

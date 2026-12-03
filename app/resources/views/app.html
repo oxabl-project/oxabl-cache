@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="referrer" content="no-referrer">
+        {# With no nonce on it, this tag tells ui-sdk to add its CSS as constructed style sheets, which the page's policy never blocks. #}
+        <meta property="csp-nonce">
+        <meta name="theme-color" content="oklch(0.17 0.004 80)" media="(prefers-color-scheme: dark)" data-theme-color="dark">
+        <meta name="theme-color" content="oklch(0.985 0.002 80)" media="(prefers-color-scheme: light)" data-theme-color="light">
+        <title>{{ page.component }} · oxabl-cache</title>
+
+        {# Settles the theme before the first paint. It runs inline and blocks the parser, and the page's
+           policy lets it run only with this request's nonce. Keep the key and the rules in step with
+           resources/js/chrome/theme.ts: the theme browser tests fail when the two disagree. #}
+        <script nonce="{{ csp_nonce() }}">
+            (function settleTheme() {
+                var mode = "system";
+                try {
+                    var stored = sessionStorage.getItem("oxabl-cache.theme");
+                    if (stored === "light" || stored === "dark") {
+                        mode = stored;
+                    }
+                } catch (error) {
+                    // Storage is refused: the system preference is a fine answer.
+                }
+                var dark = mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+                var root = document.documentElement;
+                if (dark) {
+                    root.classList.add("dark");
+                }
+                root.dataset.themeMode = mode;
+                root.style.colorScheme = dark ? "dark" : "light";
+            })();
+        </script>
+
+        {# The faces of the first paint, at the addresses the build gives them (vite.config.ts), so the
+           browser fetches each file once, early. The code face is for pages that list ids or take input. #}
+        <link rel="preload" as="font" type="font/woff2" href="/build/fonts/ibm-plex-sans-latin-wght-normal.woff2" crossorigin="anonymous">
+        <link rel="preload" as="font" type="font/woff2" href="/build/fonts/michroma-latin-400-normal.woff2" crossorigin="anonymous">
+        <link rel="preload" as="font" type="font/woff2" href="/build/fonts/martian-mono-chrome.woff2" crossorigin="anonymous">
+        {% if page.component not in ["Welcome", "Error"] %}
+        <link rel="preload" as="font" type="font/woff2" href="/build/fonts/ibm-plex-mono-latin-400-normal.woff2" crossorigin="anonymous">
+        {% endif %}
+
+        {{ vite_react_refresh() }}
+        {{ vite("resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}
+        {{ inertia_head }}
+    </head>
+    <body>
+        <noscript><p class="notice error">The dashboard needs JavaScript.</p></noscript>
+        {{ inertia }}
+    </body>
+</html>

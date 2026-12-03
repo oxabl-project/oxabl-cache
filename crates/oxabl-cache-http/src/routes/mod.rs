@@ -1,6 +1,7 @@
 //! The routers of the three listeners.
 
 mod admin;
+mod admin_invite;
 mod app_files;
 mod cache_info;
 mod commit;
@@ -25,13 +26,17 @@ mod uploads;
 mod urls;
 mod vault;
 mod versioned;
+mod webhooks;
 
 use crate::app::{App, Backend};
 use crate::envelope::{envelope, label_route};
+use crate::public_admin::gate;
 use axum::Router;
 use axum::middleware::{from_fn, from_fn_with_state};
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{delete, get, post, put};
 use std::sync::Arc;
+
+pub(crate) use admin::scope_of as admin_scope_of;
 
 /// An explicit fallback keeps unmatched paths inside the envelope: a router merged with this
 /// one would otherwise answer them with its own bare 404.
@@ -47,13 +52,15 @@ fn wrap<B: Backend>(routes: Router<Arc<App<B>>>, app: Arc<App<B>>) -> Router {
         .with_state(app)
 }
 
-/// The public listener: authentication, the data plane and tenant administration.
+/// The public listener: authentication, the data plane and tenant administration; with
+/// `admin_on_public`, also the operator API for scoped tokens and `/metrics` behind its token.
 pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
-    let routes = Router::new()
+    let mut routes = Router::new()
         .route("/v1/health", get(health::public))
         .route("/v1/auth/oidc", post(session::oidc::<B>))
         .route("/v1/auth/session", delete(session::revoke::<B>))
         .route("/v1/auth/login-config", get(login_config::get::<B>))
+        .route("/v1/auth/admin-invite", post(admin_invite::redeem::<B>))
         .route("/v1/me", get(me::get::<B>))
         .route("/v1/caches/{cache}", get(cache_info::get::<B>))
         .route(
@@ -93,6 +100,14 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
                 .delete(vault::delete::<B>),
         )
         .route(
+            "/v1/caches/{cache}/webhooks",
+            get(webhooks::list::<B>).post(webhooks::create::<B>),
+        )
+        .route(
+            "/v1/caches/{cache}/webhooks/{id}",
+            delete(webhooks::delete::<B>).patch(webhooks::patch::<B>),
+        )
+        .route(
             "/v1/caches/{cache}/telemetry",
             get(telemetry::get::<B>).post(telemetry::post::<B>),
         )
@@ -126,6 +141,14 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
             get(tenant::grants::list::<B>).put(tenant::grants::put::<B>),
         )
         .route(
+            "/v1/tenant/admin-invites",
+            get(tenant::admin_invites::list::<B>).post(tenant::admin_invites::create::<B>),
+        )
+        .route(
+            "/v1/tenant/admin-invites/{id}",
+            delete(tenant::admin_invites::revoke::<B>),
+        )
+        .route(
             "/v1/tenant/oidc/issuers",
             get(tenant::oidc::list_issuers::<B>)
                 .post(tenant::oidc::add_issuer::<B>)
@@ -150,19 +173,37 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
                 .delete(tenant::sign_in::delete_sign_in::<B>),
         )
         .route("/v1/tenant/usage", get(tenant::usage::get::<B>));
-    wrap(routes, Arc::clone(&app)).merge(app_files::router(app))
+    if let Some(public) = &app.public_admin {
+        routes = routes.merge(admin_routes::<B>());
+        if public.serves_metrics() {
+            routes = routes.route("/metrics", get(metrics_page::public::<B>));
+        }
+    }
+    let routes = routes
+        .fallback(unmatched)
+        .route_layer(from_fn(label_route))
+        .layer(from_fn_with_state(Arc::clone(&app), gate::<B>))
+        .layer(from_fn_with_state(Arc::clone(&app), envelope::<B>))
+        .with_state(Arc::clone(&app));
+    routes.merge(app_files::router(app))
 }
 
 /// The operator listener.
 pub fn admin_router<B: Backend>(app: Arc<App<B>>) -> Router {
-    let routes = Router::new()
+    wrap(admin_routes::<B>(), app)
+}
+
+fn admin_routes<B: Backend>() -> Router<Arc<App<B>>> {
+    Router::new()
         .route(
             "/admin/v1/tenants",
             get(admin::tenants::list::<B>).post(admin::tenants::create::<B>),
         )
         .route(
             "/admin/v1/tenants/{tenant}",
-            patch(admin::tenants::patch::<B>).delete(admin::tenants::delete::<B>),
+            get(admin::tenants::get::<B>)
+                .patch(admin::tenants::patch::<B>)
+                .delete(admin::tenants::delete::<B>),
         )
         .route(
             "/admin/v1/tenants/{tenant}/quota",
@@ -189,8 +230,11 @@ pub fn admin_router<B: Backend>(app: Arc<App<B>>) -> Router {
             "/admin/v1/caches/{cache}/scrub",
             post(admin::scrub::post::<B>),
         )
-        .route("/admin/v1/health", get(admin::health::get::<B>));
-    wrap(routes, app)
+        .route("/admin/v1/health", get(admin::health::get::<B>))
+        .route(
+            "/admin/v1/audiences/release",
+            post(admin::audiences::release::<B>),
+        )
 }
 
 /// The metrics listener.

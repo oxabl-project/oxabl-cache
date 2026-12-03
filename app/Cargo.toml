@@ -1,0 +1,44 @@
+# Its own workspace, as desktop/ is: the framework's dependency tree stays out of the server's lockfile.
+[workspace]
+resolver = "3"
+members = ["."]
+
+[package]
+name = "oxabl-cache-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+repository = "https://github.com/oxabl-project/oxabl-cache"
+publish = false
+
+# Keep `app` as the library name when renaming the package.
+[lib]
+name = "app"
+
+[dependencies]
+laravel-rust = { version = "=0.1.2", features = ["database-postgres", "database-sqlite"] }
+base64 = "0.22"
+mimalloc = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt"] }
+toml = "0.9"
+
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

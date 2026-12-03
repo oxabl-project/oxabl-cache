@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "bad_request",
+      "message": "the issuer is not registered for this tenant",
+      "request_id": "3bm135da45ryaqf6aqhq81kxvq",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/tenant/sign-in",
+  "status": 400
+}

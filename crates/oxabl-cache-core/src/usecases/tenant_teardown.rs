@@ -1,8 +1,11 @@
 //! Deleting caches and tenants: a tombstone at once, removal in batches by the GC leader.
 
+use crate::domain::oidc::{AudiencePair, default_audience};
+use crate::domain::operator::Operator;
 use crate::domain::principal::Caller;
+use crate::domain::tenant::{DELETE_HOLD_SECS, TenantStatus};
 use crate::engine::Engine;
-use crate::error::{Error, Result};
+use crate::error::{Conflict, Error, Result};
 use crate::ids::{CacheId, TenantId};
 use crate::ports::{Clock, MetadataStore, ObjectKey, ObjectStore, PackAssembler, TxScope};
 
@@ -45,15 +48,40 @@ where
     /// Deletes a tenant and every cache of it (an operator action). Its credentials
     /// stop working and its caches are `NotFound` at once; the garbage collector
     /// removes bytes and rows after the grace. A tenant already deleted is `NotFound`.
-    pub async fn delete_tenant(&self, tenant: TenantId) -> Result<()> {
+    /// The client ids its issuers accepted stay reserved, for no tenant. A scoped
+    /// operator may delete only a tenant suspended for [`DELETE_HOLD_SECS`] by this
+    /// server's clock; before that it is `Conflict(DeleteHold)`.
+    pub async fn delete_tenant(&self, acting: &Operator, tenant: TenantId) -> Result<()> {
         let now = self.now();
+        let hold = !acting.is_unscoped();
         self.meta
             .transact(move |tx| {
-                if tx.tombstone_tenant(&tenant, now)? {
-                    Ok(())
-                } else {
-                    Err(Error::NotFound)
+                if hold {
+                    let found = tx.tenant(&tenant)?.ok_or(Error::NotFound)?;
+                    let deletable_at = match found.status {
+                        TenantStatus::Active => None,
+                        TenantStatus::Suspended => found
+                            .suspended_at
+                            .map(|at| at.saturating_add(DELETE_HOLD_SECS)),
+                    };
+                    if !deletable_at.is_some_and(|at| at <= now) {
+                        return Err(Error::Conflict(Conflict::DeleteHold { deletable_at }));
+                    }
                 }
+                if !tx.tombstone_tenant(&tenant, now)? {
+                    return Err(Error::NotFound);
+                }
+                let default = default_audience(&tenant);
+                for issuer in tx.issuers_of(&tenant)? {
+                    for audience in issuer.audiences.into_iter().filter(|a| *a != default) {
+                        let pair = AudiencePair {
+                            issuer: issuer.url.clone(),
+                            audience,
+                        };
+                        tx.release_audience(&tenant, &pair, None, now)?;
+                    }
+                }
+                Ok(())
             })
             .await
     }

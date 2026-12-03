@@ -4,6 +4,8 @@
 use crate::error::DbResult;
 use crate::lock::migration_key;
 use crate::pool::Conn;
+use oxabl_cache_core::domain::oidc::default_audience;
+use oxabl_cache_core::ids::TenantId;
 use oxabl_cache_core::{Error, Result};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,7 +18,15 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, include_str!("../schema/0005_tombstones.sql")),
     (6, include_str!("../schema/0006_telemetry.sql")),
     (7, include_str!("../schema/0007_sign_in.sql")),
+    (8, include_str!("../schema/0008_audiences.sql")),
+    (9, include_str!("../schema/0009_operator_scopes.sql")),
+    (10, include_str!("../schema/0010_admin_invites.sql")),
+    (11, include_str!("../schema/0011_event_outbox.sql")),
+    (12, include_str!("../schema/0012_webhooks.sql")),
 ];
+
+/// The version whose rows [`default_audiences`] fills in.
+const AUDIENCES_VERSION: i64 = 8;
 
 /// The schema version this release writes.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -72,6 +82,11 @@ async fn apply(conn: &Conn) -> Result<()> {
             .batch_execute(sql)
             .await
             .map_err(|error| Error::unavailable(format!("migration {version} failed: {error}")))?;
+        if *version == AUDIENCES_VERSION {
+            default_audiences(conn).await.map_err(|error| {
+                Error::unavailable(format!("migration {version} failed: {error}"))
+            })?;
+        }
         client
             .execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)",
@@ -79,6 +94,49 @@ async fn apply(conn: &Conn) -> Result<()> {
             )
             .await
             .db()?;
+    }
+    Ok(())
+}
+
+fn tenant_of(bytes: &[u8]) -> std::result::Result<TenantId, String> {
+    TenantId::from_slice(bytes).ok_or_else(|| "a stored tenant id is malformed".to_owned())
+}
+
+/// Stores the default audience of every registered issuer, and makes it the client id of
+/// every sign-in: the audience the server required before client ids existed.
+async fn default_audiences(conn: &Conn) -> std::result::Result<(), String> {
+    let client = &conn.client;
+    let text = |error: tokio_postgres::Error| error.to_string();
+    let issuers = client
+        .query("SELECT tenant_id, issuer FROM oidc_issuers", &[])
+        .await
+        .map_err(text)?;
+    for row in &issuers {
+        let tenant: &[u8] = row.try_get(0).map_err(text)?;
+        let issuer: &str = row.try_get(1).map_err(text)?;
+        let audience = default_audience(&tenant_of(tenant)?);
+        client
+            .execute(
+                "INSERT INTO oidc_audiences (tenant_id, issuer, audience) VALUES ($1, $2, $3)",
+                &[&tenant, &issuer, &audience],
+            )
+            .await
+            .map_err(text)?;
+    }
+    let sign_ins = client
+        .query("SELECT tenant_id FROM tenant_sign_in", &[])
+        .await
+        .map_err(text)?;
+    for row in &sign_ins {
+        let tenant: &[u8] = row.try_get(0).map_err(text)?;
+        let audience = default_audience(&tenant_of(tenant)?);
+        client
+            .execute(
+                "UPDATE tenant_sign_in SET client_id = $2 WHERE tenant_id = $1",
+                &[&tenant, &audience],
+            )
+            .await
+            .map_err(text)?;
     }
     Ok(())
 }

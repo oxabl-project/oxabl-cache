@@ -1,0 +1,152 @@
+import { Link } from '@inertiajs/react';
+import { formatInstant } from '../parts/format';
+import UsageMeter, { type Quota } from '../parts/UsageMeter';
+
+interface Cache {
+    id: string;
+    display_name: string;
+    scopes: string[];
+    epoch: number;
+    roster_version: number;
+    quota: Quota;
+}
+
+interface AdminCache {
+    retention_days: number;
+    created_at: number;
+}
+
+/** A panel's data from the server, or why the server could not give it. */
+type Panel<T> = { status: 'ready'; value: T } | { status: 'failed'; message: string };
+
+interface CacheList {
+    tenant: string;
+    tenant_admin: boolean;
+    caches: Cache[];
+}
+
+interface Props {
+    list: Panel<CacheList>;
+    admin: Panel<Record<string, AdminCache>> | null;
+    pending: Record<string, number>;
+}
+
+/** Everything comes with the page, so nothing on it moves after the first paint. */
+export default function Caches({ list, admin, pending }: Props) {
+    return (
+        <div className="flex flex-col gap-8">
+            <h1>Caches</h1>
+            {list.status === 'failed' ? (
+                <p className="notice error" role="alert">
+                    {list.message}
+                </p>
+            ) : (
+                <>
+                    <CacheTable list={list.value} admin={admin} pending={pending} />
+                    {list.value.tenant_admin && (
+                        <p>
+                            {/* A full page load: the settings page's policy names the tenant's issuers. */}
+                            <a href="/settings/sign-in">Sign-in settings</a>
+                        </p>
+                    )}
+                </>
+            )}
+        </div>
+    );
+}
+
+function CacheTable({ list, admin, pending }: { list: CacheList } & Omit<Props, 'list'>) {
+    const adminRows = admin?.status === 'ready' ? admin.value : null;
+    const notices = admin?.status === 'failed' && (
+        <p className="notice error" role="alert">
+            The tenant's view of its caches could not be read: {admin.message}
+        </p>
+    );
+    if (list.caches.length === 0) {
+        return (
+            <>
+                {notices}
+                <p className="notice">This account sees no cache yet.</p>
+            </>
+        );
+    }
+
+    return (
+        <>
+            {notices}
+            <div className="overflow-x-auto">
+                <table className="caches">
+                    <caption className="sr-only">Caches</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Name</th>
+                            <th scope="col">Cache id</th>
+                            <th scope="col">Your access</th>
+                            <th scope="col">Epoch</th>
+                            <th scope="col">Roster</th>
+                            <th scope="col">Usage</th>
+                            {adminRows && <th scope="col">Retention</th>}
+                            {adminRows && <th scope="col">Created</th>}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {list.caches.map((cache) => (
+                            <CacheRow
+                                key={cache.id}
+                                cache={cache}
+                                admin={adminRows?.[cache.id]}
+                                adminColumns={adminRows !== null}
+                                pending={pending[cache.id]}
+                            />
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </>
+    );
+}
+
+function CacheRow({
+    cache,
+    admin,
+    adminColumns,
+    pending,
+}: {
+    cache: Cache;
+    admin: AdminCache | undefined;
+    adminColumns: boolean;
+    pending: number | undefined;
+}) {
+    return (
+        <tr>
+            <th scope="row">
+                <Link
+                    href={`/caches/${cache.id}`}
+                    className="underline decoration-rule-strong underline-offset-4 hover:decoration-ink"
+                >
+                    {cache.display_name}
+                </Link>
+                {pending !== undefined && pending > 0 && (
+                    <span
+                        className="badge"
+                        data-testid="pending-badge"
+                        aria-label={`${String(pending)} pending join requests`}
+                    >
+                        {pending} pending
+                    </span>
+                )}
+            </th>
+            <td>
+                <code>{cache.id}</code>
+            </td>
+            <td>{cache.scopes.length === 0 ? 'none' : cache.scopes.join(', ')}</td>
+            <td>{cache.epoch}</td>
+            <td>{cache.roster_version === 0 ? 'none yet' : `v${String(cache.roster_version)}`}</td>
+            <td>
+                <UsageMeter quota={cache.quota} name={cache.display_name} />
+            </td>
+            {adminColumns && <td>{admin === undefined ? '' : `${String(admin.retention_days)} days`}</td>}
+            {adminColumns && <td>{admin === undefined ? '' : formatInstant(admin.created_at)}</td>}
+        </tr>
+    );
+}

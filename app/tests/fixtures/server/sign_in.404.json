@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "not found",
+      "request_id": "22m4d4s6n4ts7cjkyza0n1vc0h",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/sign-in",
+  "status": 404
+}

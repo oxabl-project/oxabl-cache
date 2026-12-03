@@ -26,6 +26,7 @@ const CACHE_ROWS: &[&str] = &[
     "access_policy_grants",
     "join_requests",
     "owner_vaults",
+    "webhooks",
 ];
 
 /// Tables of one tenant with the condition that selects its rows, in foreign-key order.
@@ -39,10 +40,15 @@ const TENANT_ROWS: &[(&str, &str)] = &[
         "policy_id IN (SELECT policy_id FROM workload_policies WHERE tenant_id = ?1)",
     ),
     ("join_requests", "tenant_id = ?1"),
+    ("admin_invites", "tenant_id = ?1"),
+    ("event_outbox", "tenant_id = ?1"),
+    ("webhooks", "tenant_id = ?1"),
+    ("event_marks", "tenant_id = ?1"),
     ("owner_vaults", "tenant_id = ?1"),
     ("access_policy_grants", "tenant_id = ?1"),
     ("access_policies", "tenant_id = ?1"),
     ("tenant_sign_in", "tenant_id = ?1"),
+    ("oidc_audiences", "tenant_id = ?1"),
     ("workload_policies", "tenant_id = ?1"),
     ("oidc_issuer_claims", "tenant_id = ?1"),
     ("oidc_issuers", "tenant_id = ?1"),
@@ -77,6 +83,22 @@ fn delete_batch(
     .db()
 }
 
+/// Deletes the webhooks `condition` selects, by `?1`, and all their outbox rows: a deleted
+/// cache or tenant hears of nothing more.
+fn delete_webhooks(conn: &rusqlite::Connection, condition: &str, id: &[u8]) -> Result<()> {
+    conn.execute(
+        &format!(
+            "DELETE FROM event_outbox WHERE webhook_id IN
+               (SELECT webhook_id FROM webhooks WHERE {condition})"
+        ),
+        [id],
+    )
+    .db()?;
+    conn.execute(&format!("DELETE FROM webhooks WHERE {condition}"), [id])
+        .db()?;
+    Ok(())
+}
+
 impl TeardownTx for SqliteTx<'_> {
     fn tombstone_cache(&mut self, tenant: &TenantId, cache: &CacheId, now: i64) -> Result<bool> {
         let changed = self
@@ -91,6 +113,9 @@ impl TeardownTx for SqliteTx<'_> {
                 ],
             )
             .db()?;
+        if changed == 1 {
+            delete_webhooks(self.conn, "cache_id = ?1", cache.as_bytes())?;
+        }
         Ok(changed == 1)
     }
 
@@ -109,6 +134,7 @@ impl TeardownTx for SqliteTx<'_> {
                     params![tenant.as_bytes().as_slice(), now],
                 )
                 .db()?;
+            delete_webhooks(self.conn, "tenant_id = ?1", tenant.as_bytes())?;
         }
         Ok(changed == 1)
     }

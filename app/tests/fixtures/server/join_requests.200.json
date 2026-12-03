@@ -1,0 +1,22 @@
+{
+  "body": {
+    "requests": [
+      {
+        "created_at": 1796308713,
+        "decided_at": null,
+        "descriptor": "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789",
+        "id": "j_4bc94zd22x0b304ksd4pxjm1z4",
+        "id_token": "recorded.id-token.placeholder",
+        "label": "bob",
+        "principal": "p_40679b0s2rv1dgzsbc7x4egndq",
+        "state": "pending"
+      }
+    ]
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/caches/c_1xj5c3jtx4p3p5bbc9b91pfreh/join-requests",
+  "status": 200
+}

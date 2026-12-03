@@ -36,7 +36,7 @@ pub(super) async fn read_capped(response: reqwest::Response) -> Result<Vec<u8>, 
     let bytes = response
         .bytes()
         .await
-        .map_err(|_| LoginError::Unreachable)?;
+        .map_err(|e| LoginError::unreachable(&e))?;
     if bytes.len() > BODY_CAP {
         return Err(LoginError::Protocol("the answer is too large"));
     }
@@ -55,7 +55,7 @@ pub(super) async fn discover(http: &Client, issuer: &Url) -> Result<Endpoints, L
         .timeout(TIMEOUT)
         .send()
         .await
-        .map_err(|_| LoginError::Unreachable)?;
+        .map_err(|e| LoginError::unreachable(&e))?;
     if !response.status().is_success() {
         return Err(LoginError::Issuer("discovery failed"));
     }

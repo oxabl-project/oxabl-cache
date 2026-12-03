@@ -1,0 +1,222 @@
+import type { Page } from '@playwright/test';
+import { expect, policyTest } from './support/fixtures';
+import type { RunningApp } from './support/app';
+import type { World } from './support/world';
+import { openCache, signIn, signInAsAdmin, signInUrl } from './support/flows';
+import { newSubject, signInWith } from './support/members';
+import { cachePage, makeOwner, newOwnedCache, requestRow, unlock } from './support/owner';
+
+const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
+const WEIGHTS = new Set(['400', '500']);
+const CHROMA_MAX = 0.02;
+/** Elements that carry signal colour: a failed check, a verified or rejected sign-in. */
+const SIGNAL = '.notice.error, .verdict-ok, .verdict-error';
+
+interface Finding {
+    readonly element: string;
+    readonly problem: string;
+}
+
+interface Measured {
+    readonly element: string;
+    readonly signal: boolean;
+    readonly hidden: boolean;
+    readonly radii: Readonly<Record<string, string>>;
+    readonly boxShadow: string;
+    readonly fontSize: string;
+    readonly fontWeight: string;
+    readonly colors: Readonly<Record<string, string>>;
+}
+
+const RADIUS_PROPERTIES = [
+    'border-top-left-radius',
+    'border-top-right-radius',
+    'border-bottom-left-radius',
+    'border-bottom-right-radius',
+];
+const COLOR_PROPERTIES = ['color', 'background-color', 'border-top-color', 'outline-color'];
+
+/** What the browser computed for every element under `<body>`. */
+async function measureBody(page: Page): Promise<Measured[]> {
+    return page.evaluate(
+        ({ radiusProperties, colorProperties, signal }) =>
+            [...document.body.querySelectorAll('*')]
+                .filter((node) => !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(node.tagName))
+                .map((node) => {
+                    const style = getComputedStyle(node);
+                    const classes = node.getAttribute('class') ?? '';
+                    const slot = node.getAttribute('data-slot');
+                    return {
+                        element: `${node.tagName.toLowerCase()}${slot === null ? '' : `[${slot}]`}${classes === '' ? '' : `.${classes}`}`,
+                        signal: node.closest(signal) !== null,
+                        hidden: style.display === 'none',
+                        radii: Object.fromEntries(
+                            radiusProperties.map((property) => [property, style.getPropertyValue(property)]),
+                        ),
+                        boxShadow: style.boxShadow,
+                        fontSize: style.fontSize,
+                        fontWeight: style.fontWeight,
+                        colors: Object.fromEntries(
+                            colorProperties.map((property) => [property, style.getPropertyValue(property)]),
+                        ),
+                    };
+                }),
+        { radiusProperties: RADIUS_PROPERTIES, colorProperties: COLOR_PROPERTIES, signal: SIGNAL },
+    );
+}
+
+/** How far a computed colour is from grey: oklch chroma, the distance of an oklab colour from the grey axis, or the spread of an rgb colour. */
+function chromaOf(color: string): number | null {
+    const rgb = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/u.exec(color);
+    if (rgb !== null) {
+        if (rgb[4] === '0') {
+            return 0;
+        }
+        const channels = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+        return (Math.max(...channels) - Math.min(...channels)) / 255;
+    }
+    const oklab = /^oklab\([\d.]+ (-?[\d.e-]+) (-?[\d.e-]+)(?: \/ [\d.]+)?\)$/u.exec(color);
+    if (oklab !== null) {
+        return Math.hypot(Number(oklab[1]), Number(oklab[2]));
+    }
+    const oklch = /^oklch\([\d.]+ ([\d.]+)/u.exec(color);
+    return oklch === null ? null : Number(oklch[1]);
+}
+
+function findingsOf(measured: Measured): Finding[] {
+    const found: Finding[] = [];
+    const report = (problem: string): void => {
+        found.push({ element: measured.element, problem });
+    };
+    for (const [property, radius] of Object.entries(measured.radii)) {
+        if (radius !== '0px') {
+            report(`${property} ${radius}`);
+        }
+    }
+    if (measured.boxShadow !== 'none') {
+        report(`box-shadow ${measured.boxShadow}`);
+    }
+    if (!measured.hidden && !SIZES_PX.has(measured.fontSize)) {
+        report(`font-size ${measured.fontSize}`);
+    }
+    if (!measured.hidden && !WEIGHTS.has(measured.fontWeight)) {
+        report(`font-weight ${measured.fontWeight}`);
+    }
+    if (!measured.signal) {
+        for (const [property, value] of Object.entries(measured.colors)) {
+            const chroma = chromaOf(value);
+            if (chroma === null || chroma > CHROMA_MAX) {
+                report(`${property} ${value}`);
+            }
+        }
+    }
+    return found;
+}
+
+/** Every element under `<body>` that breaks a law of the design, as it renders in the browser. */
+async function lawBreaks(page: Page): Promise<Finding[]> {
+    return (await measureBody(page)).flatMap((measured) => findingsOf(measured));
+}
+
+const PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: World) => Promise<void>])[] = [
+    [
+        'home',
+        async (page, app) => {
+            await page.goto(app.origin);
+            await expect(page.getByRole('heading', { name: 'oxabl-cache' })).toBeVisible();
+        },
+    ],
+    [
+        'sign-in',
+        async (page, app, world) => {
+            await page.goto(signInUrl(app, world));
+            await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+        },
+    ],
+    [
+        'caches',
+        async (page, app, world) => {
+            await signIn(page, app, world);
+        },
+    ],
+    [
+        'cache, as a tenant admin and owner',
+        async (page, app, world) => {
+            const main = world.caches['Monorepo main'];
+            await signInWith(page, app, world, [
+                { cache: null, scopes: ['tenant:admin'] },
+                { cache: main, scopes: ['read', 'cache:admin'] },
+            ]);
+            await openCache(page);
+            await expect(page.getByTestId('cache-toml')).toBeVisible();
+        },
+    ],
+    [
+        'cache, as a reader',
+        async (page, app, world) => {
+            await signIn(page, app, world);
+            await openCache(page);
+        },
+    ],
+    [
+        'sign-in settings',
+        async (page, app, world) => {
+            await signInAsAdmin(page, app, world);
+            await page.goto(`${app.origin}/settings/sign-in`);
+            await expect(page.getByRole('button', { name: 'Add policy' })).toBeVisible();
+        },
+    ],
+    [
+        'error',
+        async (page, app) => {
+            await page.goto(`${app.origin}/nothing-here`);
+            await expect(page.getByText('404')).toBeVisible();
+        },
+    ],
+    [
+        'cache, as an owner checking a join request',
+        async (page, app, world) => {
+            const { cache } = await newOwnedCache(page, app, world);
+            const passphrase = await makeOwner(page, app, cache);
+            const dave = newSubject();
+            await world.fileJoinRequest(dave, cache);
+            await page.goto(cachePage(app, cache));
+            await unlock(page, passphrase);
+            await expect(requestRow(page, dave)).toContainText('verified');
+        },
+    ],
+    [
+        'cache, as an owner whose vault needs a re-pin',
+        async (page, app, world) => {
+            const { cache } = await newOwnedCache(page, app, world);
+            const passphrase = await makeOwner(page, app, cache);
+            await world.setClientId('3f2c1d4e-8a7b-4c6d-9e0f-1a2b3c4d5e6f');
+            await page.goto(cachePage(app, cache));
+            await unlock(page, passphrase);
+            await page.getByLabel('Client id from the identity provider').fill('another-client');
+            await expect(page.locator('[data-state=still-differs]')).toBeVisible();
+        },
+    ],
+    [
+        'caches, menu panel open',
+        async (page, app, world) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await signIn(page, app, world);
+            await page.getByRole('button', { name: 'Open menu' }).click();
+            await expect(page.getByRole('dialog', { name: 'Site menu' })).toBeVisible();
+        },
+    ],
+];
+
+for (const scheme of ['light', 'dark'] as const) {
+    for (const [name, open] of PAGES) {
+        policyTest(
+            `the ${name} page keeps the laws of the design in the ${scheme} theme`,
+            async ({ page, app, world }) => {
+                await page.emulateMedia({ colorScheme: scheme });
+                await open(page, app, world);
+                expect(await lawBreaks(page)).toEqual([]);
+            },
+        );
+    }
+}

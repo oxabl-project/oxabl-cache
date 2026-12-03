@@ -54,9 +54,16 @@ pub const MIGRATED_TABLES: &[&str] = &[
     "access_policies",
     "access_policy_grants",
     "tenant_sign_in",
+    "oidc_audiences",
+    "audience_releases",
+    "consumed_id_tokens",
+    "admin_invites",
     "join_requests",
     "owner_vaults",
     "telemetry",
+    "event_outbox",
+    "event_marks",
+    "webhooks",
 ];
 
 /// Tables a migration leaves to the target: its schema version and its leader epoch.

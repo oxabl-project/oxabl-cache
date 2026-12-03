@@ -1,7 +1,7 @@
 //! Access policies and the tenant's sign-in issuer.
 
 use super::{PgTx, RowExt, args};
-use oxabl_cache_core::domain::oidc::{AccessPolicy, ClaimCondition};
+use oxabl_cache_core::domain::oidc::{AccessPolicy, ClaimCondition, SignIn, default_audience};
 use oxabl_cache_core::domain::scope::{Grant, ScopeSet};
 use oxabl_cache_core::ids::{CacheId, TenantId};
 use oxabl_cache_core::ports::metadata::SignInTx;
@@ -115,13 +115,14 @@ impl SignInTx for PgTx<'_> {
         Ok(changed == 1)
     }
 
-    fn set_sign_in_issuer(&mut self, tenant: &TenantId, issuer: Option<&str>) -> Result<()> {
+    fn set_sign_in(&mut self, tenant: &TenantId, sign_in: Option<&SignIn>) -> Result<()> {
         let tenant = tenant.as_bytes().as_slice();
-        match issuer {
-            Some(issuer) => self.execute(
-                "INSERT INTO tenant_sign_in (tenant_id, issuer) VALUES ($1, $2)
-                 ON CONFLICT (tenant_id) DO UPDATE SET issuer = excluded.issuer",
-                args![tenant, issuer],
+        match sign_in {
+            Some(sign_in) => self.execute(
+                "INSERT INTO tenant_sign_in (tenant_id, issuer, client_id) VALUES ($1, $2, $3)
+                 ON CONFLICT (tenant_id) DO UPDATE
+                 SET issuer = excluded.issuer, client_id = excluded.client_id",
+                args![tenant, sign_in.issuer, sign_in.client_id],
             )?,
             None => self.execute(
                 "DELETE FROM tenant_sign_in WHERE tenant_id = $1",
@@ -131,12 +132,17 @@ impl SignInTx for PgTx<'_> {
         Ok(())
     }
 
-    fn sign_in_issuer(&self, tenant: &TenantId) -> Result<Option<String>> {
+    fn sign_in(&self, tenant: &TenantId) -> Result<Option<SignIn>> {
         self.query_opt(
-            "SELECT issuer FROM tenant_sign_in WHERE tenant_id = $1",
+            "SELECT issuer, client_id FROM tenant_sign_in WHERE tenant_id = $1",
             args![tenant.as_bytes().as_slice()],
         )?
-        .map(|row| row.text(0))
+        .map(|row| {
+            Ok(SignIn {
+                issuer: row.text(0)?,
+                client_id: row.opt_text(1)?.unwrap_or_else(|| default_audience(tenant)),
+            })
+        })
         .transpose()
     }
 }

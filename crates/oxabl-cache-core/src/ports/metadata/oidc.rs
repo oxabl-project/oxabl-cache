@@ -1,6 +1,6 @@
 //! Issuers and workload trust policies.
 
-use crate::domain::oidc::{Issuer, WorkloadPolicy};
+use crate::domain::oidc::{ClaimCondition, Issuer, WorkloadPolicy};
 use crate::error::Result;
 use crate::ids::{PrincipalId, TenantId};
 use crate::ports::metadata::User;
@@ -13,6 +13,14 @@ pub trait OidcTx {
     fn issuer(&self, tenant: &TenantId, url: &str) -> Result<Option<Issuer>>;
     /// The tenant's issuers, ordered by URL.
     fn issuers_of(&self, tenant: &TenantId) -> Result<Vec<Issuer>>;
+    /// Sets or clears the claim the tenant's issuer requires; `false` if it is not
+    /// registered.
+    fn set_required_claim(
+        &mut self,
+        tenant: &TenantId,
+        url: &str,
+        condition: Option<&ClaimCondition>,
+    ) -> Result<bool>;
     /// Deletes an issuer and its policies; `false` if it was not registered.
     fn delete_issuer(&mut self, tenant: &TenantId, url: &str) -> Result<bool>;
     /// Inserts a policy; `false` if the tenant already has a policy of that name.

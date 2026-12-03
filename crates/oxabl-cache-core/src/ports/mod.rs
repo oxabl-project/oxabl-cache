@@ -8,7 +8,7 @@ pub mod object_store;
 pub mod pack_assembler;
 
 pub use clock::{Clock, SystemClock};
-pub use identity::{IdentityVerifier, VerifiedIdentity};
+pub use identity::{IdentityVerifier, IssuerOrigins, VerifiedIdentity};
 pub use metadata::{MetaTx, MetadataStore, TxScope};
 pub use object_store::{
     ObjectHead, ObjectInfo, ObjectKey, ObjectStore, SignedUrl, StoreCapabilities,

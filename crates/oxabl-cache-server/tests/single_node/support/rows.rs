@@ -13,7 +13,8 @@ pub fn blob(bytes: &[u8]) -> String {
     }
 }
 
-fn postgres_url(server: &Server) -> String {
+/// The Postgres URL of the server's configuration.
+pub fn postgres_url(server: &Server) -> String {
     std::fs::read_to_string(server.dir.join("server.toml"))
         .expect("configuration")
         .lines()

@@ -46,8 +46,9 @@
             # Must match the `wasm-bindgen` version that Cargo.toml pins.
             pkgs.wasm-bindgen-cli
           ];
-          # The browser tests of `web/` drive this Chromium instead of a downloaded one.
+          # The browser tests of `web/` and `app/` drive this Chromium instead of a downloaded one.
           OXABL_WEB_CHROMIUM = "${pkgs.chromium}/bin/chromium";
+          OXABL_APP_CHROMIUM = "${pkgs.chromium}/bin/chromium";
         };
       });
     };

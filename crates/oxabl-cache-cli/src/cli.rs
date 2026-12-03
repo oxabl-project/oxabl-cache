@@ -94,6 +94,7 @@ pub enum Command {
     /// Ask to join this cache: sign in through the browser and file a request for this device.
     Join(JoinArgs),
     /// Verify pending join requests and add the devices a rule admits; needs an owner identity.
+    /// A request must carry the audience `[login] client_id` pins (default `oxabl-cache:<tenant>`).
     Approve(ApproveArgs),
     /// Log in with a device code and store a session.
     Login(LoginArgs),
@@ -148,6 +149,9 @@ pub struct InitArgs {
     /// The owner's label in the roster.
     #[arg(long)]
     pub label: String,
+    /// The client id the owner's ID token was minted for, when it is not `oxabl-cache:<tenant>`.
+    #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
+    pub client_id: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -255,7 +259,9 @@ pub enum OwnerCommand {
         purge: bool,
     },
     /// Keep this owner identity in an owner vault on the server, under a new passphrase that is
-    /// shown once, so the dashboard can approve joins with it.
+    /// shown once, so the dashboard can approve joins with it. The vault pins the `[login]`
+    /// issuer and client id of `.oxabl/cache.toml`; run it again after the client id changes
+    /// there, to re-pin.
     Vault,
 }
 
@@ -264,7 +270,9 @@ pub struct JoinArgs {
     /// The identity provider's issuer URL; default: `[login] issuer` of `.oxabl/cache.toml`.
     #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER")]
     pub issuer: Option<String>,
-    /// The client id at the issuer; default: `[login] client_id`, else `oxabl-cache:<tenant>`.
+    /// The client id at the issuer, which the ID token's audience must match; default:
+    /// `[login] client_id`, else the one the server names for the issuer, else
+    /// `oxabl-cache:<tenant>`.
     #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
     pub client_id: Option<String>,
 }
@@ -303,7 +311,8 @@ pub struct LoginArgs {
     #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER")]
     pub issuer: Option<String>,
     /// The client id registered with the issuer for the device grant; default:
-    /// `[login] client_id` of `.oxabl/cache.toml`, else `oxabl-cache:<tenant>`.
+    /// `[login] client_id` of `.oxabl/cache.toml`, else the one the server names for the issuer,
+    /// else `oxabl-cache:<tenant>`.
     #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
     pub client_id: Option<String>,
 }

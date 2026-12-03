@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "bad_request",
+      "message": "truncated input",
+      "request_id": "1hgv4mgexzprqem5a4tqpt0t35",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/caches/c_1xj5c3jtx4p3p5bbc9b91pfreh/roster",
+  "status": 400
+}

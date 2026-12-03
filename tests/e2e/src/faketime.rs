@@ -28,6 +28,30 @@ pub fn environment(spec: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Environment variables that run a program under the offset written in `file` (such as
+/// `+0` or `+15d`), read again at every clock call so a test can move the clock while the
+/// program runs. Monotonic clocks stay real, so timers keep their pace.
+pub fn adjustable(file: &std::path::Path) -> Vec<(String, String)> {
+    vec![
+        ("LD_PRELOAD".to_owned(), library().display().to_string()),
+        (
+            "FAKETIME_TIMESTAMP_FILE".to_owned(),
+            file.display().to_string(),
+        ),
+        ("FAKETIME_NO_CACHE".to_owned(), "1".to_owned()),
+        ("FAKETIME_DONT_FAKE_MONOTONIC".to_owned(), "1".to_owned()),
+    ]
+}
+
+/// Writes `offset` (such as `+0` or `+15d`) to the file of [`adjustable`] in one step.
+/// libfaketime reads the file at every clock call and ends the program when it reads a
+/// partial time, so the text goes to a sibling file that is then renamed into place.
+pub fn set_offset(file: &std::path::Path, offset: &str) {
+    let staged = file.with_extension("next");
+    std::fs::write(&staged, offset).expect("clock offset");
+    std::fs::rename(&staged, file).expect("clock offset in place");
+}
+
 /// The multi-threaded libfaketime library next to the `faketime` binary on `PATH`.
 pub fn library() -> PathBuf {
     let path = std::env::var_os("PATH").unwrap_or_default();
