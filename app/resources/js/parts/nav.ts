@@ -6,16 +6,20 @@ export interface NavLink {
 }
 
 /**
- * What the primary navigation offers: the caches to a member who holds a cache session, the account
- * page to an account of the hosted service, and no links to a guest.
+ * What the primary navigation offers: the caches to a member who holds a cache session here, and
+ * to an account of the hosted service its organizations and its account page. A guest gets no
+ * link. `base` is where the member's pages are: empty self-hosted, `/orgs/{id}` in an
+ * organization.
  */
-export function navLinks(signedIn: boolean, account = false): readonly NavLink[] {
+export function navLinks(signedIn: boolean, account = false, base = ''): readonly NavLink[] {
     return [
-        ...(signedIn ? [{ href: '/caches', label: 'caches' }] : []),
+        ...(account ? [{ href: '/orgs', label: 'organizations' }] : []),
+        ...(signedIn ? [{ href: `${base}/caches`, label: 'caches' }] : []),
         ...(account ? [{ href: '/account', label: 'account' }] : []),
     ];
 }
 
-export function signOut(): void {
-    router.delete('/session');
+/** Signs out of the cache session of this place only. */
+export function signOut(base = ''): void {
+    router.delete(`${base}/session`);
 }

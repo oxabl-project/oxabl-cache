@@ -7,6 +7,12 @@ import { fail, ok, type Result, type SignInError } from './result';
 export const CALLBACK_PATH = '/sign-in/callback';
 export const PROOF_TOKEN_PATH = '/settings/sign-in/proof/token';
 
+/**
+ * The paths below are a place's: `base` is empty in a self-hosted install and `/orgs/{id}` in an
+ * organization of the hosted service, whose identity provider sends the browser back to its own
+ * callback address.
+ */
+
 /** Where sign-in runs and where it keeps its half of the state. */
 export interface SignInEnv {
     readonly origin: string;
@@ -18,24 +24,40 @@ interface Start {
     readonly path: string;
     readonly body: Readonly<Record<string, unknown>>;
     readonly finishPath: FinishPath;
+    /** The place's callback address, which the identity provider sends the browser back to. */
+    readonly callbackPath: string;
     readonly prompt?: 'login';
 }
 
 /** Starts a member's sign-in with the tenant's identity provider. */
-export function beginSignIn(tenant: string | null, env: SignInEnv): Promise<Result<string, SignInError>> {
-    return begin({ path: '/sign-in/start', body: tenant === null ? {} : { tenant }, finishPath: CALLBACK_PATH }, env);
+export function beginSignIn(tenant: string | null, env: SignInEnv, base = ''): Promise<Result<string, SignInError>> {
+    return begin(
+        {
+            path: `${base}/sign-in/start`,
+            body: tenant === null ? {} : { tenant },
+            finishPath: `${base}${CALLBACK_PATH}`,
+            callbackPath: `${base}${CALLBACK_PATH}`,
+        },
+        env,
+    );
 }
 
 /**
  * Starts a tenant admin's check of a new issuer and client id: a sign-in with them that asks the
  * person to sign in again, whose ID token proves the pair and never becomes a session.
  */
-export function beginProof(issuer: string, clientId: string, env: SignInEnv): Promise<Result<string, SignInError>> {
+export function beginProof(
+    issuer: string,
+    clientId: string,
+    env: SignInEnv,
+    base = '',
+): Promise<Result<string, SignInError>> {
     return begin(
         {
-            path: '/settings/sign-in/proof',
+            path: `${base}/settings/sign-in/proof`,
             body: { issuer, client_id: clientId },
-            finishPath: PROOF_TOKEN_PATH,
+            finishPath: `${base}${PROOF_TOKEN_PATH}`,
+            callbackPath: `${base}${CALLBACK_PATH}`,
             prompt: 'login',
         },
         env,
@@ -64,7 +86,7 @@ async function begin(start: Start, env: SignInEnv): Promise<Result<string, SignI
         return discovery;
     }
     const verifier = newVerifier();
-    const redirectUri = new URL(CALLBACK_PATH, env.origin).toString();
+    const redirectUri = new URL(start.callbackPath, env.origin).toString();
     savePendingSignIn(env.storage, {
         verifier,
         tokenEndpoint: discovery.value.tokenEndpoint,

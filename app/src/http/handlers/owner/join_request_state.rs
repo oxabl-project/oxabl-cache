@@ -9,6 +9,13 @@ use crate::cache::{CacheClient, JoinDecision, JoinRequestId};
 use crate::http::handlers::owner::{cache_of, for_worker, message, relay};
 use crate::http::member::Member;
 
+/// The route's parameters by name, since an organization's address has one more before them.
+#[derive(serde::Deserialize)]
+pub struct JoinRequestAddress {
+    cache: String,
+    id: String,
+}
+
 #[laravel::input]
 #[validate(anyone)]
 pub struct Decision {
@@ -19,7 +26,7 @@ pub struct Decision {
 pub async fn store(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
-    Params((address, id)): Params<(String, String)>,
+    Params(JoinRequestAddress { cache: address, id }): Params<JoinRequestAddress>,
     input: ValidRequest<Decision>,
 ) -> laravel::Result<Response> {
     if let Some(refusal) = for_worker(input.request()) {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { usePlace } from '../parts/organization';
 import { CALLBACK_PATH, finishSignIn, PROOF_TOKEN_PATH } from '../sign-in/flow';
 import { pendingFinishPath } from '../sign-in/pending';
 
@@ -11,15 +12,18 @@ interface Props {
  * for a tenant admin's check of a new pair, for a proof of the pair.
  */
 export default function SignInCallback({ tenant }: Props) {
+    const { base } = usePlace();
     const [failure, setFailure] = useState<string | null>(null);
     const [proof] = useState(() =>
-        typeof window === 'undefined' ? false : pendingFinishPath(window.sessionStorage) === PROOF_TOKEN_PATH,
+        typeof window === 'undefined'
+            ? false
+            : pendingFinishPath(window.sessionStorage) === `${base}${PROOF_TOKEN_PATH}`,
     );
 
     useEffect(() => {
         const query = new URLSearchParams(window.location.search);
         // The code and state leave the address bar and the history at once.
-        window.history.replaceState(window.history.state, '', CALLBACK_PATH);
+        window.history.replaceState(window.history.state, '', `${base}${CALLBACK_PATH}`);
         void finishSignIn(query, { origin: window.location.origin, storage: window.sessionStorage }).then(
             (finished) => {
                 if (finished.ok) {
@@ -29,13 +33,13 @@ export default function SignInCallback({ tenant }: Props) {
                 }
             },
         );
-    }, []);
+    }, [base]);
 
     const again = proof
-        ? '/settings/sign-in'
+        ? `${base}/settings/sign-in`
         : tenant === null
-          ? '/sign-in'
-          : `/sign-in?tenant=${encodeURIComponent(tenant)}`;
+          ? `${base}/sign-in`
+          : `${base}/sign-in?tenant=${encodeURIComponent(tenant)}`;
 
     return (
         <div className="flex max-w-2xl flex-col gap-6">

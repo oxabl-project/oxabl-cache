@@ -8,7 +8,7 @@ use laravel::validation::ValidRequest;
 use serde_json::json;
 
 use crate::cache::{CacheClient, ROSTER_BYTES_MAX};
-use crate::http::handlers::owner::{base64, bytes_of, cache_of, for_worker, message, relay};
+use crate::http::handlers::owner::{CacheAddress, base64, bytes_of, cache_of, for_worker, message, relay};
 use crate::http::member::Member;
 
 #[laravel::input]
@@ -22,7 +22,7 @@ pub struct NextRoster {
 pub async fn show(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
-    Params(address): Params<String>,
+    Params(CacheAddress { cache: address }): Params<CacheAddress>,
     request: Request,
 ) -> laravel::Result<Response> {
     if let Some(refusal) = for_worker(&request) {
@@ -39,7 +39,7 @@ pub async fn show(
 pub async fn update(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
-    Params(address): Params<String>,
+    Params(CacheAddress { cache: address }): Params<CacheAddress>,
     input: ValidRequest<NextRoster>,
 ) -> laravel::Result<Response> {
     if let Some(refusal) = for_worker(input.request()) {

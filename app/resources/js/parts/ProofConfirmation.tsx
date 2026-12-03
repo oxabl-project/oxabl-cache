@@ -1,19 +1,21 @@
 import { router } from '@inertiajs/react';
 import { Button } from '@ui-sdk/react/button';
 import { useState } from 'react';
-import { SETTINGS_PATH, type WaitingProof } from './settings';
+import { usePlace } from './organization';
+import { settingsPath, type WaitingProof } from './settings';
 
 /** The identity a check of a new pair signed in as, for the admin to confirm before the pair is set. */
 export default function ProofConfirmation({ proof }: { proof: WaitingProof }) {
+    const { base } = usePlace();
     const [busy, setBusy] = useState(false);
     const options = { onFinish: () => setBusy(false) };
     const confirm = (): void => {
         setBusy(true);
-        router.put(SETTINGS_PATH, {}, options);
+        router.put(settingsPath(base), {}, options);
     };
     const cancel = (): void => {
         setBusy(true);
-        router.delete(`${SETTINGS_PATH}/proof`, options);
+        router.delete(`${settingsPath(base)}/proof`, options);
     };
 
     return (

@@ -1,14 +1,23 @@
+import { isPlaceBase } from '../place';
 import { objectOf, parseJson, stringField } from './decode';
 import { PENDING_SIGN_IN_AGE_SECONDS_MAX } from './limits';
 
 const PENDING_KEY = 'oxabl-cache.sign-in';
 
-/** Where the browser takes the ID token: a sign-in starts a session, a check proves a new pair. */
+/**
+ * Where the browser takes the ID token: a sign-in starts a session, a check proves a new pair.
+ * Each is a place's: at the root, or under an organization (`/orgs/{id}`).
+ */
 export const FINISH_PATHS = ['/sign-in/callback', '/settings/sign-in/proof/token'] as const;
-export type FinishPath = (typeof FINISH_PATHS)[number];
+export type FinishPath = string;
 
-function finishPathOf(value: unknown): FinishPath | null {
-    return FINISH_PATHS.find((path) => path === value) ?? null;
+/** `value` when it is one of the finish paths of a place, else `null`. */
+export function finishPathOf(value: unknown): FinishPath | null {
+    if (typeof value !== 'string') {
+        return null;
+    }
+    const suffix = FINISH_PATHS.find((path) => value.endsWith(path));
+    return suffix !== undefined && isPlaceBase(value.slice(0, value.length - suffix.length)) ? value : null;
 }
 
 /**

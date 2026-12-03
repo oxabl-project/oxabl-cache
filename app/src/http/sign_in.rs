@@ -8,6 +8,7 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{Issuer, LoginConfig, TenantId};
+use crate::http::member::Place;
 use crate::http::middleware::PageConnectSrc;
 
 /// The session key of the pending sign-in.
@@ -37,19 +38,25 @@ pub struct Pending {
     pub connect_src: Vec<String>,
     /// Unix seconds.
     pub expires_at: i64,
+    /// The organization whose cache session it starts, in the hosted service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
 }
 
 impl Pending {
-    /// Takes the pending sign-in out of the session, or `None` when there is none or it is too old.
-    pub fn take(session: &Session) -> Option<Self> {
+    /// Takes the pending sign-in out of the session, or `None` when there is none, it is too old,
+    /// or it was started for another place.
+    pub fn take(session: &Session, place: &Place) -> Option<Self> {
         let pending = session.pull::<Self>(PENDING)?;
 
-        (pending.expires_at > now()).then_some(pending)
+        (pending.expires_at > now() && pending.organization.as_deref() == place.organization()).then_some(pending)
     }
 
-    /// The pending sign-in, left in place, for the callback page's policy.
-    pub fn peek(session: &Session) -> Option<Self> {
-        session.get::<Self>(PENDING)
+    /// The pending sign-in of `place`, left in place, for the callback page's policy.
+    pub fn peek(session: &Session, place: &Place) -> Option<Self> {
+        session
+            .get::<Self>(PENDING)
+            .filter(|pending| pending.organization.as_deref() == place.organization())
     }
 }
 
@@ -65,17 +72,22 @@ pub struct PendingProof {
     pub connect_src: Vec<String>,
     /// Unix seconds.
     pub expires_at: i64,
+    /// The organization whose tenant the pair is for, in the hosted service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
 }
 
 impl PendingProof {
-    pub fn take(session: &Session) -> Option<Self> {
+    pub fn take(session: &Session, place: &Place) -> Option<Self> {
         let pending = session.pull::<Self>(PENDING_PROOF)?;
 
-        (pending.expires_at > now()).then_some(pending)
+        (pending.expires_at > now() && pending.organization.as_deref() == place.organization()).then_some(pending)
     }
 
-    pub fn peek(session: &Session) -> Option<Self> {
-        session.get::<Self>(PENDING_PROOF)
+    pub fn peek(session: &Session, place: &Place) -> Option<Self> {
+        session
+            .get::<Self>(PENDING_PROOF)
+            .filter(|pending| pending.organization.as_deref() == place.organization())
     }
 }
 
@@ -98,6 +110,9 @@ pub struct Proof {
     pub identity: Identity,
     /// Unix seconds; the server refuses a proof older than ten minutes anyway.
     pub expires_at: i64,
+    /// The organization whose tenant the pair is for, in the hosted service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
 }
 
 impl std::fmt::Debug for Proof {
@@ -107,21 +122,25 @@ impl std::fmt::Debug for Proof {
             .field("issuer", &self.issuer)
             .field("client_id", &self.client_id)
             .field("identity", &self.identity)
+            .field("organization", &self.organization)
             .finish_non_exhaustive()
     }
 }
 
 impl Proof {
-    /// Takes the proof out of the session, or `None` when there is none or it is too old.
-    pub fn take(session: &Session) -> Option<Self> {
+    /// Takes the proof out of the session, or `None` when there is none, it is too old, or it was
+    /// made for another place.
+    pub fn take(session: &Session, place: &Place) -> Option<Self> {
         let proof = session.pull::<Self>(PROOF)?;
 
-        (proof.expires_at > now()).then_some(proof)
+        (proof.expires_at > now() && proof.organization.as_deref() == place.organization()).then_some(proof)
     }
 
-    /// The proof, left in place, for the confirmation page.
-    pub fn peek(session: &Session) -> Option<Self> {
-        session.get::<Self>(PROOF).filter(|proof| proof.expires_at > now())
+    /// The proof of `place`, left in place, for the confirmation page.
+    pub fn peek(session: &Session, place: &Place) -> Option<Self> {
+        session
+            .get::<Self>(PROOF)
+            .filter(|proof| proof.expires_at > now() && proof.organization.as_deref() == place.organization())
     }
 }
 

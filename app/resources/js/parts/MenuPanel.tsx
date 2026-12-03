@@ -8,11 +8,12 @@ interface Props {
     className?: string;
     links: readonly NavLink[];
     signedIn: boolean;
+    base: string;
 }
 
 // The panel is never hidden by a media query: `display: none` on an open dialog does not close it,
 // and the reader would be trapped by an invisible panel. The width backstop is `useMenuPanel`.
-export default function MenuPanel({ className, links, signedIn }: Props) {
+export default function MenuPanel({ className, links, signedIn, base }: Props) {
     const [open, setOpen] = useMenuPanel();
 
     return (
@@ -36,7 +37,7 @@ export default function MenuPanel({ className, links, signedIn }: Props) {
                             </DialogClose>
                         ))}
                         {signedIn && (
-                            <DialogClose data-menu-row onClick={signOut}>
+                            <DialogClose data-menu-row onClick={() => signOut(base)}>
                                 sign out
                             </DialogClose>
                         )}

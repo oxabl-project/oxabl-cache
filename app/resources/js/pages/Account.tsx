@@ -1,7 +1,8 @@
-import { Form, router } from '@inertiajs/react';
+import { Form, Link, router } from '@inertiajs/react';
 import { Button } from '@ui-sdk/react/button';
 import { useState } from 'react';
 import { AccountNotices, SubmitButton, TextField } from '../parts/AccountForm';
+import OrganizationList, { type OrganizationRow } from '../parts/OrganizationList';
 import Panel from '../parts/Panel';
 
 interface Props {
@@ -9,10 +10,11 @@ interface Props {
     providers: { id: string; label: string; linked: boolean; offered: boolean }[];
     /** Whether a confirmation of the last ten minutes covers linking and unlinking now. */
     recently_confirmed: boolean;
+    organizations: OrganizationRow[];
 }
 
 /** The account: its name and email, its password, and the providers it logs in with. */
-export default function Account({ account, providers, recently_confirmed }: Props) {
+export default function Account({ account, providers, recently_confirmed, organizations }: Props) {
     return (
         <div className="flex max-w-3xl flex-col gap-8">
             <div className="flex flex-wrap items-center justify-between gap-4">
@@ -44,6 +46,12 @@ export default function Account({ account, providers, recently_confirmed }: Prop
             </Panel>
             <Panel id="providers" title="Log in with">
                 <ProviderList providers={providers} recentlyConfirmed={recently_confirmed} />
+            </Panel>
+            <Panel id="organizations" title="Organizations">
+                <OrganizationList organizations={organizations} />
+                <p>
+                    <Link href="/orgs/create">New organization</Link>
+                </p>
             </Panel>
         </div>
     );

@@ -36,3 +36,9 @@ export function formatRelative(seconds: number, nowSeconds: number): string {
     }
     return delta >= 0 ? 'in under a minute' : 'under a minute ago';
 }
+
+/** `2026-11-30 12:00 UTC` for a time the app sent as text (RFC 3339); the text itself when it is not one. */
+export function formatTimestamp(text: string): string {
+    const millis = Date.parse(text);
+    return Number.isNaN(millis) ? text : formatInstant(Math.floor(millis / 1000));
+}

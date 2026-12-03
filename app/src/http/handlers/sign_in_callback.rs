@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::cache::{CacheClient, Error};
 use crate::http::handlers::sign_in::refusal;
-use crate::http::member::Member;
+use crate::http::member::{Member, Place};
 use crate::http::sign_in::{
     ID_TOKEN_CHARS_MAX, Pending, PendingProof, nonce_claim, origins, same_secret, with_connect_src,
 };
@@ -22,9 +22,9 @@ const ALREADY_EXPIRED: &str = "The cache server issued a session that has alread
 /// The page the identity provider redirects to, for a sign-in and for a tenant admin's proof of a
 /// new pair alike, since the provider knows one redirect address. It may reach the identity
 /// providers of the sign-in and the proof in progress; the session is left as it is.
-pub async fn show(session: Session) -> Response {
-    let pending = Pending::peek(&session);
-    let proof = PendingProof::peek(&session);
+pub async fn show(place: Place, session: Session) -> Response {
+    let pending = Pending::peek(&session, &place);
+    let proof = PendingProof::peek(&session, &place);
     let mut reachable: Vec<String> = Vec::new();
     if let Some(pending) = &pending {
         reachable.push(pending.issuer.clone());
@@ -33,7 +33,10 @@ pub async fn show(session: Session) -> Response {
     if let Some(proof) = proof {
         reachable.extend(proof.connect_src);
     }
-    let tenant = pending.and_then(|pending| pending.tenant_in_address);
+    // An organization's sign-in starts again from its own address, which names no tenant.
+    let tenant = pending
+        .and_then(|pending| pending.tenant_in_address)
+        .filter(|_| place == Place::Root);
     let page = inertia::render("SignInCallback", props! { tenant => tenant });
 
     with_connect_src(Response::new(page), origins(reachable.iter().map(String::as_str)))
@@ -48,16 +51,24 @@ pub struct Callback {
     pub id_token: String,
 }
 
-/// Finishes the sign-in once: the pending sign-in leaves the session before any check.
+/// Finishes the sign-in once: the pending sign-in leaves the session before any check. A sign-in
+/// started for one organization finishes only at that organization's address, and only while
+/// the tenant it started with is still the organization's.
 pub async fn store(
+    place: Place,
     session: Session,
     client: Inject<CacheClient>,
     Valid(input): Valid<Callback>,
 ) -> laravel::Result<Response> {
     debug_assert!(input.id_token.len() <= ID_TOKEN_CHARS_MAX);
-    let Some(pending) = Pending::take(&session) else {
+    let Some(pending) = Pending::take(&session, &place) else {
         return Ok(refusal(StatusCode::BAD_REQUEST, NOT_IN_PROGRESS));
     };
+    if let Place::Organization(org) = &place
+        && org.tenant.as_ref() != Some(&pending.tenant)
+    {
+        return Ok(refusal(StatusCode::BAD_REQUEST, NOT_IN_PROGRESS));
+    }
     if !same_secret(&input.state, &pending.state) {
         return Ok(refusal(StatusCode::BAD_REQUEST, WRONG_STATE));
     }
@@ -84,11 +95,12 @@ pub async fn store(
 
     Member::start(
         &session,
+        &place,
         &exchanged.token,
         pending.tenant,
         pending.tenant_in_address,
         expires_at,
     )?;
 
-    Ok(Json(json!({ "location": "/caches" })).into_response())
+    Ok(Json(json!({ "location": place.path("/caches") })).into_response())
 }

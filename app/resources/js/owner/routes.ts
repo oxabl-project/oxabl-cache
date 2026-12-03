@@ -93,8 +93,9 @@ function stored(body: Readonly<Record<string, unknown>> | null, field: string): 
 export class OwnerRoutes {
     private readonly base: string;
 
-    constructor(cache: string) {
-        this.base = `/caches/${encodeURIComponent(cache)}/owner`;
+    /** `place` is where the member's pages are: empty self-hosted, `/orgs/{id}` in an organization. */
+    constructor(cache: string, place = '') {
+        this.base = `${place}/caches/${encodeURIComponent(cache)}/owner`;
     }
 
     async vault(): Promise<Answer<Stored>> {

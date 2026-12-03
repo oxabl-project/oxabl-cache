@@ -18,12 +18,12 @@ const NO_SUBJECT: &str = "The ID token names no subject. It was refused.";
 
 /// Takes the proof once: the pending check leaves the session before any test.
 pub async fn store(
-    Authenticated(_member): Authenticated<Member>,
+    Authenticated(member): Authenticated<Member>,
     session: Session,
     Valid(input): Valid<Callback>,
 ) -> laravel::Result<Response> {
     debug_assert!(input.id_token.len() <= ID_TOKEN_CHARS_MAX);
-    let Some(pending) = PendingProof::take(&session) else {
+    let Some(pending) = PendingProof::take(&session, &member.place) else {
         return Ok(refusal(StatusCode::BAD_REQUEST, NOT_IN_PROGRESS));
     };
     if !same_secret(&input.state, &pending.state) {
@@ -44,8 +44,9 @@ pub async fn store(
             id_token: input.id_token,
             identity,
             expires_at: pending.expires_at,
+            organization: pending.organization,
         },
     );
 
-    Ok(Json(json!({ "location": SETTINGS_PATH })).into_response())
+    Ok(Json(json!({ "location": member.place.path(SETTINGS_PATH) })).into_response())
 }

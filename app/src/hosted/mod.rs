@@ -1,8 +1,9 @@
 //! The hosted service. Nothing here exists unless `HOSTED=true` (`AppMode::hosted`): the session
-//! guard, the account pages, their routes and their marks are registered only then, so a
-//! self-hosted install answers each path with the 404 fallback.
+//! guard, the account and organization pages, their routes and their marks are registered only
+//! then, so a self-hosted install answers each path with the 404 fallback.
 
 pub mod accounts;
+pub mod organizations;
 mod routes;
 
 use laravel::auth::{__PageKind, AuthConfig};
