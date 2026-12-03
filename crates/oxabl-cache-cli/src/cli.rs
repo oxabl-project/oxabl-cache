@@ -86,6 +86,15 @@ pub enum Command {
     /// Create, list and revoke the tenant's API tokens; needs a tenant:admin token.
     #[command(subcommand)]
     Token(TokenCommand),
+    /// Administer the tenant: issuers, sign-in, access policies, and reads of its users,
+    /// grants and policies. Needs a tenant:admin credential; a member is refused.
+    Tenant(TenantArgs),
+    /// List this cache's join requests; approving them is `approve`. Needs cache:admin.
+    #[command(subcommand)]
+    JoinRequests(JoinRequestsCommand),
+    /// Print the `.oxabl/cache.toml` that pins a cache, as the server describes it: owner keys,
+    /// roster version and `[login]` with its client id. Needs a tenant:admin credential.
+    CacheToml(CacheTomlArgs),
     /// Set up a system that is not a person, as one step.
     #[command(subcommand)]
     Onboard(OnboardCommand),
@@ -361,4 +370,164 @@ pub struct PutArgs {
     /// `<artifact path>=<file on disk>`; repeat for each file of the set.
     #[arg(long = "file", value_name = "ARTIFACT=PATH", required = true)]
     pub files: Vec<String>,
+}
+
+#[derive(Args)]
+pub struct TargetArgs {
+    /// A file holding a tenant:admin token; default: the credential every command uses
+    /// (`--token-file`, OXABL_CACHE_TOKEN, else the stored login session).
+    #[arg(long, global = true, value_name = "PATH")]
+    pub admin_token_file: Option<PathBuf>,
+    /// The cache server URL; default: the repository's `.oxabl/cache.toml`. With `--tenant`,
+    /// no repository is needed.
+    #[arg(long, global = true, env = "OXABL_CACHE_SERVER")]
+    pub server: Option<String>,
+    /// The tenant id, t_…; default: the repository's `.oxabl/cache.toml`.
+    #[arg(long, global = true)]
+    pub tenant: Option<String>,
+}
+
+#[derive(Args)]
+pub struct TenantArgs {
+    #[command(flatten)]
+    pub target: TargetArgs,
+    #[command(subcommand)]
+    pub command: TenantCommand,
+}
+
+#[derive(Subcommand)]
+pub enum TenantCommand {
+    /// The issuers whose ID tokens the tenant accepts.
+    #[command(subcommand)]
+    Issuer(IssuerCommand),
+    /// The issuer and client id the tenant's people sign in with.
+    #[command(subcommand)]
+    SignIn(SignInCommand),
+    /// Which claim value signs a person in, and what they get.
+    #[command(subcommand)]
+    AccessPolicy(AccessPolicyCommand),
+    /// List the tenant's users.
+    Users,
+    /// List the grants of the tenant's principals.
+    Grants,
+    /// List the workload trust policies of CI systems.
+    Policies,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ShapeArg {
+    Github,
+    Gitlab,
+    Custom,
+}
+
+#[derive(Subcommand)]
+pub enum IssuerCommand {
+    /// List the registered issuers, with the audiences and required claim of each.
+    List,
+    /// Register an issuer after the server vetted it; the identical registration again is a
+    /// no-op.
+    Add {
+        /// The issuer URL, https.
+        issuer: String,
+        /// How CI tokens name a repository; default: custom.
+        #[arg(long, value_enum)]
+        shape: Option<ShapeArg>,
+        /// An immutable claim of a custom issuer, such as `sub`; repeatable.
+        #[arg(long = "id-claim", value_name = "CLAIM")]
+        id_claims: Vec<String>,
+        /// Restrict the issuer to one organization, as `<claim>=<value>`, such as
+        /// `hd=example.com` for Google. A shared issuer (Google, GitLab.com, GitHub Actions,
+        /// the Entra ID consumer tenant) is refused without it.
+        #[arg(long, value_name = "CLAIM=VALUE")]
+        required_claim: Option<String>,
+    },
+    /// Remove an issuer; this revokes the sessions opened through it.
+    Remove { issuer: String },
+}
+
+#[derive(Subcommand)]
+pub enum SignInCommand {
+    /// Show the sign-in issuer and client id, or that there is none.
+    Show,
+    /// Set the sign-in pair. It needs a fresh ID token for the pair as proof: by default the
+    /// command signs you in at the issuer with a device code and uses that token.
+    Set(SignInSetArgs),
+    /// Clear the sign-in and release its client id.
+    Clear,
+}
+
+#[derive(Args)]
+pub struct SignInSetArgs {
+    /// The identity provider's issuer URL; default: the tenant's current sign-in issuer.
+    #[arg(long)]
+    pub issuer: Option<String>,
+    /// The client id of the tenant's registration at the issuer.
+    #[arg(long)]
+    pub client_id: String,
+    /// A file holding an ID token of the issuer for the client id, at most 10 minutes old,
+    /// instead of a device sign-in.
+    #[arg(long, value_name = "PATH")]
+    pub id_token_file: Option<PathBuf>,
+    /// Set the issuer's required claim, as `<claim>=<value>`; the proof must carry the value.
+    #[arg(long, value_name = "CLAIM=VALUE", conflicts_with = "no_required_claim")]
+    pub required_claim: Option<String>,
+    /// Remove the issuer's required claim; the server refuses it on a shared issuer. Without
+    /// this and `--required-claim`, the stored claim stays and the proof must carry it.
+    #[arg(long)]
+    pub no_required_claim: bool,
+}
+
+#[derive(Subcommand)]
+pub enum AccessPolicyCommand {
+    /// List the access policies; the server never shows their values.
+    List,
+    /// Create an access policy; the identical one again is a no-op.
+    Add {
+        /// The policy's name.
+        name: String,
+        /// The registered issuer whose tokens it reads; default: the sign-in issuer.
+        #[arg(long)]
+        issuer: Option<String>,
+        /// The claim and value that admit a person, as `<claim>=<value>`, such as
+        /// `groups=/oxabl-readers`.
+        #[arg(long, value_name = "CLAIM=VALUE")]
+        claim: String,
+        /// The caches it grants access to, c_…; repeatable; default: this repository's cache.
+        #[arg(long)]
+        cache: Vec<String>,
+        /// read, write:personal or both, separated by commas.
+        #[arg(long, value_delimiter = ',', required = true)]
+        scopes: Vec<String>,
+    },
+    /// Delete an access policy; sessions it granted run to their end.
+    Remove { name: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum JoinStateArg {
+    Pending,
+    Approved,
+    Rejected,
+}
+
+#[derive(Subcommand)]
+pub enum JoinRequestsCommand {
+    /// List the requests of the last 14 days, oldest first; none of it is verified.
+    List {
+        #[arg(long, value_enum, default_value = "pending")]
+        state: JoinStateArg,
+    },
+}
+
+#[derive(Args)]
+pub struct CacheTomlArgs {
+    #[command(flatten)]
+    pub target: TargetArgs,
+    /// The cache id, c_…; default: the repository's cache.
+    #[arg(long)]
+    pub cache: Option<String>,
+    /// The address people's clients reach, an origin; default: the server address.
+    #[arg(long, value_name = "URL")]
+    pub public_url: Option<String>,
 }

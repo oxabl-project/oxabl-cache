@@ -64,6 +64,9 @@ impl From<TenantError> for Failure {
         match error {
             TenantError::Open(open) => open.into(),
             TenantError::Invalid(_) => Self::usage(error),
+            TenantError::RequiredClaimNeeded(message) => {
+                Self::refused(format!("{message}; pass --required-claim <claim>=<value>"))
+            }
             other => Self::refused(other),
         }
     }

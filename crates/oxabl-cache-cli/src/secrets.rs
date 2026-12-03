@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 use crate::failure::Failure;
 
 const MAX_FILE_BYTES: u64 = 4096;
+const MAX_ID_TOKEN_BYTES: u64 = 16 * 1024;
 const PASSPHRASE_VARIABLE: &str = "OXABL_CACHE_IDENTITY_PASSPHRASE";
 
 /// The identity file's passphrase from the environment, if set and not empty.
@@ -26,17 +27,24 @@ pub fn environment_passphrase() -> Option<SecretString> {
 /// The content of a secret file: a regular file of at most 4 KiB that no group or other user
 /// can access.
 pub fn read_secret_file(path: &Path) -> Result<Zeroizing<String>, Failure> {
+    read_secret_file_up_to(path, MAX_FILE_BYTES)
+}
+
+fn read_secret_file_up_to(path: &Path, limit: u64) -> Result<Zeroizing<String>, Failure> {
     let unusable = |why: &str| Failure::usage(format!("{}: {why}", path.display()));
     let file = File::open(path).map_err(|e| unusable(&e.to_string()))?;
     let meta = file.metadata().map_err(|e| unusable(&e.to_string()))?;
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return Err(unusable("not a regular file of at most 4 KiB"));
+    if !meta.is_file() || meta.len() > limit {
+        return Err(unusable(&format!(
+            "not a regular file of at most {} KiB",
+            limit / 1024
+        )));
     }
     if meta.permissions().mode() & 0o077 != 0 {
         return Err(unusable("readable by group or others; chmod 600 it"));
     }
     let mut text = Zeroizing::new(String::new());
-    file.take(MAX_FILE_BYTES)
+    file.take(limit)
         .read_to_string(&mut text)
         .map_err(|_| unusable("not UTF-8 text"))?;
     Ok(text)
@@ -65,6 +73,19 @@ pub fn read_token_file(path: &Path) -> Result<SecretString, Failure> {
     if token.is_empty() || token.contains(char::is_whitespace) {
         return Err(Failure::usage(format!(
             "{}: the file must hold exactly one token",
+            path.display()
+        )));
+    }
+    Ok(SecretString::from(token.to_owned()))
+}
+
+/// An ID token file holds one JWT of at most 16 KiB; a token with many groups is long.
+pub fn read_id_token_file(path: &Path) -> Result<SecretString, Failure> {
+    let text = read_secret_file_up_to(path, MAX_ID_TOKEN_BYTES)?;
+    let token = text.trim();
+    if token.is_empty() || token.contains(char::is_whitespace) {
+        return Err(Failure::usage(format!(
+            "{}: the file must hold exactly one ID token",
             path.display()
         )));
     }

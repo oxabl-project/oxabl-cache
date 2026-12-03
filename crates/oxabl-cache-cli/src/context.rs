@@ -156,6 +156,16 @@ impl Context {
         Ok(config)
     }
 
+    /// The repository's configuration when `--repo` names one or a `.oxabl/cache.toml` is
+    /// found above the current directory, else `None`: for commands that can run before a
+    /// repository pins the cache.
+    pub fn session_config_if_pinned(&self) -> Result<Option<Config>, Failure> {
+        if self.repo.is_none() && self.repo_root().is_err() {
+            return Ok(None);
+        }
+        self.session_config().map(Some)
+    }
+
     /// Like [`Context::config`] without an identity: for commands that only log in or out.
     pub fn session_config(&self) -> Result<Config, Failure> {
         let mut config = Config::from_repo(&self.repo_root()?).map_err(Failure::usage)?;

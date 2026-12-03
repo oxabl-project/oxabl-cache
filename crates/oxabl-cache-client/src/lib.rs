@@ -58,13 +58,14 @@ pub use keyring::{
     stored_token,
 };
 pub use login::{
-    Challenge, DeviceLogin, JoinFiled, LoginError, LoginSession, Logout, join, logout,
+    Challenge, DeviceLogin, JoinFiled, LoginError, LoginSession, Logout, ProofLogin, join, logout,
 };
 pub use me::{Me, VisibleCache, me, round_trip, signed_in};
 pub use mode::Mode;
 pub use owner::{
-    ApprovalPass, ApprovalRule, InitReport, InitRequest, JoinDecision, JoinOutcome, Owner,
-    OwnerError, Published, Purge, StoredVault, init, join_nonce,
+    ApprovalPass, ApprovalRule, InitReport, InitRequest, JoinDecision, JoinOutcome,
+    JoinRequestInfo, JoinRequestState, Owner, OwnerError, Published, Purge, StoredVault, init,
+    join_nonce, list_join_requests,
 };
 pub use oxabl_cache_crypto::{ExposeSecret, SecretString};
 pub use oxabl_cache_format::Role;
@@ -73,4 +74,8 @@ pub use state::default_state_dir;
 pub use stats::Stats;
 pub use status::{Quota, ServerStatus, Status};
 pub use store::{ArtifactFileRef, StoreFailure, StoreOutcome, StoreReport, Uploader};
-pub use tenant::{CreatedToken, NewToken, TenantAdmin, TenantError, TokenGrant, TokenInfo};
+pub use tenant::{
+    AccessPolicyInfo, ClaimChange, CreatedToken, GrantInfo, IssuerInfo, NewAccessPolicy, NewIssuer,
+    NewToken, PolicyInfo, RequiredClaim, SignIn, TenantAdmin, TenantError, TenantTarget,
+    TokenGrant, TokenInfo, UserInfo,
+};
