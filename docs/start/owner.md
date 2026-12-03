@@ -161,6 +161,17 @@ People can join with no hand-off when your identity provider puts them in a grou
 
 A person then runs `oxabl-cache join` in the clone (developer.md). The approver checks each request against the issuer itself and adds the people in the group as readers, in one roster version per pass.
 
+## Hear of join requests and a full cache
+
+A cache administrator can have the server post a signed notice to a URL when someone files a join request or the cache nears its quota:
+
+```sh
+oxabl-cache webhook add https://hooks.example.com/oxabl --events join_request.created,quota.full --secret-out hook.secret
+oxabl-cache webhook list
+```
+
+`add` needs `cache:admin` on the cache. It writes the webhook's secret to `hook.secret` (mode 0600, a new file) and never prints it; the receiver verifies each notice with it (protocol.md, "Customer webhooks"). It prints the full URL once, since the path or query of a receiver's URL often holds a credential: `list` shows only the host, the state and the last status. The URL must be `https` on port 443 and must not name a private address. `webhook enable <id>` re-enables a webhook that failed for three days, and `webhook remove <id>` deletes one.
+
 ## 4. Add a second owner key and keep it offline
 
 One owner key is one point of failure. If you lose it, nobody can change the roster again
