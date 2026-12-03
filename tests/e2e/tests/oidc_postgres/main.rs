@@ -37,5 +37,7 @@ mod sign_in;
 mod ssrf;
 #[path = "../oidc/support.rs"]
 mod support;
+#[path = "../oidc/webhooks.rs"]
+mod webhooks;
 
 mod scenario_list;
