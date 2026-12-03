@@ -90,10 +90,7 @@ where
         condition: Option<&ClaimCondition>,
     ) -> Result<()> {
         if condition.is_none() && is_shared_issuer(issuer, &self.config.shared_issuers) {
-            return Err(Error::bad_request(
-                "a shared issuer needs required_claim: the claim and value that name your \
-                 organization, such as hd for Google or tid for Entra ID",
-            ));
+            return Err(Error::RequiredClaimNeeded);
         }
         Ok(())
     }

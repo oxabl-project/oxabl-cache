@@ -24,6 +24,8 @@ pub struct SignInConfig {
     pub issuer: String,
     /// The client id at the issuer; the audience a sign-in token carries.
     pub client_id: String,
+    /// The name of the claim the issuer requires, never its value.
+    pub required_claim: Option<String>,
 }
 
 /// A sign-in to set, with its proof.
@@ -120,17 +122,23 @@ where
     /// The sign-in settings of an active tenant, for anyone; `NotFound` when the
     /// tenant is unknown, suspended or has no sign-in issuer, alike.
     pub async fn sign_in_config(&self, tenant: TenantId) -> Result<SignInConfig> {
-        let sign_in = self
+        let (sign_in, required_claim) = self
             .meta
             .read(move |tx| {
                 let active = tx
                     .tenant(&tenant)?
                     .is_some_and(|found| found.status == TenantStatus::Active);
-                if active {
-                    tx.sign_in(&tenant)
-                } else {
-                    Ok(None)
+                if !active {
+                    return Ok(None);
                 }
+                let Some(sign_in) = tx.sign_in(&tenant)? else {
+                    return Ok(None);
+                };
+                let required_claim = tx
+                    .issuer(&tenant, &sign_in.issuer)?
+                    .and_then(|issuer| issuer.required_claim)
+                    .map(|condition| condition.claim);
+                Ok(Some((sign_in, required_claim)))
             })
             .await?
             .ok_or(Error::NotFound)?;
@@ -138,6 +146,7 @@ where
             tenant,
             issuer: sign_in.issuer,
             client_id: sign_in.client_id,
+            required_claim,
         })
     }
 }
