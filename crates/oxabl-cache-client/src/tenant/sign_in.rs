@@ -5,7 +5,7 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::issuers::RequiredClaim;
+use super::issuers::{RequiredClaim, claim_name};
 use super::{TenantAdmin, TenantError, parse};
 
 /// The tenant's sign-in pair.
@@ -13,6 +13,9 @@ use super::{TenantAdmin, TenantError, parse};
 pub struct SignIn {
     pub issuer: String,
     pub client_id: String,
+    /// The name of the claim the issuer requires of every token, never its value.
+    #[serde(default, deserialize_with = "claim_name")]
+    pub required_claim: Option<String>,
 }
 
 /// What a sign-in change does to the issuer's required claim.

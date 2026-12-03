@@ -115,7 +115,7 @@ async fn a_proof_from_a_file_sets_the_pair_and_one_that_does_not_match_changes_n
     assert_eq!(done["client_id"], GUID, "{done}");
     assert_eq!(
         shown(&admin),
-        json!({"issuer": env.issuer, "client_id": GUID})
+        json!({"issuer": env.issuer, "client_id": GUID, "required_claim": null})
     );
     let public = env
         .world
@@ -211,7 +211,7 @@ async fn a_device_sign_in_at_the_new_pair_is_the_proof_when_no_file_is_given() {
     );
     assert_eq!(
         shown(&admin),
-        json!({"issuer": env.issuer, "client_id": GUID}),
+        json!({"issuer": env.issuer, "client_id": GUID, "required_claim": null}),
         "the issuer defaulted to the current sign-in's and nothing changed"
     );
 
@@ -287,6 +287,17 @@ async fn the_required_claim_is_kept_set_or_cleared_and_the_proof_carries_what_re
     )
     .ok();
     assert_eq!(required_claim(&admin, &env.issuer), json!({"claim": "hd"}));
+    assert_eq!(
+        shown(&admin)["required_claim"],
+        json!({"claim": "hd"}),
+        "sign-in show names the claim"
+    );
+    let text = admin.text(&["tenant", "sign-in", "show"]).ok();
+    assert!(
+        text.stdout.contains("required claim  hd") && !text.stdout.contains("acme.example"),
+        "the claim is named and its value never shown: {}",
+        text.stdout
+    );
 
     let lacking = run("client-two", env.proof("client-two", 0, json!({})), &[]).exits(1);
     assert!(
@@ -310,6 +321,17 @@ async fn the_required_claim_is_kept_set_or_cleared_and_the_proof_carries_what_re
     )
     .ok();
     assert_eq!(required_claim(&admin, &env.issuer), Value::Null, "cleared");
+    assert_eq!(
+        shown(&admin)["required_claim"],
+        Value::Null,
+        "sign-in show agrees"
+    );
+    let text = admin.text(&["tenant", "sign-in", "show"]).ok();
+    assert!(
+        text.stdout.contains("required claim  none"),
+        "{}",
+        text.stdout
+    );
 
     let both = run(
         "client-four",

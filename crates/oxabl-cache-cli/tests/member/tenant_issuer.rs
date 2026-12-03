@@ -2,7 +2,7 @@
 //! tokens the server accepts, and a shared issuer needs a required claim.
 
 use oxabl_cache_e2e::netns;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::approve::{ADDRESS, Joining, PREFIX};
 
@@ -141,6 +141,36 @@ async fn a_shared_issuer_is_refused_without_a_required_claim_and_accepted_with_o
         ])
         .exits(1);
     assert!(other.stderr.contains("409"), "{}", other.stderr);
+
+    let dummy = admin.secret_file("proof", "not.checked.before-the-claim-rule");
+    let cleared = admin
+        .cli(&[
+            "tenant",
+            "sign-in",
+            "set",
+            "--issuer",
+            SHARED,
+            "--client-id",
+            "client-x",
+            "--id-token-file",
+            &dummy.display().to_string(),
+            "--no-required-claim",
+        ])
+        .exits(1);
+    assert!(
+        cleared.stderr.contains("shared issuer") && cleared.stderr.contains("--required-claim"),
+        "clearing a shared issuer's claim names the flag too: {}",
+        cleared.stderr
+    );
+    let listed = admin.cli(&["tenant", "issuer", "list"]).ok().json();
+    assert_eq!(
+        issuers(&listed)
+            .iter()
+            .find(|(issuer, _)| issuer == SHARED)
+            .map(|(_, claim)| claim.clone()),
+        Some(json!({"claim": "hd"})),
+        "the claim is still there: {listed}"
+    );
 
     let text = admin.text(&["tenant", "issuer", "list"]).ok();
     assert!(

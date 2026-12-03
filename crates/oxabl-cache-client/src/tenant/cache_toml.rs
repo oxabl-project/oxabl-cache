@@ -127,9 +127,10 @@ impl TenantAdmin {
     async fn login_config(&self) -> Result<Option<LoginConfig>, TenantError> {
         let url = format!(
             "{}/v1/auth/login-config?tenant={}",
-            self.server, self.me.tenant
+            self.wire.server, self.me.tenant
         );
         let response = self
+            .wire
             .http
             .get(url)
             .timeout(super::TIMEOUT)

@@ -176,6 +176,6 @@ By default the identity provider must put exactly `oxabl-cache:<tenant id>` in t
 A provider that generates client ids (Entra ID gives a GUID) needs the tenant to name its client id:
 `oxabl-cache tenant sign-in set --issuer <url> --client-id <id>` signs you in at the provider with a device code,
 which proves that the tenant owns the registration, and `--id-token-file` takes a token you fetched instead
-(at most 10 minutes old; the file's mode is 0600). `tenant sign-in show` and `tenant sign-in clear` read and
+(at most 10 minutes old; the file's mode is 0600). `tenant sign-in show` (with the name of the required claim, if any) and `tenant sign-in clear` read and
 remove the pair. The provider needs a public client for the device grant. An owner can then put the issuer and the client id
 in the invite: `oxabl-cache invite --name <codebase> --issuer <url> --client-id <id>`.

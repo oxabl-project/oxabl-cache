@@ -56,12 +56,22 @@ async fn put_sign_in(
     env.admin("PUT", "/v1/tenant/sign-in", Some(&body)).await
 }
 
-async fn sign_in_issuer(env: &Env) -> Value {
+/// The stable code of a refusal that has one.
+fn reason(reply: &Reply) -> Value {
+    reply.json()["error"]["reason"].clone()
+}
+
+async fn sign_in_answer(env: &Env) -> Reply {
     let found = env.admin("GET", "/v1/tenant/sign-in", None).await;
+    assert!(matches!(found.status, 200 | 404), "{}", found.body);
+    found
+}
+
+async fn sign_in_issuer(env: &Env) -> Value {
+    let found = sign_in_answer(env).await;
     if found.status == 404 {
         return Value::Null;
     }
-    assert_eq!(found.status, 200, "{}", found.body);
     found.json()["issuer"].clone()
 }
 
@@ -95,12 +105,32 @@ async fn a_shared_issuer_needs_a_required_claim_that_its_proof_carries_and_keeps
             bare.body
         );
         assert!(bare.body.contains("shared issuer"), "{}", bare.body);
+        assert_eq!(
+            reason(&bare),
+            "required_claim_needed",
+            "a shared issuer without a claim has a stable code, as {spelling}: {}",
+            bare.body
+        );
     }
     let builtin = register(&env, "https://accounts.google.com/", None).await;
     assert_eq!(
         builtin.status, 400,
         "a built-in shared issuer without required_claim: {}",
         builtin.body
+    );
+    assert_eq!(
+        reason(&builtin),
+        "required_claim_needed",
+        "{}",
+        builtin.body
+    );
+    let malformed = register(&env, SHARED, Some(org(""))).await;
+    assert_eq!(malformed.status, 400, "an empty value: {}", malformed.body);
+    assert_eq!(
+        reason(&malformed),
+        Value::Null,
+        "another 400 does not claim the code: {}",
+        malformed.body
     );
     assert_eq!(listed(&env, SHARED).await, Value::Null, "nothing is stored");
     let by_subject = env
@@ -114,6 +144,12 @@ async fn a_shared_issuer_needs_a_required_claim_that_its_proof_carries_and_keeps
     assert_eq!(
         by_subject.status, 400,
         "an operator names no admin at a shared issuer the tenant has not registered: {}",
+        by_subject.body
+    );
+    assert_eq!(
+        reason(&by_subject),
+        "required_claim_needed",
+        "{}",
         by_subject.body
     );
 
@@ -150,6 +186,12 @@ async fn a_shared_issuer_needs_a_required_claim_that_its_proof_carries_and_keeps
     assert_eq!(
         cleared.status, 400,
         "a shared issuer's required claim cannot be cleared: {}",
+        cleared.body
+    );
+    assert_eq!(
+        reason(&cleared),
+        "required_claim_needed",
+        "clearing a shared issuer's claim has the stable code: {}",
         cleared.body
     );
     let lacking = put_sign_in(
@@ -199,6 +241,18 @@ async fn a_shared_issuer_needs_a_required_claim_that_its_proof_carries_and_keeps
     .await;
     assert_eq!(proven.status, 204, "{}", proven.body);
     assert_eq!(sign_in_issuer(&env).await, SHARED);
+    let shown = sign_in_answer(&env).await;
+    assert_eq!(
+        shown.json()["required_claim"],
+        json!({"claim": "hd"}),
+        "the sign-in names the claim: {}",
+        shown.body
+    );
+    assert!(
+        !shown.body.contains("acme.example"),
+        "and never its value: {}",
+        shown.body
+    );
 
     let person = |hd: Option<&str>| {
         let extra = hd.map_or_else(|| json!({}), |hd| json!({"hd": hd}));
@@ -345,6 +399,13 @@ async fn a_dedicated_issuer_works_without_a_required_claim_and_may_take_and_drop
     let proof = |extra: Value| token(&signing, DEDICATED, CLIENT_ID, "dana", extra);
     let set = put_sign_in(&env, DEDICATED, &proof(json!({})), None).await;
     assert_eq!(set.status, 204, "{}", set.body);
+    let shown = sign_in_answer(&env).await;
+    assert_eq!(
+        shown.json()["required_claim"],
+        Value::Null,
+        "no claim: {}",
+        shown.body
+    );
     let user = env
         .admin(
             "POST",
@@ -369,6 +430,14 @@ async fn a_dedicated_issuer_works_without_a_required_claim_and_may_take_and_drop
         json!({"claim": "hd"}),
         "the sign-in PUT stores the claim"
     );
+    let shown = sign_in_answer(&env).await;
+    assert_eq!(
+        shown.json()["required_claim"],
+        json!({"claim": "hd"}),
+        "{}",
+        shown.body
+    );
+    assert!(!shown.body.contains("acme.example"), "{}", shown.body);
     let refused = env.exchange(&proof(json!({}))).await;
     assert_eq!(
         refused.status, 401,
@@ -386,6 +455,13 @@ async fn a_dedicated_issuer_works_without_a_required_claim_and_may_take_and_drop
         listed(&env, DEDICATED).await["required_claim"],
         Value::Null,
         "the null PUT removes it"
+    );
+    let shown = sign_in_answer(&env).await;
+    assert_eq!(
+        shown.json()["required_claim"],
+        Value::Null,
+        "{}",
+        shown.body
     );
     let again = env.exchange(&proof(json!({}))).await;
     assert_eq!(again.status, 200, "{}", again.body);
@@ -424,6 +500,7 @@ async fn a_tenant_on_a_shared_issuer_is_born_with_a_required_claim_its_proof_car
 
     let bare = create("globex", acme(), None).await;
     assert_eq!(bare.status, 400, "no required claim: {}", bare.body);
+    assert_eq!(reason(&bare), "required_claim_needed", "{}", bare.body);
     let lacking = create(
         "globex",
         token(&signing, SHARED, CLIENT_ID, "dana", json!({})),

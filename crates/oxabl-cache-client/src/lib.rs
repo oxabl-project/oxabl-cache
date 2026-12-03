@@ -75,7 +75,7 @@ pub use stats::Stats;
 pub use status::{Quota, ServerStatus, Status};
 pub use store::{ArtifactFileRef, StoreFailure, StoreOutcome, StoreReport, Uploader};
 pub use tenant::{
-    AccessPolicyInfo, ClaimChange, CreatedToken, GrantInfo, IssuerInfo, NewAccessPolicy, NewIssuer,
-    NewToken, PolicyInfo, RequiredClaim, SignIn, TenantAdmin, TenantError, TenantTarget,
-    TokenGrant, TokenInfo, UserInfo,
+    AccessPolicyInfo, ClaimChange, CreatedToken, CreatedWebhook, GrantInfo, IssuerInfo,
+    NewAccessPolicy, NewIssuer, NewToken, PolicyInfo, RequiredClaim, SignIn, TenantAdmin,
+    TenantError, TenantTarget, TokenGrant, TokenInfo, UserInfo, WebhookAdmin, WebhookInfo,
 };

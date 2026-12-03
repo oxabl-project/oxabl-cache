@@ -92,6 +92,8 @@ pub enum Command {
     /// List this cache's join requests; approving them is `approve`. Needs cache:admin.
     #[command(subcommand)]
     JoinRequests(JoinRequestsCommand),
+    /// A cache's customer webhooks: HTTPS receivers of its events. Needs cache:admin.
+    Webhook(WebhookArgs),
     /// Print the `.oxabl/cache.toml` that pins a cache, as the server describes it: owner keys,
     /// roster version and `[login]` with its client id. Needs a tenant:admin credential.
     CacheToml(CacheTomlArgs),
@@ -374,7 +376,8 @@ pub struct PutArgs {
 
 #[derive(Args)]
 pub struct TargetArgs {
-    /// A file holding a tenant:admin token; default: the credential every command uses
+    /// A file holding the API token the command needs: tenant:admin for `tenant` and
+    /// `cache-toml`, cache:admin for `webhook`; default: the credential every command uses
     /// (`--token-file`, OXABL_CACHE_TOKEN, else the stored login session).
     #[arg(long, global = true, value_name = "PATH")]
     pub admin_token_file: Option<PathBuf>,
@@ -517,6 +520,47 @@ pub enum JoinRequestsCommand {
     List {
         #[arg(long, value_enum, default_value = "pending")]
         state: JoinStateArg,
+    },
+}
+
+#[derive(Args)]
+pub struct WebhookArgs {
+    #[command(flatten)]
+    pub target: TargetArgs,
+    /// The cache id, c_…; default: the repository's cache.
+    #[arg(long, global = true)]
+    pub cache: Option<String>,
+    #[command(subcommand)]
+    pub command: WebhookCommand,
+}
+
+#[derive(Subcommand)]
+pub enum WebhookCommand {
+    /// List the cache's webhooks: id, host, events, state, last status and failures. Never the
+    /// secret or the full URL.
+    List,
+    /// Add a webhook. The server returns its secret once: it goes to --secret-out and is never
+    /// printed. The full URL is printed once, here.
+    Add {
+        /// The receiver, an https URL on port 443 that is not a private address.
+        url: String,
+        /// The events it hears of, separated by commas: join_request.created, quota.warning,
+        /// quota.full; default: all of them.
+        #[arg(long, value_delimiter = ',')]
+        events: Option<Vec<String>>,
+        /// Where the secret goes; the file must not exist and gets mode 0600.
+        #[arg(long, value_name = "PATH")]
+        secret_out: PathBuf,
+    },
+    /// Enable a webhook that failed for three days and was disabled.
+    Enable {
+        /// The id from `webhook add` or `webhook list`, w_….
+        id: String,
+    },
+    /// Delete a webhook and its undelivered deliveries.
+    Remove {
+        /// The id from `webhook add` or `webhook list`, w_….
+        id: String,
     },
 }
 

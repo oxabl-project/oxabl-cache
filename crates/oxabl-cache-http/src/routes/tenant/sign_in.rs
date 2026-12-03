@@ -145,7 +145,11 @@ pub(crate) async fn get_sign_in<B: Backend>(
     let config = app.engine.sign_in_config(auth.caller.tenant).await?;
     Ok(json_response(
         StatusCode::OK,
-        &json!({"issuer": config.issuer, "client_id": config.client_id}),
+        &json!({
+            "issuer": config.issuer,
+            "client_id": config.client_id,
+            "required_claim": config.required_claim.map(|claim| json!({"claim": claim})),
+        }),
     ))
 }
 

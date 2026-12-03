@@ -86,10 +86,19 @@ pub async fn run(
     let (admin, site) = open(context, target).await?;
     match command {
         SignInCommand::Show => match admin.sign_in().await? {
-            Some(pair) if context.json => {
-                print_json(&json!({"issuer": pair.issuer, "client_id": pair.client_id}));
-            }
-            Some(pair) => print_fields(&[("issuer", pair.issuer), ("client id", pair.client_id)]),
+            Some(pair) if context.json => print_json(&json!({
+                "issuer": pair.issuer,
+                "client_id": pair.client_id,
+                "required_claim": pair.required_claim.map(|claim| json!({"claim": claim})),
+            })),
+            Some(pair) => print_fields(&[
+                ("issuer", pair.issuer),
+                ("client id", pair.client_id),
+                (
+                    "required claim",
+                    pair.required_claim.unwrap_or_else(|| "none".to_owned()),
+                ),
+            ]),
             None if context.json => print_json(&json!({"issuer": null, "client_id": null})),
             None => println!("the tenant has no sign-in"),
         },
