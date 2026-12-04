@@ -23,12 +23,19 @@ export default function Organization({ organization, role, can }: Props) {
                         <a href={`/orgs/${organization.id}/caches`}>Sign in to the caches</a>
                     </p>
                 ) : (
-                    <p className="notice" data-state="no-tenant">
-                        The identity provider is not set up yet, so nobody can sign in to this organization's caches.
-                        {can.set_up_sign_in
-                            ? ' As an owner or an admin, you set it up.'
-                            : ' An owner or an admin of the organization sets it up.'}
-                    </p>
+                    <div className="flex flex-col items-start gap-3">
+                        <p className="notice" data-state="no-tenant">
+                            The identity provider is not set up yet, so nobody can sign in to this organization's
+                            caches.
+                            {can.set_up_sign_in
+                                ? " As an owner, you set it up, and that creates the organization's tenant."
+                                : ' An owner of the organization sets it up.'}
+                        </p>
+                        {can.set_up_sign_in && (
+                            // A full page load: each step of the wizard has its own policy.
+                            <a href={`/orgs/${organization.id}/identity-provider`}>Set up the identity provider</a>
+                        )}
+                    </div>
                 )}
             </Panel>
             <Panel id="membership" title="Your role">

@@ -3,6 +3,7 @@
 //! then, so a self-hosted install answers each path with the 404 fallback.
 
 pub mod accounts;
+pub mod identity_provider;
 pub mod organizations;
 mod routes;
 

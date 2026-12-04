@@ -94,6 +94,7 @@ impl Authorizable for Membership {}
 ///
 /// - An owner may do everything, roles and owners included.
 /// - An admin manages members and invitations, except owners and the owner role.
+/// - Only an owner sets up the identity provider, which creates the organization's tenant.
 /// - Billing will reach the billing pages; a member sees the organization.
 ///
 /// The organization keeps at least one owner; the handlers hold that rule, since it counts rows.
@@ -143,9 +144,9 @@ impl OrganizationPolicy {
         Self::is_manager(actor)
     }
 
-    /// The identity provider's setup, which the IdP wizard will do.
+    /// The identity provider wizard, which creates the organization's tenant: owners only.
     pub fn set_up_sign_in(actor: &Membership) -> bool {
-        Self::is_manager(actor)
+        actor.role == Role::Owner
     }
 }
 

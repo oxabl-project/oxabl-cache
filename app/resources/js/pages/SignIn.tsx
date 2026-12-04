@@ -71,8 +71,7 @@ export default function SignIn({ state, tenant, reason, detail }: Props) {
                     <h2>The identity provider is not set up yet</h2>
                     <p>
                         {organization === null ? 'This organization' : organization.name} has no identity provider for
-                        cache sign-in yet, so nobody can sign in to its caches. An owner or an admin of the organization
-                        sets it up.
+                        cache sign-in yet, so nobody can sign in to its caches. An owner of the organization sets it up.
                     </p>
                     {organization !== null && (
                         <p>

@@ -1,6 +1,6 @@
 //! Recent re-authentication: a password confirmed, or for an account without a password a fresh
 //! sign-in with one of its providers, in the last ten minutes. Linking and unlinking a provider
-//! need it, and so will the IdP wizard.
+//! need it, and so does the identity provider wizard.
 
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
@@ -61,9 +61,17 @@ pub async fn require_recent_auth(request: Request, next: Next) -> laravel::Resul
     if user.is_some_and(|user| is_recent(session, &user)) {
         return Ok(next.run(request).await);
     }
-    if request.method() == laravel::http::Method::GET {
+
+    Ok(ask_for_confirmation(&request))
+}
+
+/// Sends the person to `/confirm-password`; a page asked for with `GET` is opened again after it.
+pub fn ask_for_confirmation(request: &Request) -> Response {
+    if request.method() == laravel::http::Method::GET
+        && let Ok(session) = request.session()
+    {
         session.put(RETURN_TO, request.uri().to_string());
     }
 
-    Ok(Redirect::to("/confirm-password").into_response())
+    Redirect::to("/confirm-password").into_response()
 }

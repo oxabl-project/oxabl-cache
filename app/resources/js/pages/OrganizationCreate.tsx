@@ -7,10 +7,7 @@ export default function OrganizationCreate() {
         <div className="flex max-w-xl flex-col gap-6">
             <h1>New organization</h1>
             <AccountNotices />
-            <p>
-                You become its owner. Its caches need an identity provider for sign-in, which an owner or an admin sets
-                up next.
-            </p>
+            <p>You become its owner. Its caches need an identity provider for sign-in, which an owner sets up next.</p>
             <Form action="/orgs" method="post" className="flex flex-col items-start gap-4">
                 {({ errors, processing }) => (
                     <>

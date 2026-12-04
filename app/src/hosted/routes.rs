@@ -7,8 +7,10 @@ use super::accounts::{
     account, confirm_password, forgot_password, log_in, log_out, password, providers, reset_password, sign_up, social,
     verification,
 };
+use super::identity_provider::{owner_recently_confirmed, sign_in as wizard_sign_in, tenant, wizard};
 use super::organizations::limits::{throttle_acceptance, throttle_invitations};
 use super::organizations::{accept, audit_log, home, in_organization, invitation_resends, invitations, list, members};
+use crate::http::middleware::throttle_sign_in;
 use crate::routes::web::member_routes;
 
 /// The account and organization routes. An account logs in at `/log-in` and out at `/log-out`;
@@ -93,6 +95,16 @@ fn organization_routes(route: &mut Router) {
             .post("/invitations/{invitation}/resend", invitation_resends::store)
             .middleware(throttle_invitations);
         route.get("/audit-log", audit_log::index);
+        route.middleware(owner_recently_confirmed).group(|route| {
+            route.get("/identity-provider", wizard::show);
+            route.delete("/identity-provider", wizard::destroy);
+            route.post("/identity-provider/pair", wizard::store);
+            route.post("/identity-provider/tenant", tenant::store);
+            route.middleware(throttle_sign_in).group(|route| {
+                route.post("/identity-provider/start", wizard_sign_in::start);
+                route.post("/identity-provider/token", wizard_sign_in::token);
+            });
+        });
 
         member_routes(route);
     });

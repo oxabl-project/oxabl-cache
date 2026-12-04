@@ -2,7 +2,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::validation::PasswordRule;
 use laravel::{Application, inertia};
 
-use crate::cache::{self, CacheClient};
+use crate::cache::{self, CacheClient, Provisioning};
 use crate::config::mode::AppMode;
 use crate::http::member::{SessionRefused, SignInRequired, drop_refused_session, render_cache_error};
 use crate::http::middleware::{
@@ -16,6 +16,9 @@ pub fn configure() -> ApplicationBuilder {
         .with_schema(laravel::db::schema!("database/schema"))
         .with_services(|app| {
             app.singleton::<CacheClient, _, _>(async |app| cache::from_mode(app.config().section::<AppMode>()));
+            app.singleton::<Provisioning, _, _>(async |app| {
+                Ok(Provisioning::from_mode(app.config().section::<AppMode>()))
+            });
             app.instance(PasswordRule::min(12).max(72));
         })
         .with_auth(|auth, config| {

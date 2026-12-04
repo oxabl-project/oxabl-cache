@@ -1,11 +1,12 @@
 import { postToApp } from './app';
 import { stringField, stringsField } from './decode';
-import { authorizationUrl, challengeOf, discover, exchangeCode, newVerifier } from './oidc';
+import { authorizationUrl, challengeOf, type Discovery, discover, exchangeCode, newVerifier } from './oidc';
 import { type FinishPath, nowSeconds, savePendingSignIn, takePendingSignIn } from './pending';
 import { fail, ok, type Result, type SignInError } from './result';
 
 export const CALLBACK_PATH = '/sign-in/callback';
 export const PROOF_TOKEN_PATH = '/settings/sign-in/proof/token';
+export const WIZARD_TOKEN_PATH = '/identity-provider/token';
 
 /**
  * The paths below are a place's: `base` is empty in a self-hosted install and `/orgs/{id}` in an
@@ -65,6 +66,36 @@ export function beginProof(
 }
 
 /**
+ * Starts the hosted wizard's test sign-in with the issuer and client id the owner named. The page
+ * already allows the issuer's origin; the browser reads the discovery document first and tells the
+ * app the token endpoint, whose origin the callback page then allows. Its ID token proves the
+ * pair for the new tenant and never becomes a session.
+ */
+export async function beginWizardSignIn(
+    issuer: string,
+    env: SignInEnv,
+    base: string,
+): Promise<Result<string, SignInError>> {
+    const discovery = await discover(issuer);
+    if (!discovery.ok) {
+        return discovery;
+    }
+    const started = await postToApp(`${base}/identity-provider/start`, {
+        token_endpoint: discovery.value.tokenEndpoint,
+    });
+    if (!started.ok) {
+        return started;
+    }
+    return redirectTo(
+        started.value,
+        discovery.value,
+        { finishPath: `${base}${WIZARD_TOKEN_PATH}`, callbackPath: `${base}${CALLBACK_PATH}`, prompt: 'login' },
+        env,
+        issuer,
+    );
+}
+
+/**
  * Asks the app for a pending sign-in, reads the issuer's discovery document, keeps the PKCE
  * verifier and the token endpoint for the callback, and returns the authorization address.
  */
@@ -73,30 +104,50 @@ async function begin(start: Start, env: SignInEnv): Promise<Result<string, SignI
     if (!started.ok) {
         return started;
     }
-    const state = stringField(started.value, 'state');
-    const nonce = stringField(started.value, 'nonce');
     const issuer = stringField(started.value, 'issuer');
-    const clientId = stringField(started.value, 'client_id');
-    const scopes = stringsField(started.value, 'scopes');
-    if (state === null || nonce === null || issuer === null || clientId === null || scopes === null) {
+    if (issuer === null) {
         return fail('The app could not start the sign-in.');
     }
     const discovery = await discover(issuer);
     if (!discovery.ok) {
         return discovery;
     }
+    return redirectTo(started.value, discovery.value, start, env, issuer);
+}
+
+/**
+ * Keeps the PKCE verifier and the token endpoint for the callback, and returns the authorization
+ * address for the pending sign-in the app started.
+ */
+async function redirectTo(
+    started: Readonly<Record<string, unknown>>,
+    discovery: Discovery,
+    start: Pick<Start, 'finishPath' | 'callbackPath' | 'prompt'>,
+    env: SignInEnv,
+    issuer: string,
+): Promise<Result<string, SignInError>> {
+    const state = stringField(started, 'state');
+    const nonce = stringField(started, 'nonce');
+    const clientId = stringField(started, 'client_id');
+    const scopes = stringsField(started, 'scopes');
+    if (state === null || nonce === null || clientId === null || scopes === null) {
+        return fail('The app could not start the sign-in.');
+    }
+    if (stringField(started, 'issuer') !== issuer) {
+        return fail('The app started a sign-in with another issuer. Start again.');
+    }
     const verifier = newVerifier();
     const redirectUri = new URL(start.callbackPath, env.origin).toString();
     savePendingSignIn(env.storage, {
         verifier,
-        tokenEndpoint: discovery.value.tokenEndpoint,
+        tokenEndpoint: discovery.tokenEndpoint,
         clientId,
         redirectUri,
         finishPath: start.finishPath,
         startedAtSeconds: nowSeconds(),
     });
     const request = {
-        authorizationEndpoint: discovery.value.authorizationEndpoint,
+        authorizationEndpoint: discovery.authorizationEndpoint,
         clientId,
         redirectUri,
         scopes,
