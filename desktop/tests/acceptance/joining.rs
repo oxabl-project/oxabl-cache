@@ -42,18 +42,6 @@ fn a_person_joins_with_an_invite_a_sign_in_and_an_owner_adding_them() {
         .await;
         let key = Arc::new(SigningKey::generate(Alg::Es256, "k1"));
         idp.publish(ISSUER_PREFIX, vec![key.clone()]);
-        idp.device(
-            ISSUER_PREFIX,
-            Device {
-                client_id: CLIENT_ID.to_owned(),
-                key,
-                subject: "alice".to_owned(),
-                audience: None,
-                pending_polls: 2,
-                slow_down: false,
-                deny: false,
-            },
-        );
         let org = Org::start(
             &format!(
                 "allowed_private_ranges = [\"{ADDRESS}/32\"]\nextra_ca_file = \"{}\"\n",
@@ -62,6 +50,19 @@ fn a_person_joins_with_an_invite_a_sign_in_and_an_owner_adding_them() {
             &issuer,
         )
         .await;
+        // The tenant has no sign-in pair, so its issuer accepts only the tenant's own audience.
+        idp.device(
+            ISSUER_PREFIX,
+            Device {
+                client_id: CLIENT_ID.to_owned(),
+                key,
+                subject: "alice".to_owned(),
+                audience: Some(format!("oxabl-cache:{}", org.tenant)),
+                pending_polls: 2,
+                slow_down: false,
+                deny: false,
+            },
+        );
         (org, idp)
     });
     let cache = runtime.block_on(org.cache("ERP codebase"));
