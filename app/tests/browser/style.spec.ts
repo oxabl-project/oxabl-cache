@@ -7,6 +7,7 @@ import { newSubject, signInWith } from './support/members';
 import { mailedLink, signUp, newEmail, verifiedAccount } from './support/accounts';
 import { invite, newOrganization } from './support/organizations';
 import { cachePage, makeOwner, newOwnedCache, requestRow, unlock } from './support/owner';
+import { namePair, openWizard, testSignIn } from './support/wizard';
 
 const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
 const WEIGHTS = new Set(['400', '500']);
@@ -211,7 +212,7 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: Wo
 ];
 
 /** The pages of the hosted service's accounts, on the hosted app. */
-const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp) => Promise<void>])[] = [
+const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: World) => Promise<void>])[] = [
     [
         'hosted home',
         async (page, app) => {
@@ -344,15 +345,49 @@ const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp) =>
             await expect(page.locator('[data-state=no-tenant]')).toBeVisible();
         },
     ],
+    [
+        'identity provider wizard, with a refused pair',
+        async (page, app) => {
+            await openWizard(page, app);
+            await page.getByLabel('Identity provider', { exact: true }).selectOption('entra');
+            await page.getByLabel('Issuer', { exact: true }).fill('http://idp.example.test');
+            await page.getByLabel('Client id', { exact: true }).fill('a client');
+            await page.getByRole('button', { name: 'Continue to the test sign-in' }).click();
+            await expect(page.locator('[data-slot=field-error]').filter({ hasText: /\S/u })).toHaveCount(2);
+        },
+    ],
+    [
+        'identity provider wizard, at the test sign-in',
+        async (page, app, world) => {
+            await openWizard(page, app);
+            await namePair(page, world);
+        },
+    ],
+    [
+        'identity provider wizard, at the preview',
+        async (page, app, world) => {
+            await openWizard(page, app);
+            await testSignIn(page, world, await namePair(page, world), 'style-owner');
+        },
+    ],
+    [
+        'identity provider wizard, done',
+        async (page, app, world) => {
+            await openWizard(page, app);
+            await testSignIn(page, world, await namePair(page, world), 'style-owner');
+            await page.getByRole('button', { name: 'Create the tenant' }).click();
+            await expect(page.locator('[data-state=done]')).toBeVisible();
+        },
+    ],
 ];
 
 for (const scheme of ['light', 'dark'] as const) {
     for (const [name, open] of HOSTED_PAGES) {
         policyTest(
             `the ${name} page keeps the laws of the design in the ${scheme} theme`,
-            async ({ page, hostedApp }) => {
+            async ({ page, hostedApp, world }) => {
                 await page.emulateMedia({ colorScheme: scheme });
-                await open(page, hostedApp);
+                await open(page, hostedApp, world);
                 expect(await lawBreaks(page)).toEqual([]);
             },
         );

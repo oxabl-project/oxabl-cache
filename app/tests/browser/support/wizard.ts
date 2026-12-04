@@ -1,0 +1,41 @@
+import { randomUUID } from 'node:crypto';
+import { expect, type Page } from '@playwright/test';
+import { PASSWORD, verifiedAccount } from './accounts';
+import type { RunningApp } from './app';
+import { newOrganization } from './organizations';
+import type { World } from './world';
+
+/** Confirms the logged-in account's password, as the wizard asks first. */
+export async function confirmPassword(page: Page, app: RunningApp): Promise<void> {
+    await page.goto(`${app.origin}/confirm-password`);
+    await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page).not.toHaveURL(`${app.origin}/confirm-password`);
+}
+
+/** A new account with a new organization, recently confirmed, on the wizard's first step. Returns the organization's id. */
+export async function openWizard(page: Page, app: RunningApp): Promise<string> {
+    await verifiedAccount(page, app);
+    const id = await newOrganization(page, app, 'Wizard Works');
+    await confirmPassword(page, app);
+    await page.goto(`${app.origin}/orgs/${id}/identity-provider`);
+    await expect(page.getByRole('heading', { name: 'Identity provider', level: 1 })).toBeVisible();
+    return id;
+}
+
+/** Names the world's issuer and a new client id, and waits for the test step. Returns the client id. */
+export async function namePair(page: Page, world: World): Promise<string> {
+    const clientId = `wizard-${randomUUID()}`;
+    await page.getByLabel('Issuer', { exact: true }).fill(world.idp.issuer);
+    await page.getByLabel('Client id', { exact: true }).fill(clientId);
+    await page.getByRole('button', { name: 'Continue to the test sign-in' }).click();
+    await expect(page.locator('[data-state=test]')).toBeVisible();
+    return clientId;
+}
+
+/** Runs the test sign-in as `subject` and waits for the preview. */
+export async function testSignIn(page: Page, world: World, clientId: string, subject: string): Promise<void> {
+    await world.idp.signInWith('echo', subject, clientId);
+    await page.getByRole('button', { name: 'Sign in with the identity provider' }).click();
+    await expect(page.locator('[data-state=preview]')).toBeVisible();
+}

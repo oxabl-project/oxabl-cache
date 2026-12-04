@@ -92,7 +92,7 @@ policyTest(
 
         await expect(page).toHaveURL(`${app.origin}/orgs/${id}/sign-in`);
         await expect(page.getByRole('heading', { name: 'The identity provider is not set up yet' })).toBeVisible();
-        await expect(page.getByText('An owner or an admin of the organization sets it up.')).toBeVisible();
+        await expect(page.getByText('An owner of the organization sets it up.')).toBeVisible();
         await expect(page.getByRole('button', { name: 'Sign in' })).toHaveCount(0);
     },
 );

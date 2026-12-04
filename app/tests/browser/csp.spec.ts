@@ -4,6 +4,7 @@ import { openCache, panel, signIn, signInAsAdmin, signInUrl } from './support/fl
 import { makeOwner, newOwnedCache } from './support/owner';
 import { mailedLink, newEmail, verifiedAccount } from './support/accounts';
 import { invite, newOrganization } from './support/organizations';
+import { confirmPassword } from './support/wizard';
 
 const HEADERS = {
     'cross-origin-opener-policy': 'same-origin',
@@ -18,7 +19,7 @@ const DIRECTIVES = [
     "font-src 'self'",
     // The sign-in and cache pages add the tenant's identity provider and its token endpoint
     // (checked below).
-    /^connect-src 'self'( https:\/\/idp-\d+\.test https:\/\/idp-\d+\.test:8443)?$/,
+    /^connect-src 'self'( https:\/\/idp-\d+\.test https:\/\/token\.idp-\d+\.test)?$/,
     "worker-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
@@ -92,6 +93,7 @@ policyTest('every page of the hosted service carries the headers and one nonce',
     const id = await newOrganization(page, hostedApp, 'Policy Works');
     await invite(page, hostedApp, id, newEmail(), 'member');
     await page.goto(await mailedLink(hostedApp, 'invitations'));
+    await confirmPassword(page, hostedApp);
     const accountPages = [
         '/account',
         '/confirm-password',
@@ -102,6 +104,7 @@ policyTest('every page of the hosted service carries the headers and one nonce',
         `/orgs/${id}/invitations`,
         `/orgs/${id}/audit-log`,
         `/orgs/${id}/sign-in`,
+        `/orgs/${id}/identity-provider`,
         '/invitation',
     ];
     for (const path of accountPages) {
