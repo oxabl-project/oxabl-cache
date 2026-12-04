@@ -8,14 +8,16 @@ import { navLinks, signOut } from './nav';
 interface Props {
     signedIn: boolean;
     account: boolean;
+    /** Where the member's pages are: empty self-hosted, `/orgs/{id}` in an organization. */
+    base: string;
 }
 
 // `hidden sm:flex` on the links-and-theme wrapper is the `display: flex` the bar has from 640px up.
 // Below it those two things move into the menu panel: the theme control is the widest object on the
 // bar and the reason the wordmark and the links no longer fit beside it. `sm:hidden` on the menu
 // control and the media query in `chrome/menu.ts` are the same breakpoint and change together.
-export default function Navbar({ signedIn, account }: Props) {
-    const links = navLinks(signedIn, account);
+export default function Navbar({ signedIn, account, base }: Props) {
+    const links = navLinks(signedIn, account, base);
 
     return (
         <nav className="border-rule bg-paper border-b" aria-label="Primary navigation">
@@ -37,7 +39,7 @@ export default function Navbar({ signedIn, account }: Props) {
                                     <span className="text-rule-strong" aria-hidden="true">
                                         ·
                                     </span>
-                                    <Button data-bare onClick={signOut}>
+                                    <Button data-bare onClick={() => signOut(base)}>
                                         sign out
                                     </Button>
                                 </>
@@ -47,7 +49,7 @@ export default function Navbar({ signedIn, account }: Props) {
                     <ThemeControl />
                 </div>
 
-                <MenuPanel className="sm:hidden" links={links} signedIn={signedIn} />
+                <MenuPanel className="sm:hidden" links={links} signedIn={signedIn} base={base} />
             </div>
         </nav>
     );

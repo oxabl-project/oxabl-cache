@@ -123,8 +123,8 @@ export function AccountNotices() {
 export function NotTheCacheSignIn() {
     return (
         <p className="notice">
-            This is your account of the hosted service. To use a cache, sign in with your organisation's identity
-            provider at <Link href="/sign-in">cache sign-in</Link>.
+            This is your account of the hosted service. To use a cache, open your <Link href="/orgs">organization</Link>{' '}
+            and sign in there with its identity provider.
         </p>
     );
 }

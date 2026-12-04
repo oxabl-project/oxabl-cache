@@ -7,9 +7,12 @@ use super::accounts::{
     account, confirm_password, forgot_password, log_in, log_out, password, providers, reset_password, sign_up, social,
     verification,
 };
+use super::organizations::limits::{throttle_acceptance, throttle_invitations};
+use super::organizations::{accept, audit_log, home, in_organization, invitation_resends, invitations, list, members};
+use crate::routes::web::member_routes;
 
-/// The account routes. Their paths stay apart from the member's cache sign-in (`/sign-in`,
-/// `/session`): an account logs in at `/log-in` and out at `/log-out`.
+/// The account and organization routes. An account logs in at `/log-in` and out at `/log-out`;
+/// the member's cache sign-in and pages are each organization's, under `/orgs/{org}`.
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/sign-up", sign_up::create);
@@ -31,6 +34,10 @@ pub fn routes(route: &mut Router) {
     route
         .get("/auth/{provider}/callback", social::callback)
         .middleware(throttle_log_in);
+    // The invitation's link, for a guest too: it keeps the token and moves on to `/invitation`.
+    route
+        .get("/invitations/{token}", accept::show)
+        .middleware(throttle_acceptance);
 
     route.middleware(Authenticate).group(|route| {
         route.post("/log-out", log_out::store);
@@ -41,6 +48,11 @@ pub fn routes(route: &mut Router) {
         route
             .get("/verify-email/{id}/{hash}", verification::verify)
             .middleware(throttle_verify);
+        // An account that has not verified its email is told so here, not sent away.
+        route.middleware(throttle_acceptance).group(|route| {
+            route.get("/invitation", accept::create);
+            route.post("/invitation", accept::store);
+        });
 
         route.middleware(RequireVerifiedEmail).group(|route| {
             route.get("/account", account::show);
@@ -56,6 +68,32 @@ pub fn routes(route: &mut Router) {
                 route.post("/account/providers/{provider}", providers::store);
                 route.delete("/account/providers/{provider}", providers::destroy);
             });
+
+            route.get("/orgs", list::index);
+            route.get("/orgs/create", list::create);
+            route.post("/orgs", list::store);
+            route.middleware(in_organization).group(organization_routes);
         });
+    });
+}
+
+/// An organization's pages. A person who is not a member gets 404 on each.
+fn organization_routes(route: &mut Router) {
+    route.get("/orgs/{org}", home::show);
+    route.prefix("/orgs/{org}").group(|route| {
+        route.get("/members", members::index);
+        route.put("/members/{membership}", members::update);
+        route.delete("/members/{membership}", members::destroy);
+        route.get("/invitations", invitations::index);
+        route
+            .post("/invitations", invitations::store)
+            .middleware(throttle_invitations);
+        route.delete("/invitations/{invitation}", invitations::destroy);
+        route
+            .post("/invitations/{invitation}/resend", invitation_resends::store)
+            .middleware(throttle_invitations);
+        route.get("/audit-log", audit_log::index);
+
+        member_routes(route);
     });
 }

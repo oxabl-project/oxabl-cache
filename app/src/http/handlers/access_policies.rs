@@ -8,6 +8,12 @@ use crate::cache::{CacheClient, CacheId, GRANTS_MAX, NewAccessPolicy, PolicyGran
 use crate::http::handlers::sign_in_settings::{Notice, back_to_settings};
 use crate::http::member::Member;
 
+/// The route's `{name}`, by name, since an organization's address has `{org}` before it.
+#[derive(serde::Deserialize)]
+pub struct PolicyAddress {
+    name: String,
+}
+
 const NAME_BYTES_MAX: usize = 128;
 const CLAIM_BYTES_MAX: usize = 128;
 const VALUE_BYTES_MAX: usize = 512;
@@ -94,7 +100,7 @@ pub async fn store(
 ) -> laravel::Result<HttpResponse> {
     let policy = match input.checked() {
         Ok(policy) => policy,
-        Err(problems) => return back_to_settings(Notice::error(problems.join(" "))),
+        Err(problems) => return back_to_settings(&member.place, Notice::error(problems.join(" "))),
     };
 
     let notice = match client.create_access_policy(&member.token, &policy).await {
@@ -107,13 +113,13 @@ pub async fn store(
         Err(error) => Notice::refused(error)?,
     };
 
-    back_to_settings(notice)
+    back_to_settings(&member.place, notice)
 }
 
 pub async fn destroy(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
-    Params(name): Params<String>,
+    Params(PolicyAddress { name }): Params<PolicyAddress>,
 ) -> laravel::Result<HttpResponse> {
     let notice = match client.delete_access_policy(&member.token, &name).await {
         Ok(()) => Notice::ok(format!("The policy {name} is deleted.")),
@@ -121,5 +127,5 @@ pub async fn destroy(
         Err(error) => Notice::refused(error)?,
     };
 
-    back_to_settings(notice)
+    back_to_settings(&member.place, notice)
 }

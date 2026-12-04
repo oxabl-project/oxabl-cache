@@ -12,6 +12,8 @@ use crate::support::{PASSWORD, account, hosted, session_id};
 
 const EMAIL: &str = "ada@example.test";
 const MEMBER_TOKEN: &str = "oxs_member_session_in_the_browser";
+/// An organization's public id, for its cache session in the browser session.
+const ORG: &str = "o_0463bctw7qh3sd4vszjadgbdg3";
 
 #[laravel::test(app = hosted)]
 async fn a_wrong_password_and_an_unknown_email_get_the_same_answer(app: Application) {
@@ -67,13 +69,14 @@ async fn sign_up_gives_the_session_a_new_id(app: Application) {
     assert_ne!(session_id(&app, &guest), session_id(&app, &signed_up));
 }
 
+/// In the hosted service each organization's cache session is kept apart, by its public id.
 fn member_session() -> Value {
-    json!({"member": {
+    json!({"org_members": {ORG: {
         "token": MEMBER_TOKEN,
         "tenant": "t_0463bctw7qh3sd4vszjadgbdg3",
-        "tenant_in_address": null,
+        "tenant_in_address": "t_0463bctw7qh3sd4vszjadgbdg3",
         "expires_at": laravel::now().timestamp().as_second() + 3600,
-    }})
+    }}})
 }
 
 #[laravel::test(app = hosted)]
@@ -86,7 +89,9 @@ async fn one_browser_session_holds_an_account_and_a_cache_session(app: Applicati
         .form([("email", EMAIL), ("password", PASSWORD)])
         .await;
 
-    logged_in.assert_authenticated().assert_session_present("member");
+    logged_in
+        .assert_authenticated()
+        .assert_session_present(&format!("org_members.{ORG}"));
 }
 
 #[laravel::test(app = hosted)]
@@ -106,7 +111,7 @@ async fn log_out_ends_the_account_and_the_cache_session_in_it(app: Application) 
     logged_out
         .assert_redirect_to("/log-in")
         .assert_guest()
-        .assert_session_missing("member");
+        .assert_session_missing("org_members");
     assert_ne!(session_id(&app, &logged_in), session_id(&app, &logged_out));
     http.assert_sent(|request| {
         request.method() == "DELETE"
@@ -117,10 +122,10 @@ async fn log_out_ends_the_account_and_the_cache_session_in_it(app: Application) 
         .with_cookies_from(&logged_out)
         .await
         .assert_redirect_to("/log-in");
-    app.get("/caches")
+    app.get(format!("/orgs/{ORG}/caches"))
         .with_cookies_from(&logged_out)
         .await
-        .assert_redirect_to("/sign-in");
+        .assert_redirect_to("/log-in");
 }
 
 #[laravel::test(app = hosted)]

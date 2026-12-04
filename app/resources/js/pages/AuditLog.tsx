@@ -1,0 +1,86 @@
+import { AccountNotices } from '../parts/AccountForm';
+import { formatTimestamp } from '../parts/format';
+import OrganizationNav from '../parts/OrganizationNav';
+
+interface Entry {
+    id: number;
+    at: string;
+    /** `None` when the account is gone. */
+    actor: string | null;
+    action: string;
+    target: string;
+    details: Record<string, unknown>;
+}
+
+interface Props {
+    organization: { id: string; name: string };
+    entries: Entry[];
+    entries_max: number;
+}
+
+const ACTIONS: Readonly<Record<string, string>> = {
+    'organization.created': 'Created the organization',
+    'invitation.sent': 'Invited',
+    'invitation.resent': 'Sent a new link to',
+    'invitation.revoked': 'Revoked the invitation of',
+    'invitation.accepted': 'Accepted the invitation of',
+    'member.role_changed': 'Changed the role of',
+    'member.removed': 'Removed',
+    'member.left': 'Left',
+};
+
+function detailsText(details: Record<string, unknown>): string {
+    const parts: string[] = [];
+    for (const name of ['role', 'from', 'to'] as const) {
+        const value = details[name];
+        if (typeof value === 'string') {
+            parts.push(`${name} ${value}`);
+        }
+    }
+    return parts.join(', ');
+}
+
+/** What was done in the organization, newest first. */
+export default function AuditLog({ organization, entries, entries_max }: Props) {
+    return (
+        <div className="flex max-w-5xl flex-col gap-8">
+            <OrganizationNav id={organization.id} name={organization.name} manager />
+            <h1>Audit log</h1>
+            <AccountNotices />
+            <p className="notice">The last {entries_max} actions at most, newest first.</p>
+            {entries.length === 0 ? (
+                <p className="notice" data-state="no-entry">
+                    Nothing is logged yet.
+                </p>
+            ) : (
+                <div className="overflow-x-auto">
+                    <table className="caches">
+                        <caption className="sr-only">Audit log</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">When</th>
+                                <th scope="col">Who</th>
+                                <th scope="col">What</th>
+                                <th scope="col">Whom</th>
+                                <th scope="col">Details</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {entries.map((entry) => (
+                                <tr key={entry.id}>
+                                    <th scope="row">{formatTimestamp(entry.at)}</th>
+                                    <td>{entry.actor ?? 'A deleted account'}</td>
+                                    <td>{ACTIONS[entry.action] ?? entry.action}</td>
+                                    <td>
+                                        <span className="text-code">{entry.target}</span>
+                                    </td>
+                                    <td>{detailsText(entry.details)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </div>
+    );
+}

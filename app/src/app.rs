@@ -28,8 +28,12 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
+            // In the hosted service the member's pages are each organization's, under
+            // `/orgs/{org}`, and the root has none.
             if config.section::<AppMode>().hosted {
                 routing.web(hosted::routes);
+            } else {
+                routing.web(routes::web::member_routes);
             }
         })
         .with_middleware(|middleware, _| {

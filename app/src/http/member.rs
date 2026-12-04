@@ -1,8 +1,16 @@
 //! The member's cache session: the server's session token and its tenant, kept in the app's
 //! encrypted session. It is a request guard of its own, because the application's one session
 //! guard belongs to accounts in hosted mode.
+//!
+//! Self-hosted, the member's pages are at the app's root and the session holds one cache session.
+//! In the hosted service they are under `/orgs/{org}`, each organization has its own cache session
+//! in the person's session, and the tenant is always the organization's, never the request's.
+
+use std::collections::BTreeMap;
 
 use laravel::auth::{Authenticatable, RequestGuard};
+use laravel::axum::extract::FromRequestParts;
+use laravel::axum::http::request::Parts;
 use laravel::container::singleton;
 use laravel::errors::Status;
 use laravel::hash::PasswordHash;
@@ -10,17 +18,108 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{self, SessionToken, TenantId};
+use crate::config::mode::AppMode;
 
-/// The session key of the member's cache session.
+/// The session key of the member's cache session, self-hosted.
 pub const MEMBER: &str = "member";
+/// The session key of the organizations' cache sessions in the hosted service, by public id.
+pub const ORG_MEMBERS: &str = "org_members";
+
+/// Where a member's pages are, and so which cache session and tenant they use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Self-hosted: the pages at the app's root, and the tenant the address names.
+    Root,
+    /// The hosted service: the pages of one organization, and its tenant.
+    Organization(OrgPlace),
+}
+
+/// The organization of an `/orgs/{org}` request, which its route middleware found for a member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrgPlace {
+    pub public_id: String,
+    /// `None` until the organization's tenant is provisioned.
+    pub tenant: Option<TenantId>,
+}
+
+impl Place {
+    /// The place of a request: the organization its route middleware found, or the root.
+    pub fn of(request: &Request) -> Self {
+        request
+            .extension::<OrgPlace>()
+            .cloned()
+            .map_or(Self::Root, Self::Organization)
+    }
+
+    /// The place an address names, for code that runs without the route's middleware, such as an
+    /// error's renderer. It knows the organization's id, not its tenant.
+    pub fn in_address(request: &Request) -> Self {
+        if let Some(org) = request.extension::<OrgPlace>() {
+            return Self::Organization(org.clone());
+        }
+        if !laravel::config().section::<AppMode>().hosted {
+            return Self::Root;
+        }
+        let public_id = request
+            .uri()
+            .path()
+            .strip_prefix("/orgs/")
+            .and_then(|rest| rest.split('/').next())
+            .filter(|id| crate::models::Organization::is_public_id(id));
+
+        public_id.map_or(Self::Root, |public_id| {
+            Self::Organization(OrgPlace {
+                public_id: public_id.to_owned(),
+                tenant: None,
+            })
+        })
+    }
+
+    /// `path` among this place's pages: `/caches` or `/orgs/{org}/caches`.
+    pub fn path(&self, path: &str) -> String {
+        match self {
+            Self::Root => path.to_owned(),
+            Self::Organization(org) => format!("/orgs/{}{path}", org.public_id),
+        }
+    }
+
+    /// The organization's public id, or `None` at the root.
+    pub fn organization(&self) -> Option<&str> {
+        match self {
+            Self::Root => None,
+            Self::Organization(org) => Some(&org.public_id),
+        }
+    }
+
+    fn session_key(&self) -> String {
+        match self {
+            Self::Root => MEMBER.to_owned(),
+            Self::Organization(org) => format!("{ORG_MEMBERS}.{}", org.public_id),
+        }
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Place {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(parts
+            .extensions
+            .get::<OrgPlace>()
+            .cloned()
+            .map_or(Self::Root, Self::Organization))
+    }
+}
 
 /// A signed-in member: the token the server issued and the tenant it belongs to.
 #[derive(Clone)]
 pub struct Member {
     pub token: SessionToken,
     pub tenant: TenantId,
-    /// The tenant as the sign-in address named it; `None` on a single-tenant server.
+    /// The tenant to name to the server; `None` on a single-tenant server. In the hosted service
+    /// it is the organization's tenant.
     pub tenant_in_address: Option<TenantId>,
+    pub place: Place,
 }
 
 impl Authenticatable for Member {
@@ -50,9 +149,10 @@ struct Stored {
 }
 
 impl Member {
-    /// Keeps a new cache session, under a new session id.
+    /// Keeps a new cache session for `place`, under a new session id.
     pub fn start(
         session: &Session,
+        place: &Place,
         session_token: &SessionToken,
         tenant: TenantId,
         tenant_in_address: Option<TenantId>,
@@ -61,7 +161,7 @@ impl Member {
         session.regenerate()?;
         session.regenerate_token()?;
         session.put(
-            MEMBER,
+            &place.session_key(),
             Stored {
                 token: session_token.expose().to_owned(),
                 tenant,
@@ -73,21 +173,38 @@ impl Member {
         Ok(())
     }
 
-    /// Whether the session holds a cache session, expired or not.
-    pub fn is_signed_in(session: &Session) -> bool {
-        session.has(MEMBER)
+    /// Whether the session holds a cache session for `place`, expired or not.
+    pub fn is_signed_in(session: &Session, place: &Place) -> bool {
+        session.has(&place.session_key())
+    }
+
+    /// Forgets the cache session of `place` and nothing else.
+    pub fn forget(session: &Session, place: &Place) {
+        session.forget(&place.session_key());
+    }
+
+    /// Every cache session token the session holds, of every place, for a log-out to revoke.
+    pub fn every_token(session: &Session) -> Vec<SessionToken> {
+        let root = session.get::<Stored>(MEMBER);
+        let organizations = session.get::<BTreeMap<String, Stored>>(ORG_MEMBERS).unwrap_or_default();
+
+        root.into_iter()
+            .chain(organizations.into_values())
+            .map(|stored| SessionToken::new(stored.token))
+            .collect()
     }
 
     /// The tenant to name again on the sign-in page: the one the sign-in address carried.
-    fn tenant_of(session: &Session) -> Option<TenantId> {
+    fn tenant_of(session: &Session, place: &Place) -> Option<TenantId> {
         session
-            .get::<Stored>(MEMBER)
+            .get::<Stored>(&place.session_key())
             .and_then(|stored| stored.tenant_in_address)
     }
 }
 
 /// Reads the member from the session. A guest, and a member whose session has passed its expiry,
-/// go to the sign-in page; the expired one loses the token without a call to the server.
+/// go to the sign-in page; the expired one loses the token without a call to the server. In the
+/// hosted service a cache session for a tenant that is no longer the organization's is dropped.
 #[singleton]
 pub struct MemberSession;
 
@@ -95,19 +212,32 @@ impl RequestGuard for MemberSession {
     type User = Member;
 
     async fn user(&self, request: &Request) -> laravel::Result<Option<Member>> {
+        let place = Place::of(request);
         let session = request.session()?;
-        let Some(stored) = session.get::<Stored>(MEMBER) else {
-            return Err(SignInRequired::guest(tenant_in_query(request)).into());
+        let key = place.session_key();
+        let Some(stored) = session.get::<Stored>(&key) else {
+            let tenant = match place {
+                Place::Root => tenant_in_query(request),
+                Place::Organization(_) => None,
+            };
+            return Err(SignInRequired::guest(&place, tenant).into());
         };
+        if let Place::Organization(org) = &place
+            && org.tenant.as_ref() != Some(&stored.tenant)
+        {
+            session.forget(&key);
+            return Err(SignInRequired::guest(&place, None).into());
+        }
         if stored.expires_at <= laravel::now().timestamp().as_second() {
-            session.forget(MEMBER);
-            return Err(SignInRequired::expired(stored.tenant_in_address).into());
+            session.forget(&key);
+            return Err(SignInRequired::expired(&place, stored.tenant_in_address).into());
         }
 
         Ok(Some(Member {
             token: SessionToken::new(stored.token),
             tenant: stored.tenant,
             tenant_in_address: stored.tenant_in_address,
+            place,
         }))
     }
 }
@@ -128,17 +258,27 @@ pub fn tenant_in_query(request: &Request) -> Option<TenantId> {
 #[error("sign in to continue")]
 #[status(401)]
 pub struct SignInRequired {
+    sign_in: String,
     tenant: Option<TenantId>,
     expired: bool,
 }
 
 impl SignInRequired {
-    pub fn guest(tenant: Option<TenantId>) -> Self {
-        Self { tenant, expired: false }
+    /// The tenant goes into the address at the root only: an organization's sign-in names none.
+    pub fn guest(place: &Place, tenant: Option<TenantId>) -> Self {
+        Self::new(place, tenant, false)
     }
 
-    pub fn expired(tenant: Option<TenantId>) -> Self {
-        Self { tenant, expired: true }
+    pub fn expired(place: &Place, tenant: Option<TenantId>) -> Self {
+        Self::new(place, tenant, true)
+    }
+
+    fn new(place: &Place, tenant: Option<TenantId>, expired: bool) -> Self {
+        Self {
+            sign_in: place.path("/sign-in"),
+            tenant: tenant.filter(|_| *place == Place::Root),
+            expired,
+        }
     }
 
     /// The sign-in page's address for this refusal.
@@ -152,9 +292,9 @@ impl SignInRequired {
         }
 
         if query.is_empty() {
-            "/sign-in".to_owned()
+            self.sign_in.clone()
         } else {
-            format!("/sign-in?{}", query.join("&"))
+            format!("{}?{}", self.sign_in, query.join("&"))
         }
     }
 
@@ -189,14 +329,16 @@ pub fn refused(error: cache::Error) -> laravel::Error {
 }
 
 /// The server no longer accepts the member's session: the app forgets it, whatever the call was.
+/// Only the cache session of the address's place goes.
 pub fn drop_refused_session(request: &Request) -> SignInRequired {
+    let place = Place::in_address(request);
     let tenant = request.session().ok().and_then(|session| {
-        let tenant = Member::tenant_of(session);
-        session.forget(MEMBER);
+        let tenant = Member::tenant_of(session, &place);
+        Member::forget(session, &place);
         tenant
     });
 
-    SignInRequired::expired(tenant)
+    SignInRequired::expired(&place, tenant)
 }
 
 /// The renderer for errors of the cache client: a 401 drops the member's session, also from a

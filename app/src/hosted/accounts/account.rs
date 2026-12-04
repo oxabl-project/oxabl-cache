@@ -1,6 +1,5 @@
-//! `GET, PUT /account`: the account's page (profile, password, linked providers) and its name.
-//! The organizations, the IdP wizard and the account's deletion come later and add their panels
-//! here.
+//! `GET, PUT /account`: the account's page (profile, password, linked providers, organizations)
+//! and its name. The IdP wizard and the account's deletion come later and add their panels here.
 
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
@@ -8,6 +7,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use super::{recent, social};
+use crate::hosted::organizations::list::rows_of;
 use crate::models::{SocialAccount, User};
 
 /// A provider on the account page: linked or not, and whether the service offers it now.
@@ -45,6 +45,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
             },
             providers => providers,
             recently_confirmed => recent::is_recent(&session, &user),
+            organizations => rows_of(&user).await?,
         },
     ))
 }

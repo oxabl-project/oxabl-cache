@@ -4,9 +4,13 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { useState } from 'react';
 import { formatInstant } from './format';
-import { type AccessPolicy, type CacheChoice, type Grant, type Issuer, type Panel, SETTINGS_PATH } from './settings';
+import { type AccessPolicy, type CacheChoice, type Grant, type Issuer, type Panel, settingsPath } from './settings';
+import { usePlace } from './organization';
 
-const POLICIES_PATH = `${SETTINGS_PATH}/access-policies`;
+/** The access policies of a place's settings page. */
+function policiesPath(base: string): string {
+    return `${settingsPath(base)}/access-policies`;
+}
 
 interface Props {
     policies: Panel<AccessPolicy[]>;
@@ -48,13 +52,14 @@ function grantsText(grants: Grant[], names: ReadonlyMap<string, string>): string
 }
 
 function PolicyList({ policies, names }: { policies: AccessPolicy[]; names: ReadonlyMap<string, string> }) {
+    const { base } = usePlace();
     const [busy, setBusy] = useState(false);
     if (policies.length === 0) {
         return <p className="notice">No access policy is set. Nobody can sign in through a policy.</p>;
     }
     const remove = (name: string): void => {
         setBusy(true);
-        router.delete(`${POLICIES_PATH}/${encodeURIComponent(name)}`, { onFinish: () => setBusy(false) });
+        router.delete(`${policiesPath(base)}/${encodeURIComponent(name)}`, { onFinish: () => setBusy(false) });
     };
 
     return (
@@ -110,6 +115,7 @@ interface Draft {
 }
 
 function PolicyForm({ issuers, caches }: { issuers: Issuer[]; caches: CacheChoice[] }) {
+    const { base } = usePlace();
     const [draft, setDraft] = useState<Draft>({
         name: '',
         issuer: issuers[0]?.issuer ?? '',
@@ -128,7 +134,7 @@ function PolicyForm({ issuers, caches }: { issuers: Issuer[]; caches: CacheChoic
     const save = (): void => {
         setBusy(true);
         router.post(
-            POLICIES_PATH,
+            policiesPath(base),
             {
                 name: draft.name,
                 issuer: draft.issuer,

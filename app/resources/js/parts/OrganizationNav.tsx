@@ -1,0 +1,45 @@
+import { Link } from '@inertiajs/react';
+
+interface Props {
+    id: string;
+    name: string;
+    /** Whether the viewer is an owner or an admin, who reach the invitations and the audit log. */
+    manager: boolean;
+}
+
+/**
+ * The organization's name and its pages. The caches are a full page load: their policy names the
+ * organization's identity provider.
+ */
+export default function OrganizationNav({ id, name, manager }: Props) {
+    const base = `/orgs/${id}`;
+
+    return (
+        <div className="flex flex-col gap-3">
+            <p className="notice">
+                <Link href="/orgs">Organizations</Link> / {name}
+            </p>
+            <nav aria-label="Organization" className="font-chrome text-chrome flex flex-wrap gap-4 uppercase">
+                <Link className="text-ink-muted hover:text-ink" href={base}>
+                    home
+                </Link>
+                <a className="text-ink-muted hover:text-ink" href={`${base}/caches`}>
+                    caches
+                </a>
+                <Link className="text-ink-muted hover:text-ink" href={`${base}/members`}>
+                    members
+                </Link>
+                {manager && (
+                    <>
+                        <Link className="text-ink-muted hover:text-ink" href={`${base}/invitations`}>
+                            invitations
+                        </Link>
+                        <Link className="text-ink-muted hover:text-ink" href={`${base}/audit-log`}>
+                            audit log
+                        </Link>
+                    </>
+                )}
+            </nav>
+        </div>
+    );
+}

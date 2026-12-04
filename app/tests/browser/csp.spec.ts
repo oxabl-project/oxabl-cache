@@ -2,7 +2,8 @@ import type { Page } from '@playwright/test';
 import { expect, policyTest, test } from './support/fixtures';
 import { openCache, panel, signIn, signInAsAdmin, signInUrl } from './support/flows';
 import { makeOwner, newOwnedCache } from './support/owner';
-import { verifiedAccount } from './support/accounts';
+import { mailedLink, newEmail, verifiedAccount } from './support/accounts';
+import { invite, newOrganization } from './support/organizations';
 
 const HEADERS = {
     'cross-origin-opener-policy': 'same-origin',
@@ -88,10 +89,25 @@ policyTest('every page of the hosted service carries the headers and one nonce',
         nonces.add(await expectPolicy(page, `${hostedApp.origin}${path}`));
     }
     await verifiedAccount(page, hostedApp);
-    for (const path of ['/account', '/confirm-password']) {
+    const id = await newOrganization(page, hostedApp, 'Policy Works');
+    await invite(page, hostedApp, id, newEmail(), 'member');
+    await page.goto(await mailedLink(hostedApp, 'invitations'));
+    const accountPages = [
+        '/account',
+        '/confirm-password',
+        '/orgs',
+        '/orgs/create',
+        `/orgs/${id}`,
+        `/orgs/${id}/members`,
+        `/orgs/${id}/invitations`,
+        `/orgs/${id}/audit-log`,
+        `/orgs/${id}/sign-in`,
+        '/invitation',
+    ];
+    for (const path of accountPages) {
         nonces.add(await expectPolicy(page, `${hostedApp.origin}${path}`));
     }
-    expect(nonces.size, 'a new nonce for every request').toBe(pages.length + 2);
+    expect(nonces.size, 'a new nonce for every request').toBe(pages.length + accountPages.length);
 });
 
 policyTest(

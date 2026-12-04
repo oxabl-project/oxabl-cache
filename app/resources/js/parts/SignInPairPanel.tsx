@@ -4,7 +4,8 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { useState } from 'react';
 import { beginProof } from '../sign-in/flow';
-import { type Issuer, type Panel, SETTINGS_PATH, type SignInPair } from './settings';
+import { usePlace } from './organization';
+import { type Issuer, type Panel, type SignInPair, settingsPath } from './settings';
 
 interface Props {
     signIn: Panel<SignInPair | null>;
@@ -35,6 +36,7 @@ export default function SignInPairPanel({ signIn, issuers }: Props) {
 }
 
 function CurrentPair({ pair }: { pair: SignInPair | null }) {
+    const { base } = usePlace();
     const [busy, setBusy] = useState(false);
     if (pair === null) {
         return (
@@ -45,7 +47,7 @@ function CurrentPair({ pair }: { pair: SignInPair | null }) {
     }
     const clear = (): void => {
         setBusy(true);
-        router.delete(SETTINGS_PATH, { onFinish: () => setBusy(false) });
+        router.delete(settingsPath(base), { onFinish: () => setBusy(false) });
     };
 
     return (
@@ -68,6 +70,7 @@ function CurrentPair({ pair }: { pair: SignInPair | null }) {
 }
 
 function NewPairForm({ issuers, current }: { issuers: Issuer[]; current: SignInPair | null }) {
+    const { base } = usePlace();
     const [issuer, setIssuer] = useState(current?.issuer ?? issuers[0]?.issuer ?? '');
     const [clientId, setClientId] = useState('');
     const [failure, setFailure] = useState<string | null>(null);
@@ -84,10 +87,12 @@ function NewPairForm({ issuers, current }: { issuers: Issuer[]; current: SignInP
     async function check(): Promise<void> {
         setBusy(true);
         setFailure(null);
-        const started = await beginProof(issuer, clientId.trim(), {
-            origin: window.location.origin,
-            storage: window.sessionStorage,
-        });
+        const started = await beginProof(
+            issuer,
+            clientId.trim(),
+            { origin: window.location.origin, storage: window.sessionStorage },
+            base,
+        );
         if (started.ok) {
             window.location.assign(started.value);
             return;
@@ -132,7 +137,8 @@ function NewPairForm({ issuers, current }: { issuers: Issuer[]; current: SignInP
                     maxLength={256}
                 />
                 <FieldDescription className="notice text-code">
-                    The redirect address to register there is {window.location.origin}/sign-in/callback.
+                    The redirect address to register there is {window.location.origin}
+                    {base}/sign-in/callback.
                 </FieldDescription>
             </Field>
             {failure !== null && (

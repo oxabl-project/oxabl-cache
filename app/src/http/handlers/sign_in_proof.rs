@@ -76,6 +76,7 @@ pub async fn store(
         client_id: input.client_id,
         connect_src,
         expires_at: laravel::now().timestamp().as_second() + PENDING_SECONDS,
+        organization: member.place.organization().map(str::to_owned),
     };
     session.put(PENDING_PROOF, &pending);
 
@@ -90,9 +91,12 @@ pub async fn store(
 }
 
 /// Drops the check and its proof. Nothing changes on the server.
-pub async fn destroy(Authenticated(_member): Authenticated<Member>, session: Session) -> laravel::Result<HttpResponse> {
+pub async fn destroy(Authenticated(member): Authenticated<Member>, session: Session) -> laravel::Result<HttpResponse> {
     session.forget(PENDING_PROOF);
     session.forget(PROOF);
 
-    back_to_settings(Notice::ok("The check is cancelled. The sign-in pair did not change."))
+    back_to_settings(
+        &member.place,
+        Notice::ok("The check is cancelled. The sign-in pair did not change."),
+    )
 }

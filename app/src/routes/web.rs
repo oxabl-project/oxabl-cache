@@ -10,7 +10,12 @@ use crate::http::middleware::throttle_sign_in;
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
+    route.fallback(async || laravel::abort(404));
+}
 
+/// The member's pages: the cache sign-in, the caches, one cache with its owner routes, and the
+/// sign-in settings. Self-hosted they are at the root; hosted, under an organization's prefix.
+pub fn member_routes(route: &mut Router) {
     route.get("/sign-in", sign_in::show);
     route.get("/sign-in/callback", sign_in_callback::show);
     route.middleware(throttle_sign_in).group(|route| {
@@ -44,6 +49,4 @@ pub fn routes(route: &mut Router) {
             route.post("/settings/sign-in/proof/token", sign_in_proof_token::store);
         });
     });
-
-    route.fallback(async || laravel::abort(404));
 }

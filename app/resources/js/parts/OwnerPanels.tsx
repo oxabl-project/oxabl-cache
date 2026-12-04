@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type OwnerWorker, startOwnerWorker } from '../owner/client';
 import { fetchIssuerKeys } from '../owner/issuer-keys';
 import { LABEL_CHARS_MAX } from '../owner/limits';
+import { usePlace } from './organization';
 import type { ChosenRole, JoiningRole, PassReport, Review, SignInPair, VaultFacts } from '../owner/messages';
 import DataTable from './DataTable';
 import Facts from './Facts';
@@ -239,13 +240,14 @@ function CreateOwner({
     pair: SignInPair;
     created: (worker: OwnerWorker, facts: VaultFacts, passphrase: string, problem: string | null) => void;
 }) {
+    const { base } = usePlace();
     const [label, setLabel] = useState('owner');
     const [failure, setFailure] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const submit = async (): Promise<void> => {
         setBusy(true);
         setFailure(null);
-        const started = startOwnerWorker();
+        const started = startOwnerWorker(base);
         if (!started.ok) {
             setFailure(started.error);
             setBusy(false);
@@ -334,6 +336,7 @@ function Locked({
     stored: VaultView;
     unlocked: (worker: OwnerWorker, facts: VaultFacts) => void;
 }) {
+    const { base } = usePlace();
     const [passphrase, setPassphrase] = useState('');
     const [failure, setFailure] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
@@ -345,7 +348,7 @@ function Locked({
         }
         setBusy(true);
         setFailure(null);
-        const started = startOwnerWorker();
+        const started = startOwnerWorker(base);
         if (!started.ok) {
             setFailure(started.error);
             setBusy(false);
