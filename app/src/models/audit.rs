@@ -26,6 +26,7 @@ pub enum AuditAction {
     RoleChanged,
     MemberRemoved,
     MemberLeft,
+    TenantCreated,
 }
 
 impl AuditAction {
@@ -39,6 +40,7 @@ impl AuditAction {
             Self::RoleChanged => "member.role_changed",
             Self::MemberRemoved => "member.removed",
             Self::MemberLeft => "member.left",
+            Self::TenantCreated => "tenant.created",
         }
     }
 }

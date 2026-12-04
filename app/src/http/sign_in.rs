@@ -161,17 +161,12 @@ pub struct Claims {
 
 impl Claims {
     pub fn of(id_token: &str) -> Option<Self> {
-        if id_token.len() > ID_TOKEN_CHARS_MAX {
-            return None;
-        }
-        let mut parts = id_token.split('.');
-        let (Some(_header), Some(payload), Some(_signature), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            return None;
-        };
+        serde_json::from_slice(&payload_of(id_token)?).ok()
+    }
 
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
+    /// Every claim of the token, as a JSON object.
+    pub fn object_of(id_token: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+        serde_json::from_slice(&payload_of(id_token)?).ok()
     }
 
     /// The person the token names, or `None` without a subject.
@@ -182,6 +177,21 @@ impl Claims {
             subject: self.sub?,
         })
     }
+}
+
+/// The decoded payload of a compact JWT, unchecked.
+fn payload_of(id_token: &str) -> Option<Vec<u8>> {
+    if id_token.len() > ID_TOKEN_CHARS_MAX {
+        return None;
+    }
+    let mut parts = id_token.split('.');
+    let (Some(_header), Some(payload), Some(_signature), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+
+    URL_SAFE_NO_PAD.decode(payload).ok()
 }
 
 /// The `nonce` claim of an ID token.

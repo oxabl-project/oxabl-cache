@@ -113,6 +113,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
             const app = await startApp(world.server, {
                 hosted: true,
                 env: {
+                    OXABL_OPERATOR_TOKEN: world.appOperatorToken,
                     GITHUB_URL: github.url,
                     GITHUB_CLIENT_ID,
                     GITHUB_CLIENT_SECRET,

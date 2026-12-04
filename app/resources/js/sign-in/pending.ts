@@ -5,10 +5,11 @@ import { PENDING_SIGN_IN_AGE_SECONDS_MAX } from './limits';
 const PENDING_KEY = 'oxabl-cache.sign-in';
 
 /**
- * Where the browser takes the ID token: a sign-in starts a session, a check proves a new pair.
- * Each is a place's: at the root, or under an organization (`/orgs/{id}`).
+ * Where the browser takes the ID token: a sign-in starts a session, a check proves a new pair, and
+ * the hosted wizard's test sign-in proves the pair of a new tenant. Each is a place's: at the root,
+ * or under an organization (`/orgs/{id}`).
  */
-export const FINISH_PATHS = ['/sign-in/callback', '/settings/sign-in/proof/token'] as const;
+export const FINISH_PATHS = ['/sign-in/callback', '/settings/sign-in/proof/token', '/identity-provider/token'] as const;
 export type FinishPath = string;
 
 /** `value` when it is one of the finish paths of a place, else `null`. */

@@ -26,6 +26,11 @@ fn new_paths() -> Vec<String> {
         "/invitations/1",
         "/invitations/1/resend",
         "/audit-log",
+        "/identity-provider",
+        "/identity-provider/pair",
+        "/identity-provider/start",
+        "/identity-provider/token",
+        "/identity-provider/tenant",
     ]
     .into_iter()
     .chain(MEMBER_PATHS)

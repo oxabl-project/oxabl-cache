@@ -15,7 +15,7 @@ use super::tenant::{
     AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, NewSignIn, PrincipalGrant, SavedPolicy, SignInIssuer,
     User, WorkloadPolicy,
 };
-use crate::config::mode::ServerUrl;
+use crate::config::mode::{OperatorToken, ServerUrl};
 
 const BINARY: &str = "application/vnd.oxabl-cache.v1";
 
@@ -274,6 +274,23 @@ impl CacheClient {
         self.empty(request).await
     }
 
+    pub(super) fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    /// A call to the operator API with the operator token.
+    pub(super) fn admin_request(&self, method: Method, path: &str, token: &OperatorToken) -> PendingRequest {
+        debug_assert!(
+            path.starts_with("/admin/v1/"),
+            "an operator path starts with /admin/v1/"
+        );
+
+        self.http
+            .request(method, format!("{}{path}", self.base))
+            .accept_json()
+            .token(token.expose())
+    }
+
     fn request(&self, method: Method, path: &str, token: Option<&SessionToken>) -> PendingRequest {
         debug_assert!(path.starts_with("/v1/"), "an API path starts with /v1/");
         let request = self.http.request(method, format!("{}{path}", self.base)).accept_json();
@@ -306,7 +323,7 @@ impl CacheClient {
 
     /// Sends one request and reads at most `bytes_max` of its answer, within the call's time limit.
     /// It never retries: a page shows the failure and the person may try again.
-    async fn send(&self, request: PendingRequest, bytes_max: usize) -> Result<Answer, Error> {
+    pub(super) async fn send(&self, request: PendingRequest, bytes_max: usize) -> Result<Answer, Error> {
         let call = async {
             let response = request.stream().await.map_err(transport)?;
             let status = response.status().as_u16();
@@ -334,10 +351,10 @@ impl CacheClient {
     }
 }
 
-struct Answer {
+pub(super) struct Answer {
     status: u16,
     etag: Option<String>,
-    body: Vec<u8>,
+    pub(super) body: Vec<u8>,
 }
 
 fn transport(error: http::Error) -> Error {

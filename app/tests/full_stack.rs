@@ -7,10 +7,10 @@
 //! this test covers the client's calls and its decoders with real values.
 
 use app::cache::{
-    CacheClient, CacheId, Error, JoinDecision, Limits, NewAccessPolicy, NewSignIn, OwnerKey, PolicyGrant, SessionToken,
-    TenantId,
+    AdminClient, AdminProof, CacheClient, CacheId, Error, JoinDecision, Limits, NewAccessPolicy, NewSignIn, NewTenant,
+    OwnerKey, PolicyGrant, SessionToken, TenantId,
 };
-use app::config::mode::ServerUrl;
+use app::config::mode::{OperatorToken, ServerUrl};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use laravel::testing::prelude::*;
@@ -35,6 +35,13 @@ struct Context {
     /// The request bob filed, which the owner decides.
     join_request: String,
     join_label: String,
+    /// The hosted app's operator token, scoped to tenant creation.
+    app_operator_token: String,
+    /// An organization's public id, the name of the tenant the wizard creates.
+    organization: String,
+    wizard_client_id: String,
+    /// A fresh ID token of the issuer for the wizard's client id.
+    wizard_proof: String,
 }
 
 fn context() -> Context {
@@ -276,5 +283,49 @@ async fn the_apps_calls_work_against_a_real_server(_app: Application) {
     assert_eq!(
         client.me(&alice).await.expect_err("a revoked session"),
         Error::Unauthenticated
+    );
+
+    provisioning_creates_a_tenant_whose_proof_also_signs_in(&ctx, &server, &client).await;
+}
+
+/// The hosted wizard's last step: the tenant is created with the proof on the public listener,
+/// the identical request again answers the same tenant, and the same ID token starts the owner's
+/// first cache session, as a tenant admin.
+async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
+    ctx: &Context,
+    server: &ServerUrl,
+    client: &CacheClient,
+) {
+    let operator: OperatorToken = ctx.app_operator_token.parse().expect("a token");
+    let admin = AdminClient::new(server, operator, Limits::default());
+    let request = NewTenant {
+        name: ctx.organization.clone(),
+        admin: AdminProof {
+            issuer: ctx.issuer.clone(),
+            client_id: ctx.wizard_client_id.clone(),
+            id_token: ctx.wizard_proof.clone(),
+            required_claim: None,
+        },
+    };
+
+    let created = admin.create_tenant(&request).await.expect("a new tenant");
+    assert_eq!(
+        (created.name.as_str(), created.status.as_str()),
+        (ctx.organization.as_str(), "active")
+    );
+    let again = admin.create_tenant(&request).await.expect("the identical request");
+    assert_eq!(again, created, "the retry answers the same tenant");
+
+    let session = client
+        .exchange(Some(&created.id), &ctx.wizard_proof)
+        .await
+        .expect("the proof also starts a cache session");
+    let me = client.me(&session.token).await.expect("me");
+    assert_eq!(me.tenant, created.id);
+    assert!(me.tenant_admin, "the owner is the new tenant's administrator");
+    let config = client.login_config(Some(&created.id)).await.expect("login config");
+    assert_eq!(
+        (config.issuer.as_str(), config.client_id.as_str()),
+        (ctx.issuer.as_str(), ctx.wizard_client_id.as_str())
     );
 }

@@ -1,0 +1,17 @@
+{
+  "body": {
+    "error": {
+      "code": "bad_request",
+      "message": "a shared issuer needs required_claim: the claim and value that name your organization, such as hd for Google or tid for Entra ID",
+      "reason": "required_claim_needed",
+      "request_id": "0vamh05exv1qwkp6z3qnrx38az",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/admin/v1/tenants",
+  "status": 400
+}

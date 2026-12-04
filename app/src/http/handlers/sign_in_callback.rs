@@ -19,10 +19,11 @@ const WRONG_NONCE: &str = "The ID token does not match this tab's request (nonce
 const NOT_ACCEPTED: &str = "The cache server did not accept the sign-in.";
 const ALREADY_EXPIRED: &str = "The cache server issued a session that has already expired.";
 
-/// The page the identity provider redirects to, for a sign-in and for a tenant admin's proof of a
-/// new pair alike, since the provider knows one redirect address. It may reach the identity
-/// providers of the sign-in and the proof in progress; the session is left as it is.
-pub async fn show(place: Place, session: Session) -> Response {
+/// The page the identity provider redirects to, for a sign-in, a tenant admin's proof of a new
+/// pair and the hosted wizard's test sign-in alike, since the provider knows one redirect address.
+/// It may reach the identity providers of the sign-ins in progress for this place (and, for the
+/// wizard, this account); the session is left as it is.
+pub async fn show(place: Place, session: Session, request: Request) -> Response {
     let pending = Pending::peek(&session, &place);
     let proof = PendingProof::peek(&session, &place);
     let mut reachable: Vec<String> = Vec::new();
@@ -32,6 +33,9 @@ pub async fn show(place: Place, session: Session) -> Response {
     }
     if let Some(proof) = proof {
         reachable.extend(proof.connect_src);
+    }
+    if place != Place::Root {
+        reachable.extend(crate::hosted::identity_provider::callback_origins(&request, &session));
     }
     // An organization's sign-in starts again from its own address, which names no tenant.
     let tenant = pending

@@ -2,8 +2,9 @@
 //! names it, for the app's browser tests. It runs inside the tests' network namespace.
 //!
 //! Usage: `oxabl-cache-app-browser-world <directory> <name> <address>`. It writes the authority's
-//! certificate and a certificate for `<name>` into `<directory>`, makes the DNS server answer
-//! `<name>` with `<address>`, and prints one JSON line with what it started. Then it reads one
+//! certificate and a certificate for `<name>` and `token.<name>` (the provider's second origin)
+//! into `<directory>`, makes the DNS server answer `<name>` with `<address>`, and prints one JSON
+//! line with what it started. Then it reads one
 //! JSON command per line on stdin and answers each with one line:
 //!
 //! - `{"sign_in": {"client_id": "…", "nonce": "echo" | "wrong", "subject": "…", "issuer":
@@ -150,7 +151,8 @@ async fn main() {
     let directory = PathBuf::from(directory);
 
     let ca = TestCa::new();
-    let (certificates, key) = ca.issue(&[name.as_str()]);
+    let token_name = format!("token.{name}");
+    let (certificates, key) = ca.issue(&[name.as_str(), token_name.as_str()]);
     let ca_file = write(&directory, "ca.pem", &ca.pem());
     let certificate_file = write(&directory, "idp.crt.pem", &pem("CERTIFICATE", &certificates[0]));
     let key_file = write(&directory, "idp.key.pem", &pem("PRIVATE KEY", key.secret_der()));
@@ -171,6 +173,7 @@ async fn main() {
         json!({"ready": {
             "issuer": issuer,
             "second_issuer": format!("https://{name}{SECOND_ISSUER_PATH}"),
+            "token_name": token_name,
             "dns": dns.addr.to_string(),
             "idp": idp_address.to_string(),
             "ca_file": ca_file,
