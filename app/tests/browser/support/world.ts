@@ -62,8 +62,8 @@ export interface RosterFacts {
 export interface World {
     readonly server: string;
     /**
-     * An operator token with only `tenants:read` and `tenants:write`, as the hosted app holds it. The server also
-     * serves `/admin/v1` on its public listener, to scoped tokens only.
+     * An operator token with only the hosted service's scopes, as the hosted app holds it. The server also serves
+     * `/admin/v1` on its public listener, to scoped tokens only.
      */
     readonly appOperatorToken: string;
     readonly tenant: string;
@@ -110,6 +110,8 @@ export interface World {
     readonly openVault: (sealed: string, passphrase: string) => Promise<{ high_water: number; client_id: string }>;
     /** Sets a cache's quota in the server's metadata, as uploads and commits would. */
     readonly setUsage: (name: string, usage: { hard: number; live: number; pending: number }) => void;
+    /** Every tenant's name and status, read on the operator listener. */
+    readonly tenants: () => Promise<readonly { name: string; status: string }[]>;
     readonly stop: () => Promise<void>;
 }
 
@@ -439,7 +441,7 @@ export async function startWorld(parallelIndex: number): Promise<World> {
             '/admin/v1/operator-tokens',
             {
                 name: 'app',
-                scopes: ['tenants:read', 'tenants:write'],
+                scopes: ['tenants:read', 'tenants:write', 'tenants:delete', 'usage'],
             },
         )) as { token: string };
         const signInWith = async (
@@ -673,6 +675,12 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                     database.close();
                 }
             },
+            tenants: async () =>
+                (
+                    (await call(started.listening.admin, started.operator, 'GET', '/admin/v1/tenants')) as {
+                        tenants: { name: string; status: string }[];
+                    }
+                ).tenants,
             stop: stopAll,
         };
     } catch (error) {

@@ -58,6 +58,7 @@ async fn current_organization(account: &User, public_id: &str) -> laravel::Resul
             "name": organization.name,
             "role": membership.role,
             "has_tenant": organization.tenant_id.is_some(),
+            "deleting": organization.is_deleting(),
         })
     }))
 }

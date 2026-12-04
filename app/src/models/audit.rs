@@ -28,6 +28,8 @@ pub enum AuditAction {
     MemberLeft,
     TenantCreated,
     TenantAdopted,
+    DeletionRequested,
+    DeletionStopped,
 }
 
 impl AuditAction {
@@ -43,6 +45,8 @@ impl AuditAction {
             Self::MemberLeft => "member.left",
             Self::TenantCreated => "tenant.created",
             Self::TenantAdopted => "tenant.adopted",
+            Self::DeletionRequested => "organization.deleting",
+            Self::DeletionStopped => "organization.deletion_stopped",
         }
     }
 }

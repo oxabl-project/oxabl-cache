@@ -7,7 +7,7 @@ import { newSubject, signInWith } from './support/members';
 import { mailedLink, signUp, newEmail, verifiedAccount } from './support/accounts';
 import { invite, newOrganization } from './support/organizations';
 import { cachePage, makeOwner, newOwnedCache, requestRow, unlock } from './support/owner';
-import { namePair, openWizard, testSignIn } from './support/wizard';
+import { confirmPassword, namePair, openWizard, organizationWithTenant, testSignIn } from './support/wizard';
 
 const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
 const WEIGHTS = new Set(['400', '500']);
@@ -377,6 +377,35 @@ const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp, wo
             await testSignIn(page, world, await namePair(page, world), 'style-owner');
             await page.getByRole('button', { name: 'Create the tenant' }).click();
             await expect(page.locator('[data-state=done]')).toBeVisible();
+        },
+    ],
+    [
+        'organization deletion',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            const id = await newOrganization(page, app, 'Style Works');
+            await confirmPassword(page, app);
+            await page.goto(`${app.origin}/orgs/${id}/deletion`);
+            await expect(page.locator('[data-state=without-tenant]')).toBeVisible();
+        },
+    ],
+    [
+        'organization home, with its usage read',
+        async (page, app, world) => {
+            const id = await organizationWithTenant(page, app, world);
+            app.command(['usage:read']);
+            await page.goto(`${app.origin}/orgs/${id}`);
+            await expect(page.locator('[data-state=read]')).toBeVisible();
+        },
+    ],
+    [
+        'organization home, being deleted',
+        async (page, app, world) => {
+            const id = await organizationWithTenant(page, app, world);
+            await page.goto(`${app.origin}/orgs/${id}/deletion`);
+            await page.getByLabel("The organization's name").fill('Wizard Works');
+            await page.getByRole('button', { name: 'Delete the organization' }).click();
+            await expect(page.locator('[data-state=deleting]')).toBeVisible();
         },
     ],
 ];

@@ -11,7 +11,7 @@ mod owner;
 mod protocol;
 mod tenant;
 
-pub use admin::{AdminClient, AdminProof, ClaimCondition, CreatedTenant, NewTenant, Provisioning};
+pub use admin::{AdminClient, AdminProof, ClaimCondition, CreatedTenant, NewTenant, Provisioning, UsageRow};
 pub use cache_toml::{CacheToml, Login};
 pub use client::{CacheClient, Limits};
 pub use error::{Error, Refusal};

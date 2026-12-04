@@ -18,8 +18,33 @@ pub struct Organization {
     pub public_id: String,
     pub name: String,
     pub tenant_id: Option<String>,
+    #[default]
+    pub status: OrganizationStatus,
+    /// While `deleting` with a tenant: when the teardown sweep may delete the tenant, the server's
+    /// `suspended_at` plus 31 days.
+    pub delete_after: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// Whether an organization is in use, or deleting: its owner asked to delete it, its tenant is
+/// suspended, and its pages offer only the account pages until the teardown sweep removes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum OrganizationStatus {
+    #[default]
+    Active,
+    Deleting,
+}
+
+/// What is kept of a deleted organization, outside it: its audit rows go with it. No name and no
+/// person, only the ids the cache server and the app's logs know.
+#[model]
+pub struct DeletedOrganization {
+    pub id: i64,
+    pub public_id: String,
+    pub tenant_id: Option<String>,
+    pub deleted_at: Timestamp,
 }
 
 impl Organization {
@@ -49,6 +74,10 @@ impl Organization {
     /// The organization's pages: `/orgs/{public_id}`.
     pub fn path(&self) -> String {
         format!("/orgs/{}", self.public_id)
+    }
+
+    pub fn is_deleting(&self) -> bool {
+        self.status == OrganizationStatus::Deleting
     }
 }
 
@@ -95,7 +124,9 @@ impl Authorizable for Membership {}
 /// - An owner may do everything, roles and owners included.
 /// - An admin manages members and invitations, except owners and the owner role.
 /// - Only an owner sets up the identity provider, which creates the organization's tenant.
-/// - Billing will reach the billing pages; a member sees the organization.
+/// - Owners, admins and billing read the usage; billing will reach the billing pages; a member
+///   sees the organization.
+/// - Only an owner deletes the organization.
 ///
 /// The organization keeps at least one owner; the handlers hold that rule, since it counts rows.
 pub struct OrganizationPolicy;
@@ -146,6 +177,16 @@ impl OrganizationPolicy {
 
     /// The identity provider wizard, which creates the organization's tenant: owners only.
     pub fn set_up_sign_in(actor: &Membership) -> bool {
+        actor.role == Role::Owner
+    }
+
+    /// This month's usage of the organization's tenant.
+    pub fn read_usage(actor: &Membership) -> bool {
+        matches!(actor.role, Role::Owner | Role::Admin | Role::Billing)
+    }
+
+    /// Deleting the organization, with its tenant: owners only.
+    pub fn delete(actor: &Membership) -> bool {
         actor.role == Role::Owner
     }
 }

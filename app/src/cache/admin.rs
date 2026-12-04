@@ -1,5 +1,6 @@
 //! The operator side of the cache server's API (`/admin/v1`), with the app's scoped operator
-//! token (`OXABL_OPERATOR_TOKEN`). The hosted service uses it to create an organization's tenant.
+//! token (`OXABL_OPERATOR_TOKEN`). The hosted service uses it to create an organization's tenant,
+//! to read the tenants' usage, and to suspend and delete the tenant of an organization it deletes.
 
 use std::fmt;
 
@@ -82,13 +83,29 @@ pub struct NewTenant {
     pub admin: AdminProof,
 }
 
-/// A tenant as the server answers it, on creation or in the list.
+/// A tenant as the server answers it, on creation, in the list, or read alone.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CreatedTenant {
     pub id: TenantId,
     pub name: String,
     pub status: String,
     pub created_at: u64,
+    /// When the tenant went from `active` to `suspended`, in Unix seconds; `None` while active.
+    pub suspended_at: Option<i64>,
+}
+
+impl CreatedTenant {
+    pub fn is_active(&self) -> bool {
+        self.status == "active"
+    }
+}
+
+/// One row of `GET /admin/v1/usage`: a tenant's metric of one cache, summed over the month.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UsageRow {
+    pub tenant: TenantId,
+    pub metric: String,
+    pub value: u64,
 }
 
 impl AdminClient {
@@ -125,5 +142,58 @@ impl AdminClient {
         let listed: Listed = decode_json(&answer.body)?;
 
         Ok(listed.tenants.into_iter().find(|tenant| tenant.name == name))
+    }
+
+    /// One tenant (`tenants:read`). A deleted tenant is 404.
+    pub async fn tenant(&self, tenant: &TenantId) -> Result<CreatedTenant, Error> {
+        let path = format!("/admin/v1/tenants/{tenant}");
+        let request = self.client.admin_request(Method::GET, &path, &self.token);
+        let answer = self.client.send(request, self.client.limits().response_bytes).await?;
+
+        decode_json(&answer.body)
+    }
+
+    /// Suspends a tenant (`tenants:write`). The server stamps `suspended_at` only when the tenant
+    /// was active, so suspending it again keeps the first time.
+    pub async fn suspend_tenant(&self, tenant: &TenantId) -> Result<CreatedTenant, Error> {
+        let path = format!("/admin/v1/tenants/{tenant}");
+        let request = self
+            .client
+            .admin_request(Method::PATCH, &path, &self.token)
+            .json(serde_json::json!({ "status": "suspended" }));
+        let answer = self.client.send(request, self.client.limits().response_bytes).await?;
+
+        decode_json(&answer.body)
+    }
+
+    /// Deletes a tenant (`tenants:delete`): 202 when done. The server refuses a scoped token with
+    /// 409 `delete_hold` until the tenant has been suspended for 30 days by its clock, and answers
+    /// 404 for a tenant deleted already.
+    pub async fn delete_tenant(&self, tenant: &TenantId) -> Result<(), Error> {
+        let path = format!("/admin/v1/tenants/{tenant}");
+        let request = self.client.admin_request(Method::DELETE, &path, &self.token);
+
+        self.client
+            .send(request, self.client.limits().response_bytes)
+            .await
+            .map(drop)
+    }
+
+    /// Every tenant's usage of `month` (`YYYY-MM`, UTC), one row per tenant, cache and metric
+    /// (`usage`).
+    pub async fn usage(&self, month: &str) -> Result<Vec<UsageRow>, Error> {
+        #[derive(Deserialize)]
+        struct Usage {
+            usage: Vec<UsageRow>,
+        }
+
+        let request = self
+            .client
+            .admin_request(Method::GET, "/admin/v1/usage", &self.token)
+            .query([("month", month)]);
+        let answer = self.client.send(request, self.client.limits().response_bytes).await?;
+        let usage: Usage = decode_json(&answer.body)?;
+
+        Ok(usage.usage)
     }
 }
