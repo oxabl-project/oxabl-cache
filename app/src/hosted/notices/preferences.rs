@@ -16,8 +16,6 @@ struct KindRow {
     kind: NoticeKind,
     enabled: bool,
     can_turn_off: bool,
-    /// Whether the app mails this kind yet.
-    sent: bool,
 }
 
 pub async fn show(current: Current) -> laravel::Result<Page> {
@@ -43,7 +41,6 @@ pub async fn show(current: Current) -> laravel::Result<Page> {
                 kind,
                 enabled: !can_turn_off || chosen.unwrap_or(true),
                 can_turn_off,
-                sent: kind.is_sent(),
             }
         })
         .collect();

@@ -10,11 +10,14 @@ interface Props {
 
 /**
  * The organization's name and its pages. The caches are a full page load: their policy names the
- * organization's identity provider. A deleting organization offers no caches and no invitations.
+ * organization's identity provider. Owners and billing reach the billing page. A deleting
+ * organization offers no caches, no invitations and no billing.
  */
 export default function OrganizationNav({ id, name, manager }: Props) {
     const base = `/orgs/${id}`;
-    const deleting = usePlace().organization?.deleting === true;
+    const place = usePlace().organization;
+    const deleting = place?.deleting === true;
+    const billing = !deleting && (place?.role === 'owner' || place?.role === 'billing');
 
     return (
         <div className="flex flex-col gap-3">
@@ -37,6 +40,11 @@ export default function OrganizationNav({ id, name, manager }: Props) {
                 <Link className="text-ink-muted hover:text-ink" href={`${base}/notices`}>
                     notices
                 </Link>
+                {billing && (
+                    <Link className="text-ink-muted hover:text-ink" href={`${base}/billing`}>
+                        billing
+                    </Link>
+                )}
                 {manager && (
                     <>
                         {!deleting && (

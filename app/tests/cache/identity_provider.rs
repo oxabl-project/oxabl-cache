@@ -28,6 +28,24 @@ fn hosted() -> Application {
         .create()
 }
 
+/// The hosted service with billing's plans: a default plan and a paid one.
+fn hosted_with_plans() -> Application {
+    app::testing::configure()
+        .with_env("HOSTED", "true")
+        .with_env("OXABL_OPERATOR_TOKEN", OPERATOR_TOKEN)
+        .with_env(
+            "BILLING_PLANS",
+            json!([
+                {"name": "starter", "title": "Starter", "hard_bytes": 1_073_741_824_u64,
+                 "egress_bytes": 10_737_418_240_u64, "rate": 10, "burst": 20},
+                {"name": "team", "title": "Team", "price": "price_team",
+                 "hard_bytes": 53_687_091_200_u64, "egress_bytes": 536_870_912_000_u64, "rate": 50, "burst": 100},
+            ])
+            .to_string(),
+        )
+        .create()
+}
+
 fn hosted_without_operator_token() -> Application {
     app::testing::configure()
         .with_env("HOSTED", "true")
@@ -748,6 +766,47 @@ async fn confirming_creates_the_tenant_with_the_public_id_and_the_proof(app: App
     assert_eq!(message, "This organization has its tenant already.");
     http.assert_sent_count(2);
     assert_eq!(audit_rows(&world.organization).await.len(), 1);
+}
+
+#[laravel::test(app = hosted_with_plans)]
+async fn with_plans_the_tenant_is_made_with_the_limits_of_the_organizations_plan(app: Application) {
+    let world = World::new().await;
+    // A plan chosen before the tenant exists is kept on the organization only.
+    laravel::model::update!(Organization::query().filter(Organization::id.eq(world.organization.id)) {
+        plan: Some("team".to_owned()),
+    })
+    .await
+    .expect("the plan");
+    let created = Recorded::load("tenant_create.201");
+    let exchange = Recorded::load("exchange.200");
+    let http = client::fake()
+        .with(&created.url(), created.response())
+        .with(&exchange.url(), exchange.response())
+        .prevent_stray_requests();
+    let (back, token) = proven(&app, &world, ISSUER, json!({})).await;
+
+    confirm(&app, &world, &back, json!({})).await;
+
+    let limits =
+        json!({"hard_bytes": 53_687_091_200_u64, "egress_bytes": 536_870_912_000_u64, "rate": 50, "burst": 100});
+    http.assert_sent(|request| {
+        create_tenant(request)
+            && request.data()
+                == json!({
+                    "name": world.organization.public_id,
+                    "hard_bytes": limits["hard_bytes"],
+                    "egress_bytes": limits["egress_bytes"],
+                    "rate": limits["rate"],
+                    "burst": limits["burst"],
+                    "admin": {"issuer": ISSUER, "client_id": CLIENT_ID, "id_token": token},
+                })
+    });
+    let organization = Organization::find_or_fail(world.organization.id)
+        .await
+        .expect("the organization");
+    let stored: Value =
+        serde_json::from_str(organization.tenant_limits.as_deref().expect("the limits set")).expect("JSON");
+    assert_eq!(stored, limits, "billing knows the tenant has them");
 }
 
 #[laravel::test(app = hosted)]

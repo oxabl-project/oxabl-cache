@@ -111,7 +111,7 @@ export interface World {
     /** Sets a cache's quota in the server's metadata, as uploads and commits would. */
     readonly setUsage: (name: string, usage: { hard: number; live: number; pending: number }) => void;
     /** Every tenant's name and status, read on the operator listener. */
-    readonly tenants: () => Promise<readonly { name: string; status: string }[]>;
+    readonly tenants: () => Promise<readonly { name: string; status: string; hard_bytes: number | null }[]>;
     readonly stop: () => Promise<void>;
 }
 
@@ -678,7 +678,7 @@ export async function startWorld(parallelIndex: number): Promise<World> {
             tenants: async () =>
                 (
                     (await call(started.listening.admin, started.operator, 'GET', '/admin/v1/tenants')) as {
-                        tenants: { name: string; status: string }[];
+                        tenants: { name: string; status: string; hard_bytes: number | null }[];
                     }
                 ).tenants,
             stop: stopAll,

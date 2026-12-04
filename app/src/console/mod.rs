@@ -1,3 +1,4 @@
+mod billing;
 mod inspire;
 mod teardown;
 mod usage;
@@ -22,6 +23,11 @@ fn schedule(schedule: &mut Schedule, config: &Config) {
         schedule
             .command("teardown:sweep")
             .daily_at("02:00")
+            .on_one_runner()
+            .without_overlapping();
+        schedule
+            .command("billing:enforce")
+            .daily_at("03:00")
             .on_one_runner()
             .without_overlapping();
     }

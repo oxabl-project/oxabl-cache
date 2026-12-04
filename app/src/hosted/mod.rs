@@ -3,6 +3,7 @@
 //! then, so a self-hosted install answers each path with the 404 fallback.
 
 pub mod accounts;
+pub mod billing;
 pub mod identity_provider;
 pub mod notices;
 pub mod organizations;
@@ -15,8 +16,13 @@ use laravel::model;
 
 use crate::models::User;
 
-pub use notices::hook_routes;
 pub use routes::routes;
+
+/// The hooks, outside the `web` group: the cache server's event sink and Stripe's webhook.
+pub fn hook_routes(route: &mut laravel::prelude::Router) {
+    notices::hook_routes(route);
+    billing::hook_routes(route);
+}
 
 /// The application's one session guard, for accounts, and the pages it sends people to.
 ///

@@ -5,6 +5,9 @@
 //! refuses the app's scoped token a delete before 30 days of suspension by its own clock
 //! (`409 delete_hold`), so the extra day covers a clock that runs behind. Each day the sweep tries
 //! the organizations past `delete_after`; nothing sleeps for a month.
+//!
+//! A lapsed organization, whose subscription ended (`crate::hosted::billing`), meets the sweep the
+//! same way: billing suspends its tenant and sets `delete_after`, and the sweep deletes it then.
 
 use laravel::db;
 use laravel::model::{create, update};
@@ -104,7 +107,7 @@ impl Sweep {
 /// failure is logged, without the token, and the organization waits for the next day.
 pub async fn sweep(admin: &AdminClient) -> laravel::Result<Sweep> {
     let due = Organization::query()
-        .filter(Organization::status.eq(OrganizationStatus::Deleting))
+        .filter(Organization::status.is_in(OrganizationStatus::DOOMED))
         .filter(Organization::delete_after.le(Timestamp::from(laravel::now())))
         .order_by(Organization::delete_after.asc())
         .get()
@@ -183,7 +186,7 @@ async fn recheck(admin: &AdminClient, organization: &Organization, tenant: &Tena
     }
     update!(Organization::query()
         .filter(Organization::id.eq(organization.id))
-        .filter(Organization::status.eq(OrganizationStatus::Deleting)) {
+        .filter(Organization::status.is_in(OrganizationStatus::DOOMED)) {
         delete_after: Some(moved),
         updated_at: laravel::now(),
     })
@@ -197,9 +200,12 @@ async fn stop(organization: &Organization) -> laravel::Result<()> {
     db::transaction(async |_| {
         let stopped = update!(Organization::query()
             .filter(Organization::id.eq(organization.id))
-            .filter(Organization::status.eq(OrganizationStatus::Deleting)) {
+            .filter(Organization::status.is_in(OrganizationStatus::DOOMED)) {
             status: OrganizationStatus::Active,
             delete_after: None::<Timestamp>,
+            // The tenant is active: a billing suspension, if any, is over. Billing suspends it
+            // again on its next run if its rules still say so.
+            billing_suspended_at: None::<Timestamp>,
             updated_at: laravel::now(),
         })
         .await?;

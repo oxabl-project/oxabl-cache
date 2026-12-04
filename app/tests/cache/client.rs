@@ -701,6 +701,7 @@ async fn the_operator_client_creates_a_tenant_with_its_token_and_never_prints_it
     let admin = AdminClient::new(&server(), secret.parse().expect("a token"), Limits::default());
     let request = NewTenant {
         name: ctx.organization.clone(),
+        limits: None,
         admin: AdminProof {
             issuer: ctx.issuer.clone(),
             client_id: ctx.wizard_client_id.clone(),

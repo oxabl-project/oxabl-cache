@@ -1,6 +1,7 @@
 //! The operator side of the cache server's API (`/admin/v1`), with the app's scoped operator
 //! token (`OXABL_OPERATOR_TOKEN`). The hosted service uses it to create an organization's tenant,
-//! to read the tenants' usage, and to suspend and delete the tenant of an organization it deletes.
+//! to read the tenants' usage, to suspend and delete the tenant of an organization it deletes, and
+//! for billing: to set a tenant's limits, and to suspend and resume it.
 
 use std::fmt;
 
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::client::{CacheClient, Limits, decode_json};
 use super::error::Error;
 use super::ids::TenantId;
+use crate::config::billing::PlanLimits;
 use crate::config::mode::{AppMode, OperatorToken, ServerUrl};
 
 /// The client of `/admin/v1`. It holds the operator token, which no page, prop, log or error
@@ -76,10 +78,13 @@ pub struct ClaimCondition {
     pub value: String,
 }
 
-/// `POST /admin/v1/tenants` with `admin`. No limits: the server's defaults apply.
+/// `POST /admin/v1/tenants` with `admin`, and the limits of the organization's plan. Without
+/// limits (no plans configured) the server's defaults apply.
 #[derive(Debug, Clone, Serialize)]
 pub struct NewTenant {
     pub name: String,
+    #[serde(flatten)]
+    pub limits: Option<PlanLimits>,
     pub admin: AdminProof,
 }
 
@@ -92,6 +97,11 @@ pub struct CreatedTenant {
     pub created_at: u64,
     /// When the tenant went from `active` to `suspended`, in Unix seconds; `None` while active.
     pub suspended_at: Option<i64>,
+    /// The tenant's limits; `None` for no limit of that kind.
+    pub hard_bytes: Option<u64>,
+    pub egress_bytes: Option<u64>,
+    pub rate: u32,
+    pub burst: u32,
 }
 
 impl CreatedTenant {
@@ -161,6 +171,28 @@ impl AdminClient {
             .client
             .admin_request(Method::PATCH, &path, &self.token)
             .json(serde_json::json!({ "status": "suspended" }));
+        let answer = self.client.send(request, self.client.limits().response_bytes).await?;
+
+        decode_json(&answer.body)
+    }
+
+    /// Resumes a suspended tenant (`tenants:write`). The server clears `suspended_at`.
+    pub async fn resume_tenant(&self, tenant: &TenantId) -> Result<CreatedTenant, Error> {
+        let path = format!("/admin/v1/tenants/{tenant}");
+        let request = self
+            .client
+            .admin_request(Method::PATCH, &path, &self.token)
+            .json(serde_json::json!({ "status": "active" }));
+        let answer = self.client.send(request, self.client.limits().response_bytes).await?;
+
+        decode_json(&answer.body)
+    }
+
+    /// Sets a tenant's limits (`tenants:write`), all four at once. A tenant over its new stored
+    /// quota keeps its bytes; the server refuses writes until usage drops.
+    pub async fn set_quota(&self, tenant: &TenantId, limits: &PlanLimits) -> Result<CreatedTenant, Error> {
+        let path = format!("/admin/v1/tenants/{tenant}/quota");
+        let request = self.client.admin_request(Method::PUT, &path, &self.token).json(limits);
         let answer = self.client.send(request, self.client.limits().response_bytes).await?;
 
         decode_json(&answer.body)
