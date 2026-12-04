@@ -23,13 +23,23 @@ export async function keycloakLogin(page: Page): Promise<void> {
 }
 
 /**
+ * Keycloak's form when `prompt=login` meets a single sign-on session: it names the known user and
+ * asks only for the password again.
+ */
+export async function keycloakReauthenticate(page: Page): Promise<void> {
+    await expect(page.getByText('Please re-authenticate to continue'), 'prompt=login asks again').toBeVisible();
+    await page.locator('input[name="password"]').fill(USER.password);
+    await page.locator('#kc-login').click();
+}
+
+/**
  * The authorization code grant with PKCE and a loopback redirect, driven in `page`: what `join`
  * does, for a harness that needs an ID token of its own. The redirect port is a free one.
  */
 export async function loopbackIdToken(
     ca: Buffer,
     browser: Browser,
-    options: { nonce?: string; scope?: string } = {},
+    options: { nonce?: string; scope?: string; clientId?: string } = {},
 ): Promise<{ idToken: string; redirectUri: string }> {
     const redirect = Promise.withResolvers<string>();
     const received = new Promise<URL>((resolve) => {
@@ -48,7 +58,7 @@ export async function loopbackIdToken(
     const url = new URL(AUTHORIZE);
     url.search = new URLSearchParams({
         response_type: 'code',
-        client_id: CLIENT_ID,
+        client_id: options.clientId ?? CLIENT_ID,
         redirect_uri: redirectUri,
         scope: options.scope ?? 'openid profile email',
         state,
@@ -70,7 +80,7 @@ export async function loopbackIdToken(
             grant_type: 'authorization_code',
             code: code ?? '',
             redirect_uri: redirectUri,
-            client_id: CLIENT_ID,
+            client_id: options.clientId ?? CLIENT_ID,
             code_verifier: verifier,
         });
         expect(redeemed.status, JSON.stringify(redeemed.json)).toBe(200);

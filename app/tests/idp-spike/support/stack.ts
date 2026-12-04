@@ -22,6 +22,11 @@ export interface Stack {
     readonly adminToken: string;
     readonly caches: Readonly<Record<(typeof CACHE_NAMES)[number], string>>;
     readonly app: RunningApp;
+    /**
+     * Starts the hosted service against this server, with an operator token scoped to
+     * `tenants:read` and `tenants:write`, as the service holds it. `stop` stops it too.
+     */
+    readonly startHostedApp: () => Promise<RunningApp>;
     /** The client's settings for this app: what the wizard's text tells the owner to enter. */
     readonly clientSettings: (overrides?: Partial<ClientSettings>) => ClientSettings;
     /** A call to the cache server with the tenant admin's token. */
@@ -91,6 +96,7 @@ async function startServer(dir: string, ready: Ready) {
             'listen = "127.0.0.1:0"',
             'admin_listen = "127.0.0.1:0"',
             'metrics_listen = "127.0.0.1:0"',
+            'admin_on_public = true',
             '[metadata]',
             `url = "sqlite://${dir}/meta.db"`,
             '[store]',
@@ -149,8 +155,12 @@ export async function startStack(): Promise<Stack> {
     let keycloak: Keycloak | undefined;
     let cacheServer: ChildProcess | undefined;
     let app: RunningApp | undefined;
+    const hostedApps: RunningApp[] = [];
     const stopAll = async (): Promise<void> => {
         await app?.stop();
+        for (const hosted of hostedApps) {
+            await hosted.stop();
+        }
         if (cacheServer !== undefined) {
             cacheServer.kill('SIGTERM');
             await exited(cacheServer);
@@ -188,6 +198,12 @@ export async function startStack(): Promise<Stack> {
             caches[name] = cache.id;
         }
         app = await startApp(started.publicUrl);
+        const appOperator = (
+            (await call(started.adminUrl, started.operator, 'POST', '/admin/v1/operator-tokens', {
+                name: 'app',
+                scopes: ['tenants:read', 'tenants:write'],
+            })) as { token: string }
+        ).token;
         const appOrigin = app.origin;
         const asAdmin = (method: string, route: string, body?: unknown) =>
             call(started.publicUrl, adminToken, method, route, body);
@@ -201,6 +217,14 @@ export async function startStack(): Promise<Stack> {
             adminToken,
             caches: caches as Stack['caches'],
             app,
+            startHostedApp: async () => {
+                const hosted = await startApp(started.publicUrl, {
+                    hosted: true,
+                    env: { OXABL_OPERATOR_TOKEN: appOperator },
+                });
+                hostedApps.push(hosted);
+                return hosted;
+            },
             clientSettings: (overrides = {}) => ({
                 redirectUris: [`${appOrigin}/sign-in/callback`, 'http://127.0.0.1/*'],
                 webOrigins: [appOrigin],

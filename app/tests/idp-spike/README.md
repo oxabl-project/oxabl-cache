@@ -13,8 +13,9 @@ bash tests/idp-spike/run.sh
 - It needs Docker, and port 443 free on `127.0.0.1`: the server fetches issuer documents on port 443 only. Docker binds the port.
 - The Keycloak container is named `oxabl-idp-spike-keycloak`. The run refuses to start when a container of that name exists, and removes its own container at the end.
 - `IDP_SPIKE_DIR` names a directory for the run's files (the default is the system temporary directory).
+- The cache server runs with `admin_on_public`. Test 10 starts the app in hosted mode with an operator token scoped to `tenants:read` and `tenants:write`, as the service holds it.
 - The world process of `tests/browser/world` only makes the test authority, its certificate for `keycloak.localhost` and a DNS server that names it. Its fake provider is not used.
-- Tests 1 to 9 run in order and share one Keycloak. The tests in "each setting of the registration is needed" remove one setting each and restore it.
+- Tests 1 to 10 run in order and share one Keycloak. The tests in "each setting of the registration is needed" remove one setting each and restore it.
 
 | Test | Shows |
 | --- | --- |
@@ -27,4 +28,5 @@ bash tests/idp-spike/run.sh
 | 7 | The same with PKCE not required, and the browser sign-in still works |
 | 8 | A policy cannot name a claim inside an object (`realm_access.roles`) |
 | 9 | A device grant with a PKCE challenge works while the client requires PKCE |
+| 10 | The hosted wizard end to end: an owner with a recent confirmation picks Keycloak, registers a client from the page's values, enters issuer and client id, signs in again (`prompt=login` makes Keycloak ask for the password though a session exists), sees the preview, creates the tenant, and has a cache session; `join` and `login` then work against the new tenant |
 | A to D | No redirect address, no loopback address, no device grant and a confidential client each break one flow |
