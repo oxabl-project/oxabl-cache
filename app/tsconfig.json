@@ -20,6 +20,7 @@
         "resources/js/**/*.tsx",
         "tests/browser/**/*.ts",
         "tests/idp-spike/**/*.ts",
+        "tests/stripe-live/**/*.ts",
         "scripts/**/*.ts",
         "vite.config.ts",
         "playwright.config.ts"
