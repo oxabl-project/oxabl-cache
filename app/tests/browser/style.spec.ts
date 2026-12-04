@@ -327,6 +327,15 @@ const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp, wo
         },
     ],
     [
+        'notices',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            const id = await newOrganization(page, app, 'Style Works');
+            await page.goto(`${app.origin}/orgs/${id}/notices`);
+            await expect(page.getByRole('checkbox', { name: 'Suspension' })).toBeDisabled();
+        },
+    ],
+    [
         'invitation, for another email',
         async (page, app) => {
             await verifiedAccount(page, app);

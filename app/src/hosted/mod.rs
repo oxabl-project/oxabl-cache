@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod identity_provider;
+pub mod notices;
 pub mod organizations;
 mod routes;
 
@@ -12,6 +13,7 @@ use laravel::model;
 
 use crate::models::User;
 
+pub use notices::hook_routes;
 pub use routes::routes;
 
 /// The application's one session guard, for accounts, and the pages it sends people to.

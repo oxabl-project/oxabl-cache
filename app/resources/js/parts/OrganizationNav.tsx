@@ -29,6 +29,9 @@ export default function OrganizationNav({ id, name, manager }: Props) {
                 <Link className="text-ink-muted hover:text-ink" href={`${base}/members`}>
                     members
                 </Link>
+                <Link className="text-ink-muted hover:text-ink" href={`${base}/notices`}>
+                    notices
+                </Link>
                 {manager && (
                     <>
                         <Link className="text-ink-muted hover:text-ink" href={`${base}/invitations`}>
