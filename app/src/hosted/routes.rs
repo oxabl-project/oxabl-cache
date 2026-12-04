@@ -10,7 +10,9 @@ use super::accounts::{
 use super::identity_provider::{owner_recently_confirmed, sign_in as wizard_sign_in, tenant, wizard};
 use super::notices::preferences as notice_preferences;
 use super::organizations::limits::{throttle_acceptance, throttle_invitations};
-use super::organizations::{accept, audit_log, home, in_organization, invitation_resends, invitations, list, members};
+use super::organizations::{
+    accept, audit_log, deletion, home, in_organization, invitation_resends, invitations, list, members,
+};
 use crate::http::middleware::throttle_sign_in;
 use crate::routes::web::member_routes;
 
@@ -98,6 +100,10 @@ fn organization_routes(route: &mut Router) {
         route.get("/audit-log", audit_log::index);
         route.get("/notices", notice_preferences::show);
         route.put("/notices", notice_preferences::update);
+        route.middleware(deletion::owner_recently_confirmed).group(|route| {
+            route.get("/deletion", deletion::show);
+            route.post("/deletion", deletion::store);
+        });
         route.middleware(owner_recently_confirmed).group(|route| {
             route.get("/identity-provider", wizard::show);
             route.delete("/identity-provider", wizard::destroy);

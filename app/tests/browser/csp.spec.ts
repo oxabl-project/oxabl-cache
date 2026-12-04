@@ -106,6 +106,7 @@ policyTest('every page of the hosted service carries the headers and one nonce',
         `/orgs/${id}/notices`,
         `/orgs/${id}/sign-in`,
         `/orgs/${id}/identity-provider`,
+        `/orgs/${id}/deletion`,
         '/invitation',
     ];
     for (const path of accountPages) {

@@ -13,6 +13,8 @@ export interface RunningApp {
     readonly origin: string;
     /** What the app wrote to its log so far; the log mailer writes each mail there. */
     readonly log: () => string;
+    /** Runs one of the app's console commands, such as `usage:read`, with the app's environment and database. */
+    readonly command: (args: readonly string[]) => string;
     readonly stop: () => Promise<void>;
 }
 
@@ -108,6 +110,7 @@ export async function startApp(cacheServer: string, options: AppOptions = {}): P
     return {
         origin,
         log: () => logged.join(''),
+        command: (args) => execFileSync(path.join(DEBUG, 'oxabl-cache-app'), [...args], run),
         stop: async () => {
             const exited = new Promise((resolve) => server.once('exit', resolve));
             server.kill('SIGTERM');

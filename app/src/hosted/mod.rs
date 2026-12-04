@@ -7,6 +7,8 @@ pub mod identity_provider;
 pub mod notices;
 pub mod organizations;
 mod routes;
+pub mod teardown;
+pub mod usage;
 
 use laravel::auth::{__PageKind, AuthConfig};
 use laravel::model;

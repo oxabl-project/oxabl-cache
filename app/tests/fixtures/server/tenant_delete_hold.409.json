@@ -1,0 +1,18 @@
+{
+  "body": {
+    "error": {
+      "code": "conflict",
+      "deletable_at": 1798987138,
+      "message": "the tenant is not suspended for long enough to be deleted",
+      "reason": "delete_hold",
+      "request_id": "31wqg2j7v9hakqftwfdrrkj01b",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "DELETE",
+  "path": "/admin/v1/tenants/t_6hxpyx43bqrp51qqmg5sgs2qn7",
+  "status": 409
+}

@@ -1,0 +1,19 @@
+{
+  "body": {
+    "month": "2026-12",
+    "usage": [
+      {
+        "cache": "c_2pm8jt8rzg8kdpmc5gx4nxcbhk",
+        "metric": "requests",
+        "tenant": "t_0epamhjycvfw0r33a0q82h8ytz",
+        "value": 1
+      }
+    ]
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/admin/v1/usage?month=2026-12",
+  "status": 200
+}

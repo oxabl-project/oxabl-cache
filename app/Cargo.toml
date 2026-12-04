@@ -31,6 +31,8 @@ tracing = "0.1"
 [dev-dependencies]
 tokio = { version = "1", features = ["rt"] }
 toml = "0.9"
+# Already in the tree through the framework: the hosted jobs' tests read what they log.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

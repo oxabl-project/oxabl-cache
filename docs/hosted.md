@@ -50,6 +50,7 @@ An organization is what will own one tenant of the cache server. A verified acco
 | `/orgs/{org}/members` | The members and their roles; a role changed, a member removed, leaving. |
 | `/orgs/{org}/invitations` | A new invitation by email with a role, and the invitations not accepted yet, each with resend and revoke. |
 | `/orgs/{org}/audit-log` | What was done in the organization, newest first (the last 200 actions). |
+| `/orgs/{org}/deletion` | An owner deletes the organization ([below](#deleting-an-organization)). |
 | `/invitations/{token}`, `/invitation` | The mailed link, and the page that shows the invitation and accepts it. |
 | `/orgs/{org}/sign-in`, `/caches`, `/caches/{cache}`, `/settings/sign-in`, `DELETE /orgs/{org}/session` | The member's cache pages and sign-out, as a self-hosted install has them at the root. |
 
@@ -66,8 +67,10 @@ An organization is what will own one tenant of the cache server. A verified acco
 | Leave | yes | yes | yes | yes |
 | Read the audit log | yes | yes | no | no |
 | Set up the identity provider (the wizard) | yes | no | no | no |
+| Read this month's usage | yes | yes | yes | no |
+| Delete the organization | yes | no | no | no |
 
-The organization keeps at least one owner: the last owner cannot leave, be removed or be demoted. The handler counts the owners inside the change's transaction, after it writes the organization's row, so two changes at once cannot each count the other owner. Billing reaches the billing pages when they come. Deleting an organization is the owner's, with the teardown.
+The organization keeps at least one owner: the last owner cannot leave, be removed or be demoted. The handler counts the owners inside the change's transaction, after it writes the organization's row, so two changes at once cannot each count the other owner. Billing reaches the billing pages when they come.
 
 **The roles grant nothing on the cache server.** They are the app's own. Who reads, writes or administers a cache is decided by the tenant's identity provider, its access policies and its grants; a tenant admin there is bound through the identity provider ([plans/hosted-product.md](plans/hosted-product.md), D8). The members page says so.
 
@@ -79,9 +82,9 @@ Opening the link puts the token in the encrypted session and moves the browser t
 
 Signing out of a cache (`DELETE /orgs/{org}/session`) revokes that cache session on the server, forgets it and the organization's pending checks, and gives the browser session a new id; the account stays logged in and the other organizations' cache sessions stay. A 401 from the cache server drops only that organization's cache session. Logging out of the account ends everything.
 
-**Audit log.** `audit_log` keeps the organization, the actor, the action, the target (an email, or the organization's name) and the time, with small JSON details that never hold a token: `organization.created`, `invitation.sent`, `invitation.resent`, `invitation.revoked`, `invitation.accepted`, `member.role_changed`, `member.removed`, `member.left`, `tenant.created` (the tenant id, with the issuer, the client id and the name of a required claim) and `tenant.adopted` (the tenant id only). An owner and an admin read it at `/orgs/{org}/audit-log`. The rows go with their organization.
+**Audit log.** `audit_log` keeps the organization, the actor, the action, the target (an email, or the organization's name) and the time, with small JSON details that never hold a token: `organization.created`, `invitation.sent`, `invitation.resent`, `invitation.revoked`, `invitation.accepted`, `member.role_changed`, `member.removed`, `member.left`, `tenant.created` (the tenant id, with the issuer, the client id and the name of a required claim), `tenant.adopted` (the tenant id only), `organization.deleting` (the tenant id, `delete_after` and how many invitations were revoked) and `organization.deletion_stopped` (the tenant id; no actor: the teardown sweep found the tenant active again). An owner and an admin read it at `/orgs/{org}/audit-log`. The rows go with their organization.
 
-The tables are `organizations` (public id, name, `tenant_id`), `memberships`, `invitations` and `audit_log`. Like `users`, they are made in both modes and stay empty self-hosted.
+The tables are `organizations` (public id, name, `tenant_id`, `status`, `delete_after`), `memberships`, `invitations`, `audit_log`, `organization_usage` and `deleted_organizations`. Like `users`, they are made in both modes and stay empty self-hosted.
 
 ## The identity provider wizard and provisioning
 
@@ -99,7 +102,16 @@ An organization has no tenant on the cache server until its owner finishes the i
 
 **`connect-src`.** The app never fetches an address the owner typed: the browser reads the issuer's documents, as in every sign-in. The policy follows the session's pending sign-in for this organization and account, so another organization's pages, and the wizard page before a pair is named, carry none of it. As the plan says, `connect-src` here is an availability control and not a trust boundary: the owner already chose the issuer, the browser checks the discovery document's `issuer`, and the server checks the token's signature, issuer and audience. Limiting the token endpoint to https on port 443 keeps an origin the owner's provider names to the shape a real provider has.
 
-**The operator token.** `OXABL_OPERATOR_TOKEN` is a scoped operator token with `tenants:read` and `tenants:write`. `tenants:write` is the server's scope for `POST /admin/v1/tenants` with `admin`; it also allows `PATCH /admin/v1/tenants/{t}` (suspend and resume) and `PUT …/quota`, which billing needs later. `tenants:read` lets the app find a tenant by name, for the recovery below. It is used on the cache server's public listener, so the server runs with `[server] admin_on_public = true`. Make it with `oxabl-cache-admin operator-token create --scopes tenants:read,tenants:write --name app`. It lives only in the app's environment and is never in a page, a prop, a log line or an error message. Without it the wizard says the service is not set up to create tenants, and nothing else changes. If the server refuses the read with 403, the wizard names the missing scope `tenants:read` (never the token) and links nothing.
+**The operator token.** `OXABL_OPERATOR_TOKEN` is a scoped operator token with exactly these scopes:
+
+| Scope | What the app does with it |
+| --- | --- |
+| `tenants:write` | `POST /admin/v1/tenants` with `admin` (the wizard), and `PATCH /admin/v1/tenants/{t}` to suspend the tenant of an organization an owner deletes. It also allows `PUT …/quota`, which billing needs later. |
+| `tenants:read` | `GET /admin/v1/tenants` to find a tenant by name (the recovery below), and `GET /admin/v1/tenants/{t}` when the teardown sweep meets a delete hold. |
+| `tenants:delete` | `DELETE /admin/v1/tenants/{t}` in the teardown sweep. The server refuses it before the tenant has been suspended for 30 days. |
+| `usage` | `GET /admin/v1/usage` in the daily usage job. |
+
+It never gets `tenants:admins`, `tenant-tokens`, `scrub`, `tokens` or `audiences:write`. It is used on the cache server's public listener, so the server runs with `[server] admin_on_public = true`. Make it with `oxabl-cache-admin operator-token create --scopes tenants:read,tenants:write,tenants:delete,usage --name app`. It lives only in the app's environment and is never in a page, a prop, a log line or an error message. Without it the wizard says the service is not set up to create tenants, and nothing else changes. If the server refuses the read with 403, the wizard names the missing scope `tenants:read` (never the token) and links nothing.
 
 **Recovery from lost answers.** The server may create the tenant and both answers may be lost (a timeout after the one retry). The proof is then older than ten minutes, and a new test sign-in gets 409 `exists`, because the organization's name is taken. The name is the organization's random public id (122 bits), and only the app's operator token creates tenants with such names, so a tenant under it was made for this organization by an earlier request. On 409 `exists` the app reads `GET /admin/v1/tenants` (the route has no filter and the app reads at most 4 MiB of it), finds the tenant whose name is exactly this organization's public id and, if it is `active`, stores its id as `tenant_id` (the same conditional update, one transaction) with the audit row `tenant.adopted`. The administrator was bound by the earlier request's proof, which was an owner's of this organization, so the page says so and sends the owner to sign in to the caches; the app starts no cache session, because the new proof may be for another pair. A tenant that is not found, not active, or a read that fails changes nothing: the owner gets the plain `exists` message, or, for a 403, the message that names `tenants:read`.
 
@@ -139,3 +151,37 @@ The quota threshold is the server's: the app sends what the server raises and co
 **Sending.** A new event of a known kind for an organization queues one job (`notices.send`, the framework's queue: the `database` driver locally and on the hosted service). The job finds the people its kind reaches and, for each, writes a row in `notices` (unique for the event and the person) and queues the mail in the same transaction, so a job tried again, or the same event received twice, mails nobody twice. The job is tried up to five times, after 10 s, 1 minute and 5 minutes; each mail is the framework's queued mail, which tries three times. The mails are short and plain, through the framework's mail: the `log` mailer locally, `MAIL_MAILER=resend` with `RESEND_API_KEY` in production, as for the account mails.
 
 The tables are `cache_events` (the event id, kind, tenant, organization when one owns the tenant, the data as JSON text, when it happened and when it arrived), `notice_preferences` and `notices`. Like the other hosted tables, they are made in both modes and stay empty self-hosted. An event keeps its row when its organization is deleted.
+## Usage
+
+A daily job reads each tenant's usage from the cache server and keeps it for its organization (`app/src/hosted/usage.rs`). It is the console command `usage:read`, scheduled at 01:00 UTC with `on_one_runner` and `without_overlapping`, only when `HOSTED=true`. The scheduler needs a shared cache store for both (`CACHE_STORE=database`); self-hosted, the command refuses to run.
+
+- It reads `GET /admin/v1/usage?month=YYYY-MM` for the current month in UTC, and during the first three days of a month for the previous month too, so the ledger's last rows of that month are kept.
+- It sums each tenant's rows over its caches and keeps one row for each organization, month and metric in `organization_usage`, with the time of the read; a later read replaces the value. `stored_byte_days`, `egress_bytes` and `requests` are kept as zero when the server has no row for them, so a read without usage still says when it was made. The other metrics the server gives are kept as they come.
+- A tenant of no organization is left out, and an organization without a tenant gets nothing.
+- A month the server does not give (403 for a token without `usage`, a 5xx, no answer) changes nothing for that month. The job logs the failure without the token and exits non-zero, so the scheduler reports it.
+
+The organization's home shows this month's stored bytes (as byte-days: the sum of each day's stored bytes), egress and requests, with the time of the read, to owners, admins and billing. An organization without a tenant shows nothing.
+
+## Deleting an organization
+
+An owner deletes the organization at `/orgs/{org}/deletion`, after a re-authentication in the last ten minutes and with the organization's name typed exactly. An admin, billing or member gets 403; someone outside the organization gets 404.
+
+- **Without a tenant**, the organization goes at once with its memberships, invitations, audit rows and usage, in one transaction. The audit rows go with it, so the app keeps a `deleted_organizations` row (the public id, the tenant id and the time, no name and no person) and logs the deletion.
+- **With a tenant**, the app sends `PATCH /admin/v1/tenants/{t}` `{"status": "suspended"}`. The server stamps `suspended_at` when the tenant goes from active to suspended and returns it. In one transaction the app marks the organization `deleting`, sets `delete_after` to that `suspended_at` plus 31 days, revokes the open invitations and writes the audit row `organization.deleting`. The owner's own cache session of the organization is dropped. If the server does not suspend the tenant, nothing changes and the page says why (a 403 names `tenants:write`).
+- A deleting organization's pages say so. It offers only its home, members, audit log and deletion page; its cache pages, invitations and the wizard send a page to the home and refuse any other request with 409. The server refuses the tenant's sessions, because it is suspended.
+- Billing will cancel the organization's subscription first (`cancel_subscription` in `app/src/hosted/organizations/deletion.rs`); it does nothing yet.
+
+The deletion cannot be undone from the app. An operator who resumes the tenant on the cache server before the sweep deletes it stops the deletion (see below).
+
+## The teardown sweep
+
+A daily job deletes the tenants of deleting organizations (`app/src/hosted/teardown.rs`). It is the console command `teardown:sweep`, scheduled at 02:00 UTC with `on_one_runner` and `without_overlapping`, only when `HOSTED=true`. Nothing sleeps for a month: each day the sweep tries every deleting organization whose `delete_after` has passed, with `DELETE /admin/v1/tenants/{t}`.
+
+| The server answers | The sweep |
+| --- | --- |
+| 202, or 404 (deleted already) | Deletes the organization's rows, as for an organization without a tenant, and keeps a `deleted_organizations` row. |
+| 409 `delete_hold` | Reads the tenant. Active: someone resumed it, so the organization is no longer deleting (`delete_after` cleared, audit row `organization.deletion_stopped`). Suspended at another time: `delete_after` moves to the new `suspended_at` plus 31 days. Otherwise (the server's clock is behind) it tries again the next day. |
+| Anything else | Logs the failure without the token and tries again the next day. The command exits non-zero. |
+
+The server's hold is 30 days by its own clock; the extra day of `delete_after` covers a clock that runs a little behind.
+

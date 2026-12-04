@@ -4,6 +4,7 @@
 
 pub mod accept;
 pub mod audit_log;
+pub mod deletion;
 pub mod home;
 pub mod invitation_mail;
 pub mod invitation_resends;
@@ -41,7 +42,8 @@ impl<S: Send + Sync> FromRequestParts<S> for Current {
 }
 
 /// Finds the organization of `{org}` and the logged-in account's membership in it, or answers
-/// 404. The member's cache pages under it take the organization's tenant from here.
+/// 404. The member's cache pages under it take the organization's tenant from here. A deleting
+/// organization offers only its account pages (`deletion::open_while_deleting`).
 #[middleware]
 pub async fn in_organization(mut request: Request, next: Next) -> laravel::Result<Response> {
     let public_id = request.route("org").unwrap_or_default().to_owned();
@@ -55,6 +57,17 @@ pub async fn in_organization(mut request: Request, next: Next) -> laravel::Resul
     let Some(membership) = membership_of(&organization, user.id).await? else {
         return Err(laravel::abort(404));
     };
+
+    if organization.is_deleting() {
+        let rest = request
+            .uri()
+            .path()
+            .strip_prefix(&organization.path())
+            .unwrap_or_default();
+        if !deletion::open_while_deleting(rest) {
+            return deletion::closed(&request, &organization);
+        }
+    }
 
     let tenant = organization.tenant_id.as_deref().and_then(|tenant| tenant.parse().ok());
     request.extensions_mut().insert(OrgPlace { public_id, tenant });

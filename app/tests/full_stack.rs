@@ -7,10 +7,11 @@
 //! this test covers the client's calls and its decoders with real values.
 
 use app::cache::{
-    AdminClient, AdminProof, CacheClient, CacheId, Error, JoinDecision, Limits, NewAccessPolicy, NewSignIn, NewTenant,
-    OwnerKey, PolicyGrant, SessionToken, TenantId,
+    AdminClient, AdminProof, CacheClient, CacheId, CreatedTenant, Error, JoinDecision, Limits, NewAccessPolicy,
+    NewSignIn, NewTenant, OwnerKey, PolicyGrant, SessionToken, TenantId,
 };
 use app::config::mode::{OperatorToken, ServerUrl};
+use app::hosted::{teardown, usage};
 use app::models::{CacheEvent, Membership, Notice, Organization, Role, User};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -38,7 +39,7 @@ struct Context {
     /// The request bob filed, which the owner decides.
     join_request: String,
     join_label: String,
-    /// The hosted app's operator token, scoped to tenant creation and reading.
+    /// The hosted app's operator token, with the scopes the hosted service needs.
     app_operator_token: String,
     /// An organization's public id, the name of the tenant the wizard creates.
     organization: String,
@@ -316,7 +317,8 @@ async fn the_apps_calls_work_against_a_real_server(_app: Application) {
         Error::Unauthenticated
     );
 
-    provisioning_creates_a_tenant_whose_proof_also_signs_in(&ctx, &server, &client).await;
+    let created = provisioning_creates_a_tenant_whose_proof_also_signs_in(&ctx, &server, &client).await;
+    usage_is_read_and_a_suspended_tenant_is_held(&ctx, &server, &created).await;
 }
 
 /// The hosted wizard's last step: the tenant is created with the proof on the public listener,
@@ -326,7 +328,7 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
     ctx: &Context,
     server: &ServerUrl,
     client: &CacheClient,
-) {
+) -> CreatedTenant {
     let operator: OperatorToken = ctx.app_operator_token.parse().expect("a token");
     let admin = AdminClient::new(server, operator, Limits::default());
     let request = NewTenant {
@@ -366,6 +368,48 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
         (config.issuer.as_str(), config.client_id.as_str()),
         (ctx.issuer.as_str(), ctx.wizard_client_id.as_str())
     );
+
+    created
+}
+
+/// The hosted service's daily usage read, and deleting an organization: its tenant is suspended,
+/// and the app's scoped token may not delete it before 30 days of suspension by the server's clock.
+async fn usage_is_read_and_a_suspended_tenant_is_held(ctx: &Context, server: &ServerUrl, created: &CreatedTenant) {
+    let operator: OperatorToken = ctx.app_operator_token.parse().expect("a token");
+    let admin = AdminClient::new(server, operator, Limits::default());
+
+    let month = usage::month_of(usage::today());
+    let rows = admin.usage(&month).await.expect("the month's usage");
+    let requests: u64 = rows
+        .iter()
+        .filter(|row| row.tenant == ctx.tenant && row.metric == "requests")
+        .map(|row| row.value)
+        .sum();
+    assert!(requests >= 1, "the tenant's requests are counted: {rows:?}");
+
+    assert_eq!(created.suspended_at, None, "an active tenant has no suspension time");
+    let suspended = admin.suspend_tenant(&created.id).await.expect("suspended");
+    let suspended_at = suspended.suspended_at.expect("the server stamps the suspension");
+    assert_eq!(suspended.status, "suspended");
+    let again = admin.suspend_tenant(&created.id).await.expect("suspended again");
+    assert_eq!(
+        again.suspended_at,
+        Some(suspended_at),
+        "a repeated suspension keeps the time"
+    );
+    let held = admin.delete_tenant(&created.id).await.expect_err("held for 30 days");
+    assert!(held.is_conflict("delete_hold"), "{held:?}");
+    let read = admin.tenant(&created.id).await.expect("the tenant");
+    assert_eq!(
+        (read.status.as_str(), read.suspended_at),
+        ("suspended", Some(suspended_at))
+    );
+    assert!(
+        teardown::delete_after(suspended_at).expect("a time").as_second() >= suspended_at + 31 * 86_400,
+        "the sweep waits past the server's hold"
+    );
+    let unknown: TenantId = "t_00000000000000000000000000".parse().expect("an id");
+    assert!(admin.tenant(&unknown).await.expect_err("no such tenant").is_not_found());
 }
 
 /// The server's event sink posted the batch with bob's join request to the app's address; the

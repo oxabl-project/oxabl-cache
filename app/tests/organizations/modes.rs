@@ -27,6 +27,7 @@ fn new_paths() -> Vec<String> {
         "/invitations/1/resend",
         "/audit-log",
         "/notices",
+        "/deletion",
         "/identity-provider",
         "/identity-provider/pair",
         "/identity-provider/start",
