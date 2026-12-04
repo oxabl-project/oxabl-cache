@@ -102,3 +102,40 @@ An organization has no tenant on the cache server until its owner finishes the i
 **The operator token.** `OXABL_OPERATOR_TOKEN` is a scoped operator token with `tenants:read` and `tenants:write`. `tenants:write` is the server's scope for `POST /admin/v1/tenants` with `admin`; it also allows `PATCH /admin/v1/tenants/{t}` (suspend and resume) and `PUT …/quota`, which billing needs later. `tenants:read` lets the app find a tenant by name, for the recovery below. It is used on the cache server's public listener, so the server runs with `[server] admin_on_public = true`. Make it with `oxabl-cache-admin operator-token create --scopes tenants:read,tenants:write --name app`. It lives only in the app's environment and is never in a page, a prop, a log line or an error message. Without it the wizard says the service is not set up to create tenants, and nothing else changes. If the server refuses the read with 403, the wizard names the missing scope `tenants:read` (never the token) and links nothing.
 
 **Recovery from lost answers.** The server may create the tenant and both answers may be lost (a timeout after the one retry). The proof is then older than ten minutes, and a new test sign-in gets 409 `exists`, because the organization's name is taken. The name is the organization's random public id (122 bits), and only the app's operator token creates tenants with such names, so a tenant under it was made for this organization by an earlier request. On 409 `exists` the app reads `GET /admin/v1/tenants` (the route has no filter and the app reads at most 4 MiB of it), finds the tenant whose name is exactly this organization's public id and, if it is `active`, stores its id as `tenant_id` (the same conditional update, one transaction) with the audit row `tenant.adopted`. The administrator was bound by the earlier request's proof, which was an owner's of this organization, so the page says so and sends the owner to sign in to the caches; the app starts no cache session, because the new proof may be for another pair. A tenant that is not found, not active, or a read that fails changes nothing: the owner gets the plain `exists` message, or, for a 403, the message that names `tenants:read`.
+
+## Notices
+
+The cache server tells the app what happened in each tenant through its event sink ([protocol.md](protocol.md#event-sink)), and the app mails the people of the organization that owns the tenant (`app/src/hosted/notices/`).
+
+**The hook.** `POST /hooks/cache` receives the sink's batches. It sits outside the `web` middleware group: no session, no cookie and no CSRF check, because the server signs each request instead. In order, the app refuses with 429 a client address over `CACHE_EVENTS_PER_MINUTE` (default 60), with 413 a body over 256 KiB, with 503 any request while `CACHE_EVENTS_SECRET` is unset or shorter than 32 characters, and with 401 a request without both `Oxabl-Cache-Timestamp` and `Oxabl-Cache-Signature`, with a timestamp more than five minutes from the app's clock either way, or whose signature is not `v1=` and the lowercase hex HMAC-SHA256 of `<timestamp>.<raw body>` under the secret (or the previous one during a rotation), compared in constant time. All of this happens before the body is parsed and before anything is stored. A signed body that is not a batch of events, each with an `e_…` id, a kind, a `t_…` tenant, a time and a `data` object, is a 400 and stores nothing. Otherwise the app stores each event in `cache_events` once by its id, in one transaction, and answers 200: an event sent again, as the server does when it lost an answer, is a 200 that does nothing more. Self-hosted the path is the 404 page; without the secret the rest of the service works as before.
+
+**The server's side.** The server that the app calls names the hook in its `[notify]` section ([operations.md](operations.md)), with the same secret:
+
+```toml
+[notify]
+url = "https://app.example.com/hooks/cache"      # https on port 443
+secret_file = "/etc/oxabl-cache/notify.secret"   # or secret_env; at least 32 characters
+# allowed_private_ranges = ["10.0.0.0/8"]        # when the app is on the platform's private network
+```
+
+The app reads the secret from `CACHE_EVENTS_SECRET`, without a final line break, as the server does. To rotate it, as the server's docs say, first let the receiver accept both: set the new secret in `CACHE_EVENTS_SECRET` and the old one in `CACHE_EVENTS_PREVIOUS_SECRET`, then give the server the new one, then empty `CACHE_EVENTS_PREVIOUS_SECRET`. The previous secret alone sets up nothing.
+
+**Who gets what.** The app maps the event's tenant to the organization whose `tenant_id` it is. An event of a tenant that no organization owns, and an event of a kind the app does not know, is stored and mails nobody. The kinds, and the roles of the organization each reaches:
+
+| Event | Notice | Owner | Admin | Billing | Member |
+| --- | --- | --- | --- | --- | --- |
+| `join_request.created` | Someone asked to join cache X, with a link to the cache's page | yes | yes | no | no |
+| `token.expiring` | An API token expires in 14 days, and again in 3 | yes | yes | no | no |
+| `quota.warning` | A cache, or the tenant's storage, reached the server's warning level (80% of a hard quota) | yes | yes | yes | no |
+| `quota.full` | A cache, or the tenant's storage, is full | yes | yes | yes | no |
+| `tenant.suspended` | The organization is suspended | yes, always | no | yes | no |
+| `admin.bound` | A principal became a tenant administrator, and how | yes | no | no | no |
+| (billing, later) | A payment failed | yes | no | yes | no |
+
+The quota threshold is the server's: the app sends what the server raises and computes none. A mail names the organization, ids and numbers from the event's data, and a link to the page where someone acts; it takes each field only when it has the exact shape of a server id, a token's public id, a number or a time, so no token, ID token, descriptor or secret reaches a mail, even from a server that sent one.
+
+**Preferences.** Each person chooses on the organization's page `/orgs/{org}/notices` (linked as "notices" in the organization's menu), for that organization only. The page lists the kinds that reach the person's role, each on until turned off; a member sees that the role gets none. An owner cannot turn off the notice of a suspension, and the page says so; billing can. Payment failures have their preference already and are not sent until billing comes. `notice_preferences` keeps one row for each person, organization and kind chosen.
+
+**Sending.** A new event of a known kind for an organization queues one job (`notices.send`, the framework's queue: the `database` driver locally and on the hosted service). The job finds the people its kind reaches and, for each, writes a row in `notices` (unique for the event and the person) and queues the mail in the same transaction, so a job tried again, or the same event received twice, mails nobody twice. The job is tried up to five times, after 10 s, 1 minute and 5 minutes; each mail is the framework's queued mail, which tries three times. The mails are short and plain, through the framework's mail: the `log` mailer locally, `MAIL_MAILER=resend` with `RESEND_API_KEY` in production, as for the account mails.
+
+The tables are `cache_events` (the event id, kind, tenant, organization when one owns the tenant, the data as JSON text, when it happened and when it arrived), `notice_preferences` and `notices`. Like the other hosted tables, they are made in both modes and stay empty self-hosted. An event keeps its row when its organization is deleted.

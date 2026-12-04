@@ -73,6 +73,7 @@ macro_rules! server_id {
 server_id!(TenantId, "t_", "tenant id");
 server_id!(CacheId, "c_", "cache id");
 server_id!(JoinRequestId, "j_", "join request id");
+server_id!(EventId, "e_", "event id");
 
 fn is_server_id(text: &str, prefix: &str) -> bool {
     text.strip_prefix(prefix).is_some_and(|body| {
