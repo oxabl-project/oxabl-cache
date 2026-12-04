@@ -62,7 +62,7 @@ export interface RosterFacts {
 export interface World {
     readonly server: string;
     /**
-     * An operator token with only `tenants:write`, as the hosted app holds it. The server also
+     * An operator token with only `tenants:read` and `tenants:write`, as the hosted app holds it. The server also
      * serves `/admin/v1` on its public listener, to scoped tokens only.
      */
     readonly appOperatorToken: string;
@@ -439,7 +439,7 @@ export async function startWorld(parallelIndex: number): Promise<World> {
             '/admin/v1/operator-tokens',
             {
                 name: 'app',
-                scopes: ['tenants:write'],
+                scopes: ['tenants:read', 'tenants:write'],
             },
         )) as { token: string };
         const signInWith = async (

@@ -28,6 +28,12 @@ const AUDIENCE_HELD: &str = "Another organization uses this issuer and client id
                              client id.";
 const EXISTS: &str = "The cache server already has a tenant under this organization's name, made by an earlier \
                       attempt with another sign-in. Run the test sign-in again; if this stays, contact support.";
+const ADOPTED: &str = "The cache server already had this organization's tenant, made by an earlier attempt whose answer \
+                       never reached this app. It is linked now. Its first administrator is the owner who signed in \
+                       for that attempt. Sign in to the tenant's caches with the identity provider of that attempt.";
+const NO_READ_SCOPE: &str = "The cache server already has a tenant under this organization's name, but this service's \
+                             operator token lacks the scope tenants:read, so the tenant cannot be linked. Nothing \
+                             changed; tell the service's operators.";
 const NEEDS_CLAIM: &str = "The cache server treats this issuer as shared by many organizations. Choose the claim that \
                            names yours.";
 const NO_ANSWER: &str = "The cache server did not answer. Nothing is lost: create the tenant again within ten minutes \
@@ -134,7 +140,7 @@ pub async fn store(
         Err(error) if error.is_conflict("audience_held") => {
             return test_again(&current, &session, &proof, AUDIENCE_HELD);
         }
-        Err(error) if error.is_conflict("exists") => return test_again(&current, &session, &proof, EXISTS),
+        Err(error) if error.is_conflict("exists") => return adopt(admin, &current, &session, &proof).await,
         Err(Error::Unauthenticated) => {
             tracing::error!("the cache server refused the operator token");
             return back(&current, Notice::error(OPERATOR_REFUSED));
@@ -155,11 +161,63 @@ pub async fn store(
         }
     };
 
-    record(organization, current.membership.user_id, &created, &request.admin).await?;
+    let details = json!({
+        "issuer": request.admin.issuer,
+        "client_id": request.admin.client_id,
+        "required_claim": request.admin.required_claim.as_ref().map(|condition| &condition.claim),
+    });
+    record(
+        organization,
+        current.membership.user_id,
+        &created.id.to_string(),
+        AuditAction::TenantCreated,
+        details,
+    )
+    .await?;
     super::forget(&session);
     let signed_in = start_session(&client, &session, organization, &created, &proof.id_token).await?;
 
     back(&current, Notice::ok(if signed_in { SIGNED_IN } else { SIGN_IN_AGAIN }))
+}
+
+/// `409 exists`: the tenant's name is this organization's random public id, which only this
+/// app's operator token uses, so a tenant under it was made for this organization by an earlier
+/// request whose answers were lost. An active one is linked; anything else changes nothing.
+async fn adopt(
+    admin: &AdminClient,
+    current: &Current,
+    session: &Session,
+    proof: &WizardProof,
+) -> laravel::Result<HttpResponse> {
+    let organization = &current.organization;
+    match admin.tenant_named(&organization.public_id).await {
+        Ok(Some(tenant)) if tenant.status == "active" => {
+            record(
+                organization,
+                current.membership.user_id,
+                &tenant.id.to_string(),
+                AuditAction::TenantAdopted,
+                json!({}),
+            )
+            .await?;
+            back(current, Notice::ok(ADOPTED))
+        }
+        Ok(found) => {
+            tracing::warn!(
+                found = found.is_some(),
+                "the tenant under the organization's name is not adopted"
+            );
+            test_again(current, session, proof, EXISTS)
+        }
+        Err(error) if error.is_forbidden() => {
+            tracing::error!("the cache server refused the operator token the scope tenants:read");
+            test_again(current, session, proof, NO_READ_SCOPE)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the tenant under the organization's name could not be read");
+            test_again(current, session, proof, EXISTS)
+        }
+    }
 }
 
 /// A timeout, no connection or a 5xx sends the identical request once more: the server answers
@@ -187,31 +245,20 @@ fn claim_value(id_token: &str, claim: &str) -> Option<String> {
 async fn record(
     organization: &Organization,
     actor: i64,
-    created: &CreatedTenant,
-    admin: &AdminProof,
+    tenant: &str,
+    action: AuditAction,
+    details: serde_json::Value,
 ) -> laravel::Result<()> {
-    let tenant = created.id.to_string();
     let stored = db::transaction(async |_| {
         let stored = update!(Organization::query()
             .filter(Organization::id.eq(organization.id))
             .filter(Organization::tenant_id.is_null()) {
-            tenant_id: Some(tenant.clone()),
+            tenant_id: Some(tenant.to_owned()),
             updated_at: laravel::now(),
         })
         .await?;
         if stored == 1 {
-            AuditEntry::record(
-                organization.id,
-                Some(actor),
-                AuditAction::TenantCreated,
-                &tenant,
-                json!({
-                    "issuer": admin.issuer,
-                    "client_id": admin.client_id,
-                    "required_claim": admin.required_claim.as_ref().map(|condition| &condition.claim),
-                }),
-            )
-            .await?;
+            AuditEntry::record(organization.id, Some(actor), action, tenant, details).await?;
         }
 
         Ok(stored)
@@ -219,7 +266,7 @@ async fn record(
     .await?;
     if stored == 0 {
         let now = Organization::find_or_fail(organization.id).await?;
-        if now.tenant_id.as_deref() != Some(tenant.as_str()) {
+        if now.tenant_id.as_deref() != Some(tenant) {
             tracing::error!(organization = %organization.public_id, "the organization has another tenant already");
             return Err(laravel::abort_with(
                 409,

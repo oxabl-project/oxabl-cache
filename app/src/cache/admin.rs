@@ -82,7 +82,7 @@ pub struct NewTenant {
     pub admin: AdminProof,
 }
 
-/// A tenant as the server answers it.
+/// A tenant as the server answers it, on creation or in the list.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CreatedTenant {
     pub id: TenantId,
@@ -109,5 +109,21 @@ impl AdminClient {
         let answer = self.client.send(request, self.client.limits().response_bytes).await?;
 
         decode_json(&answer.body)
+    }
+
+    /// The tenant named `name`, from `GET /admin/v1/tenants` (it needs `tenants:read`; the route
+    /// has no filter, so the list is read whole). Only an exact name matches, whatever the
+    /// answer holds.
+    pub async fn tenant_named(&self, name: &str) -> Result<Option<CreatedTenant>, Error> {
+        #[derive(Deserialize)]
+        struct Listed {
+            tenants: Vec<CreatedTenant>,
+        }
+
+        let request = self.client.admin_request(Method::GET, "/admin/v1/tenants", &self.token);
+        let answer = self.client.send(request, self.client.limits().response_bytes).await?;
+        let listed: Listed = decode_json(&answer.body)?;
+
+        Ok(listed.tenants.into_iter().find(|tenant| tenant.name == name))
     }
 }

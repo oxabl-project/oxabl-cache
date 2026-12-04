@@ -231,9 +231,13 @@ fn tenants(answer: impl Into<client::FakeHandler>) -> HttpFake {
 }
 
 async fn audit_rows(organization: &Organization) -> Vec<AuditEntry> {
+    audit_rows_of(organization, "tenant.created").await
+}
+
+async fn audit_rows_of(organization: &Organization, action: &str) -> Vec<AuditEntry> {
     AuditEntry::query()
         .filter(AuditEntry::organization_id.eq(organization.id))
-        .filter(AuditEntry::action.eq("tenant.created"))
+        .filter(AuditEntry::action.eq(action))
         .get()
         .await
         .expect("a query")
@@ -817,10 +821,6 @@ async fn each_refusal_is_said_in_plain_words_and_leads_back_to_the_test_sign_in(
             "tenant_create.409",
             "Another organization uses this issuer and client id",
         ),
-        (
-            "tenant_create_exists.409",
-            "already has a tenant under this organization's name",
-        ),
     ];
 
     for (recording, expected) in refusals {
@@ -944,4 +944,161 @@ async fn without_an_operator_token_the_wizard_says_the_service_is_not_configured
         .assert_inertia()
         .equals("can.set_up_sign_in", true);
     http.assert_nothing_sent();
+}
+
+/// The recorded tenant list, with the tenant the recording made under `name` instead of the
+/// recording's organization.
+fn listing(recording: &str, name: &str) -> Recorded {
+    let recorded_name = context().organization;
+    Recorded::load(recording).with_body(|body| {
+        for tenant in body["tenants"].as_array_mut().expect("tenants") {
+            if tenant["name"] == recorded_name.as_str() {
+                tenant["name"] = name.into();
+            }
+        }
+    })
+}
+
+/// The server answers the creation with `409 exists`, then the read with `read`.
+fn exists_then(read: impl Into<client::FakeHandler>) -> HttpFake {
+    let exists = Recorded::load("tenant_create_exists.409");
+    client::fake()
+        .with(&exists.url(), client::sequence().push(exists.response()).push(read))
+        .prevent_stray_requests()
+}
+
+fn read_tenants(request: &Request) -> bool {
+    request.method().as_str() == "GET" && request.url() == format!("{SERVER}{TENANTS}")
+}
+
+#[laravel::test(app = hosted)]
+async fn a_tenant_an_earlier_request_made_is_adopted_once(app: Application) {
+    let world = World::new().await;
+    let name = world.organization.public_id.clone();
+    let http = exists_then(listing("tenants_list.200", &name).response());
+    let (back, _token) = proven(&app, &world, ISSUER, json!({})).await;
+
+    let done = confirm(&app, &world, &back, json!({})).await;
+
+    let tenant = recorded_tenant();
+    done.assert_session_missing("idp_wizard_proof")
+        .assert_session_missing("idp_wizard_sign_in");
+    assert_eq!(tenant_of(&world.organization).await.as_deref(), Some(tenant.as_str()));
+    let rows = audit_rows_of(&world.organization, "tenant.adopted").await;
+    assert_eq!(rows.len(), 1, "one audit row");
+    assert_eq!(
+        (rows[0].actor_id, rows[0].target.as_str(), &rows[0].details),
+        (Some(world.owner.id), tenant.as_str(), &json!({}))
+    );
+    assert!(
+        audit_rows(&world.organization).await.is_empty(),
+        "no creation is recorded"
+    );
+    assert_eq!(
+        http.sent().iter().filter(|request| create_tenant(request)).count(),
+        1,
+        "no second creation"
+    );
+    http.assert_sent(|request| read_tenants(request) && by_operator(request));
+    http.assert_sent_count(2);
+    let (shown, message) = said(&app, &world, &world.organization, &done).await;
+    assert!(
+        message.starts_with("The cache server already had this organization's tenant"),
+        "{message}"
+    );
+    assert!(message.contains("Sign in to the tenant's caches"), "{message}");
+    shown.assert_inertia().equals("wizard.step", "done");
+    shown.assert_session_missing(&format!("org_members.{}", world.organization.public_id));
+    assert!(OPERATOR_TOKEN.len() >= 20);
+    for response in [&back, &done, &shown] {
+        response
+            .assert_dont_see(OPERATOR_TOKEN)
+            .assert_dont_see("wizardoperatorsecretofthetests")
+            .assert_dont_see(SIGNATURE);
+    }
+
+    // Stored once: a second confirmation sends nothing and writes nothing.
+    let again = confirm(&app, &world, &shown, json!({})).await;
+    let (_, message) = said(&app, &world, &world.organization, &again).await;
+    assert_eq!(message, "This organization has its tenant already.");
+    http.assert_sent_count(2);
+    assert_eq!(audit_rows_of(&world.organization, "tenant.adopted").await.len(), 1);
+}
+
+type Case = (&'static str, client::FakeHandler, &'static str);
+
+/// Each case ends the same way: nothing stored, no audit row, back at the test sign-in with the
+/// words of its third part. `cases` gets the organization's public id. The sign-in throttle
+/// allows about four cases in one test.
+async fn assert_not_adopted(app: &Application, cases: impl FnOnce(&str) -> Vec<Case>) {
+    let world = World::new().await;
+    for (case, read, expected) in cases(&world.organization.public_id) {
+        let http = exists_then(read);
+        let (back, _token) = proven(app, &world, ISSUER, json!({})).await;
+
+        let answered = confirm(app, &world, &back, json!({})).await;
+
+        answered
+            .assert_session_missing("idp_wizard_proof")
+            .assert_session_has("idp_wizard_sign_in.issuer", ISSUER);
+        let (shown, message) = said(app, &world, &world.organization, &answered).await;
+        assert!(message.contains(expected), "{case}: {message}");
+        assert!(!message.contains("oxo_"), "{case}: {message}");
+        shown.assert_inertia().equals("wizard.step", "test");
+        let reads = http.sent().iter().filter(|request| read_tenants(request)).count();
+        assert_eq!(reads, 1, "{case}");
+        assert_eq!(tenant_of(&world.organization).await, None, "{case}");
+        assert!(audit_rows(&world.organization).await.is_empty(), "{case}");
+        let adopted = audit_rows_of(&world.organization, "tenant.adopted").await;
+        assert!(adopted.is_empty(), "{case}");
+    }
+}
+
+const EXISTS_WORDS: &str = "already has a tenant under this organization's name";
+
+#[laravel::test(app = hosted)]
+async fn only_an_active_tenant_under_this_organizations_own_name_is_adopted(app: Application) {
+    assert_not_adopted(&app, |name| {
+        let empty = Recorded::load("tenants_list.200").with_body(|body| body["tenants"] = json!([]));
+        let crafted = Organization::new_public_id();
+
+        vec![
+            ("not found", empty.response().into(), EXISTS_WORDS),
+            (
+                "suspended",
+                listing("tenants_list_suspended.200", name).response().into(),
+                EXISTS_WORDS,
+            ),
+            (
+                "another name, as a crafted answer would give",
+                listing("tenants_list.200", &crafted).response().into(),
+                EXISTS_WORDS,
+            ),
+        ]
+    })
+    .await;
+}
+
+#[laravel::test(app = hosted)]
+async fn a_read_that_fails_adopts_nothing(app: Application) {
+    assert_not_adopted(&app, |_| {
+        vec![
+            (
+                "a refused read",
+                Recorded::load("tenants_list.403").response().into(),
+                "lacks the scope tenants:read",
+            ),
+            (
+                "a server error",
+                client::response().status(500).body("").into(),
+                EXISTS_WORDS,
+            ),
+            (
+                "an answer of the wrong shape",
+                client::response().status(200).body("{\"tenants\": 7}").into(),
+                EXISTS_WORDS,
+            ),
+        ]
+    })
+    .await;
 }

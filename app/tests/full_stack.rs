@@ -35,7 +35,7 @@ struct Context {
     /// The request bob filed, which the owner decides.
     join_request: String,
     join_label: String,
-    /// The hosted app's operator token, scoped to tenant creation.
+    /// The hosted app's operator token, scoped to tenant creation and reading.
     app_operator_token: String,
     /// An organization's public id, the name of the tenant the wizard creates.
     organization: String,
@@ -315,6 +315,13 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
     );
     let again = admin.create_tenant(&request).await.expect("the identical request");
     assert_eq!(again, created, "the retry answers the same tenant");
+    let found = admin.tenant_named(&ctx.organization).await.expect("the list");
+    assert_eq!(
+        found.as_ref(),
+        Some(&created),
+        "the list names the tenant the organization's name made"
+    );
+    assert_eq!(admin.tenant_named("o_nobodys").await.expect("the list"), None);
 
     let session = client
         .exchange(Some(&created.id), &ctx.wizard_proof)

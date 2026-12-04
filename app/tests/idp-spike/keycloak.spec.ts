@@ -3,8 +3,16 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path';
 import { expect, test as base, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { BINARY, environment, newPerson, run, start, type Person } from './support/cli';
-import { claimsOf, deviceGrant, approveDevice, keycloakLogin, loopbackIdToken } from './support/flows';
-import { CLIENT_ID, ISSUER, ORIGIN, type ClientSettings } from './support/keycloak';
+import {
+    claimsOf,
+    deviceGrant,
+    approveDevice,
+    keycloakLogin,
+    keycloakReauthenticate,
+    loopbackIdToken,
+} from './support/flows';
+import { confirmPassword, openWizard } from '../browser/support/wizard';
+import { CLIENT_ID, ISSUER, ORIGIN, USER, type ClientSettings } from './support/keycloak';
 import { startStack, type Stack } from './support/stack';
 
 /** What each step found, one line each, for the report. */
@@ -168,30 +176,49 @@ test('4 the browser sign-in fails without the web origin', async ({ stack, brows
     await stack.keycloak.updateClient(stack.clientSettings());
 });
 
+/** A tenant the harness acts in as its administrator. */
+interface Tenant {
+    readonly id: string;
+    readonly clientId: string;
+    /** The directory name of the owner's machine. */
+    readonly owner: string;
+    /** A call to the cache server as a tenant administrator. */
+    readonly asAdmin: (method: string, route: string, body?: unknown) => Promise<unknown>;
+}
+
+const mainTenant = (stack: Stack): Tenant => ({
+    id: stack.tenant,
+    clientId: CLIENT_ID,
+    owner: 'owner',
+    asAdmin: stack.asAdmin,
+});
+
 /** An owner's repository: the owner's identity, a cache the owner's key signs, and `[login]`. */
 async function ownerRepository(
     stack: Stack,
     withClientId: boolean,
+    tenant: Tenant = mainTenant(stack),
+    login?: string,
 ): Promise<{ owner: Person; cache: string; toml: string }> {
-    const owner = newPerson(stack.dir, 'owner', stack.caFile);
+    const owner = newPerson(stack.dir, tenant.owner, stack.caFile);
     const made = JSON.parse(
         run(owner, ['identity', 'new', '--file', path.join(owner.dir, 'identity')], ['--json']),
     ) as { signing_key_hex: string };
     const cache = (
-        (await stack.asAdmin('POST', '/v1/tenant/caches', {
+        (await tenant.asAdmin('POST', '/v1/tenant/caches', {
             display_name: 'CLI codebase',
             owner_keys: [made.signing_key_hex],
         })) as {
             id: string;
         }
     ).id;
-    await stack.asAdmin(
+    await tenant.asAdmin(
         'POST',
         '/v1/tenant/access-policies',
         readerPolicy('cli-readers', 'groups', '/oxabl-readers', [cache]),
     );
     const token = (
-        (await stack.asAdmin('POST', '/v1/tenant/tokens', {
+        (await tenant.asAdmin('POST', '/v1/tenant/tokens', {
             name: 'owner',
             scopes: ['read', 'cache:admin'],
             caches: [cache],
@@ -204,12 +231,13 @@ async function ownerRepository(
     const init = JSON.parse(
         run(
             owner,
-            ['init', '--server', stack.serverUrl, '--tenant', stack.tenant, '--cache', cache, '--label', 'owner'],
+            ['init', '--server', stack.serverUrl, '--tenant', tenant.id, '--cache', cache, '--label', 'owner'],
             ['--json', '--token-file', tokenFile],
         ),
     ) as { cache_toml: string };
-    const login = `\n[login]\nissuer = "${ISSUER}"\n${withClientId ? `client_id = "${CLIENT_ID}"\n` : ''}`;
-    const toml = `${init.cache_toml}${login}`;
+    const table =
+        login ?? `\n[login]\nissuer = "${ISSUER}"\n${withClientId ? `client_id = "${tenant.clientId}"\n` : ''}`;
+    const toml = `${init.cache_toml}${table}`;
     owner.writeCacheToml(toml);
     writeFileSync(path.join(owner.dir, 'token-path'), tokenFile);
     return { owner, cache, toml };
@@ -356,6 +384,143 @@ test('9 a device grant with a PKCE challenge works while the client requires PKC
     );
     expect(claims['aud']).toBe(CLIENT_ID);
     expect(claims['groups']).toEqual(['/oxabl-readers']);
+});
+
+const WIZARD_CLIENT_ID = 'oxabl-wizard-spike';
+
+test('10 the wizard creates a tenant from a registration at Keycloak, and login and join work against it', async ({
+    stack,
+    browser,
+}) => {
+    const hosted = await stack.startHostedApp();
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    const page = await context.newPage();
+    const violations = watchPolicy(page);
+    const authorizations: URL[] = [];
+    page.on('request', (request) => {
+        if (request.url().startsWith(`${ORIGIN}/realms/`) && request.url().includes('/auth?')) {
+            authorizations.push(new URL(request.url()));
+        }
+    });
+
+    // The owner has a recent confirmation and a single sign-on session at Keycloak already, so only
+    // prompt=login makes the test sign-in ask for the password again.
+    await context.newPage().then(async (other) => {
+        await other.goto(`${ORIGIN}/realms/oxabl/account`);
+        await keycloakLogin(other);
+        await expect(other).toHaveURL(new RegExp(`^${ORIGIN}/realms/oxabl/account`));
+        await other.close();
+    });
+    const id = await openWizard(page, hosted);
+    const base = `${hosted.origin}/orgs/${id}`;
+    await confirmPassword(page, hosted);
+    await page.goto(`${base}/identity-provider`);
+    await page.getByLabel('Identity provider', { exact: true }).selectOption('keycloak');
+
+    // Register the client from the page's own values.
+    const shown = await page.locator('[data-provider=keycloak] code').allInnerTexts();
+    const redirectUris = shown.filter((text) => text.endsWith('/sign-in/callback') || text.endsWith('/*'));
+    const webOrigins = shown.filter((text) => text === hosted.origin);
+    expect(redirectUris, 'the page shows the redirect address and the loopback address').toEqual([
+        `${base}/sign-in/callback`,
+        'http://127.0.0.1/*',
+    ]);
+    expect(webOrigins, 'the page shows the web origin').toEqual([hosted.origin]);
+    await stack.keycloak.addClient(WIZARD_CLIENT_ID, {
+        redirectUris,
+        webOrigins,
+        pkce: 'S256',
+        deviceGrant: true,
+        publicClient: true,
+    });
+    // The page tells the owner to add the group claim for access policies.
+    await stack.keycloak.addClaimMappers(WIZARD_CLIENT_ID);
+    await page.getByLabel('Issuer', { exact: true }).fill(ISSUER);
+    await page.getByLabel('Client id', { exact: true }).fill(WIZARD_CLIENT_ID);
+    await page.getByRole('button', { name: 'Continue to the test sign-in' }).click();
+    await expect(page.locator('[data-state=test]')).toBeVisible();
+
+    // The test sign-in asks for the password again, though a session exists.
+    await page.getByRole('button', { name: 'Sign in with the identity provider' }).click();
+    await keycloakReauthenticate(page);
+    await expect(page.locator('[data-state=preview]')).toBeVisible();
+    const asked = authorizations.filter((url) => url.searchParams.get('client_id') === WIZARD_CLIENT_ID).at(-1);
+    expect(asked?.searchParams.get('prompt')).toBe('login');
+    expect(asked?.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(asked?.searchParams.get('redirect_uri')).toBe(`${base}/sign-in/callback`);
+    await expect(page.getByTestId('identity').getByText(USER.email, { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Create the tenant' }).click();
+    await expect(
+        page.getByText('The tenant is created. You are its first administrator and signed in to its caches.'),
+    ).toBeVisible();
+    const tenant = (await page.locator('[data-state=done] p code').first().innerText()).trim();
+    const loginTable = await page.locator('pre code').filter({ hasText: '[login]' }).innerText();
+    expect(loginTable).toContain(`issuer = "${ISSUER}"`);
+    expect(loginTable).toContain(`client_id = "${WIZARD_CLIENT_ID}"`);
+    await page.getByRole('link', { name: 'caches', exact: true }).first().click();
+    await expect(page).toHaveURL(`${base}/caches`);
+    await expect(page.getByRole('heading', { name: 'Caches', level: 1 })).toBeVisible();
+    await expect(page.getByText('This account sees no cache yet.')).toBeVisible();
+    record('wizard against Keycloak', `tenant ${tenant} created for ${id}; the owner's cache session reads /caches`);
+
+    // The owner is the tenant's administrator at Keycloak's own ID token.
+    const { idToken } = await loopbackIdToken(stack.keycloak.ca, browser, { clientId: WIZARD_CLIENT_ID });
+    const opened = await fetch(`${stack.serverUrl}/v1/auth/oidc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ tenant, id_token: idToken }),
+    });
+    expect(opened.status, 'the wizard client signs in to the new tenant').toBe(200);
+    const session = ((await opened.json()) as { token: string }).token;
+    const asOwner = async (method: string, route: string, body?: unknown): Promise<unknown> => {
+        const answer = await fetch(`${stack.serverUrl}${route}`, {
+            method,
+            headers: { authorization: `Bearer ${session}`, 'content-type': 'application/json' },
+            body: body === undefined ? null : JSON.stringify(body),
+        });
+        const text = await answer.text();
+        expect(answer.ok, `${method} ${route}: ${String(answer.status)} ${text}`).toBe(true);
+        return text === '' ? null : (JSON.parse(text) as unknown);
+    };
+    const target: Tenant = { id: tenant, clientId: WIZARD_CLIENT_ID, owner: 'wizard-owner', asAdmin: asOwner };
+    const repository = await ownerRepository(stack, true, target, `\n${loginTable}`);
+
+    // `join`: the loopback redirect and PKCE, against the new tenant.
+    const joiner = newPerson(stack.dir, 'wizard-joiner', stack.caFile);
+    joiner.writeCacheToml(repository.toml);
+    const joining = start(joiner, ['join']);
+    const [, signInUrl] = await joining.stderrMatch(/Sign in at: (\S+)/);
+    expect(signInUrl).toContain(`client_id=${WIZARD_CLIENT_ID}`);
+    const joinContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    const joinPage = await joinContext.newPage();
+    await joinPage.goto(signInUrl ?? '');
+    await keycloakLogin(joinPage);
+    await expect(joinPage.getByText('Signed in. You can close this tab.')).toBeVisible();
+    const joined = await joining.done;
+    expect(joined.code, joined.stderr).toBe(0);
+    record('wizard tenant: join', `exit 0, ${joined.stdout.trim().slice(0, 120)}`);
+    await joinContext.close();
+
+    // `login`: the device grant, and a session in the new tenant.
+    const member = newPerson(stack.dir, 'wizard-member', stack.caFile);
+    member.writeCacheToml(repository.toml);
+    const login = start(member, ['login']);
+    const [, complete] = await login.stderrMatch(/or open (\S+)/);
+    const loginContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    await approveDevice(await loginContext.newPage(), complete ?? '');
+    const ended = await login.done;
+    expect(ended.code, ended.stderr).toBe(0);
+    const stored = JSON.parse(readFileSync(path.join(member.dir, 'state', 'session', tenant), 'utf8')) as {
+        token: string;
+    };
+    const me = await fetch(`${stack.serverUrl}/v1/me`, { headers: { authorization: `Bearer ${stored.token}` } });
+    expect(me.status, "the device-grant session is the new tenant's").toBe(200);
+    record('wizard tenant: login', `exit 0, /v1/me ${String(me.status)}`);
+    await loginContext.close();
+
+    expect(violations, 'CSP and Trusted Types violations').toEqual([]);
+    await context.close();
 });
 
 test.describe('each setting of the registration is needed', () => {

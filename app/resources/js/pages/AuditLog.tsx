@@ -27,6 +27,8 @@ const ACTIONS: Readonly<Record<string, string>> = {
     'member.role_changed': 'Changed the role of',
     'member.removed': 'Removed',
     'member.left': 'Left',
+    'tenant.created': 'Created the tenant',
+    'tenant.adopted': 'Linked the tenant an earlier attempt made',
 };
 
 function detailsText(details: Record<string, unknown>): string {

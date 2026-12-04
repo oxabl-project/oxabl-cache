@@ -34,10 +34,12 @@ export interface Keycloak {
     readonly ca: Buffer;
     /** Creates the realm, the user, the group and the one client. */
     readonly configure: (client: ClientSettings) => Promise<void>;
+    /** Registers another client in the realm, as an owner does for the wizard's new tenant. */
+    readonly addClient: (clientId: string, client: ClientSettings) => Promise<void>;
     /** Replaces the client's settings. */
     readonly updateClient: (client: ClientSettings) => Promise<void>;
-    /** Adds the group claim and the realm roles claim to the client's ID tokens. */
-    readonly addClaimMappers: () => Promise<void>;
+    /** Adds the group claim and the realm roles claim to a client's ID tokens (the app's client by default). */
+    readonly addClaimMappers: (clientId?: string) => Promise<void>;
     /** Adds the realm roles mapper with Keycloak's own claim name, `realm_access.roles`, to the ID token. */
     readonly addNestedRolesMapper: () => Promise<void>;
     readonly stop: () => void;
@@ -127,9 +129,9 @@ function attributes(client: ClientSettings): Record<string, string> {
 }
 
 /** The registration, as the wizard's text describes it. */
-function clientBody(client: ClientSettings) {
+function clientBody(client: ClientSettings, clientId: string = CLIENT_ID) {
     return {
-        clientId: CLIENT_ID,
+        clientId,
         protocol: 'openid-connect',
         publicClient: client.publicClient,
         standardFlowEnabled: true,
@@ -215,8 +217,8 @@ export async function startKeycloak(certificateFile: string, keyFile: string, ca
         }
         return answer;
     };
-    const clientUuid = async (): Promise<string> => {
-        const found = JSON.parse((await admin('GET', `/${REALM}/clients?clientId=${CLIENT_ID}`)).body) as {
+    const clientUuid = async (clientId: string = CLIENT_ID): Promise<string> => {
+        const found = JSON.parse((await admin('GET', `/${REALM}/clients?clientId=${clientId}`)).body) as {
             id: string;
         }[];
         const first = found[0];
@@ -265,11 +267,14 @@ export async function startKeycloak(certificateFile: string, keyFile: string, ca
             await admin('POST', `/${REALM}/users/${user.id}/role-mappings/realm`, [role]);
             await admin('POST', `/${REALM}/clients`, clientBody(client));
         },
+        addClient: async (clientId, client) => {
+            await admin('POST', `/${REALM}/clients`, clientBody(client, clientId));
+        },
         updateClient: async (client) => {
             await admin('PUT', `/${REALM}/clients/${await clientUuid()}`, clientBody(client));
         },
-        addClaimMappers: async () => {
-            const id = await clientUuid();
+        addClaimMappers: async (clientId = CLIENT_ID) => {
+            const id = await clientUuid(clientId);
             await admin(
                 'POST',
                 `/${REALM}/clients/${id}/protocol-mappers/models`,

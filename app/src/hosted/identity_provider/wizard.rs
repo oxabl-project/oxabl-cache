@@ -14,8 +14,9 @@ use crate::hosted::organizations::Current;
 use crate::http::handlers::sign_in_settings::Notice;
 use crate::http::sign_in::{Claims, with_connect_src};
 
-pub const NOT_CONFIGURED: &str = "The hosted service is not set up to create tenants yet (it has no operator token), so \
-                                  this wizard cannot finish. Everything else works as before.";
+pub const NOT_CONFIGURED: &str = "The hosted service is not set up to create tenants yet (it has no operator token with \
+                                  the scopes tenants:read and tenants:write), so this wizard cannot finish. Everything \
+                                  else works as before.";
 const HAS_TENANT: &str = "This organization has its tenant already. Change its sign-in on the sign-in settings page.";
 
 /// The addresses the registration at the identity provider needs, with this organization's values.
