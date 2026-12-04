@@ -7,6 +7,7 @@ use super::accounts::{
     account, confirm_password, forgot_password, log_in, log_out, password, providers, reset_password, sign_up, social,
     verification,
 };
+use super::billing;
 use super::identity_provider::{owner_recently_confirmed, sign_in as wizard_sign_in, tenant, wizard};
 use super::notices::preferences as notice_preferences;
 use super::organizations::limits::{throttle_acceptance, throttle_invitations};
@@ -99,6 +100,7 @@ fn organization_routes(route: &mut Router) {
             .middleware(throttle_invitations);
         route.get("/audit-log", audit_log::index);
         route.get("/notices", notice_preferences::show);
+        billing::organization_routes(route);
         route.put("/notices", notice_preferences::update);
         route.middleware(deletion::owner_recently_confirmed).group(|route| {
             route.get("/deletion", deletion::show);

@@ -17,7 +17,7 @@ policyTest(
         await expect(suspension).toBeChecked();
         await expect(suspension).toBeDisabled();
         await expect(page.getByText('Owners always get this notice: it cannot be turned off.')).toBeVisible();
-        await expect(page.getByText('Not sent yet: it comes with billing.')).toBeVisible();
+        await expect(page.getByRole('checkbox', { name: 'Failed payments' })).toBeChecked();
 
         await joins.click();
         await expect(joins).not.toBeChecked();

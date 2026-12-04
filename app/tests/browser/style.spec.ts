@@ -336,6 +336,15 @@ const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp, wo
         },
     ],
     [
+        'billing',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            const id = await newOrganization(page, app, 'Style Works');
+            await page.goto(`${app.origin}/orgs/${id}/billing`);
+            await expect(page.getByRole('button', { name: 'Choose Team' })).toBeVisible();
+        },
+    ],
+    [
         'invitation, for another email',
         async (page, app) => {
             await verifiedAccount(page, app);

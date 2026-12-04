@@ -15,7 +15,10 @@ use serde_json::json;
 
 use super::Current;
 use crate::cache::{Error, Provisioning, TenantId};
+use crate::config::billing::Billing;
 use crate::hosted::accounts::recent;
+use crate::hosted::billing::events::is_live;
+use crate::hosted::billing::stripe::Stripe;
 use crate::hosted::teardown;
 use crate::http::handlers::sign_in_settings::Notice;
 use crate::http::member::{Member, OrgPlace, Place};
@@ -28,6 +31,11 @@ const NOT_CONFIGURED: &str = "The hosted service has no operator token, so it ca
                               tenant. Nothing changed; tell the service's operators.";
 const OPERATOR_REFUSED: &str = "The cache server refused this service's operator token the scope tenants:write, so \
                                 the tenant was not suspended. Nothing changed; tell the service's operators.";
+const BILLING_NOT_CONFIGURED: &str = "The organization has a subscription, and billing is not configured on this \
+                                      service, so it cannot be cancelled. Nothing changed; tell the service's \
+                                      operators.";
+const CANCELED_ALREADY: &str = "The organization's subscription is cancelled already: choose a plan on its billing \
+                                page to keep it.";
 const NO_TENANT_ON_SERVER: &str = "The cache server does not know this organization's tenant. Nothing changed; tell \
                                    the service's operators.";
 
@@ -88,41 +96,53 @@ pub async fn store(
     if form.name.trim() != organization.name {
         return back(&current, Notice::error(NAME_MISMATCH));
     }
-    cancel_subscription(organization).await?;
+    let tenant = match organization.tenant_id.as_deref().map(str::parse::<TenantId>) {
+        None => None,
+        Some(Ok(tenant)) => Some(tenant),
+        Some(Err(_)) => return Err(laravel::Error::msg("the organization's tenant id is not a tenant id")),
+    };
+    let admin = provisioning.client();
+    if tenant.is_some() && admin.is_none() {
+        return back(&current, Notice::error(NOT_CONFIGURED));
+    }
+    let canceled = match cancel_subscription(&current).await? {
+        Ok(canceled) => canceled,
+        Err(message) => return back(&current, Notice::error(message)),
+    };
+    // A failure after the cancellation says that the subscription is gone already.
+    let fail = |message: &str| {
+        let message = if canceled {
+            format!("{message} {CANCELED_ALREADY}")
+        } else {
+            message.to_owned()
+        };
+        back(&current, Notice::error(message))
+    };
 
-    let Some(tenant) = organization.tenant_id.as_deref() else {
+    let (Some(tenant), Some(admin)) = (tenant, admin) else {
         teardown::remove(organization).await?;
         forget_cache_session(&session, organization);
         inertia::flash("notice", Notice::ok(format!("{} is deleted.", organization.name)))?;
         return inertia::location("/orgs");
     };
-    let tenant: TenantId = tenant
-        .parse()
-        .map_err(|_| laravel::Error::msg("the organization's tenant id is not a tenant id"))?;
-    let Some(admin) = provisioning.client() else {
-        return back(&current, Notice::error(NOT_CONFIGURED));
-    };
     let suspended = match admin.suspend_tenant(&tenant).await {
         Ok(suspended) => suspended,
         Err(error) if error.is_forbidden() => {
             tracing::error!("the cache server refused the operator token the scope tenants:write");
-            return back(&current, Notice::error(OPERATOR_REFUSED));
+            return fail(OPERATOR_REFUSED);
         }
         Err(error) if error.is_not_found() => {
             tracing::error!(organization = %organization.public_id, "the cache server does not know the tenant");
-            return back(&current, Notice::error(NO_TENANT_ON_SERVER));
+            return fail(NO_TENANT_ON_SERVER);
         }
         Err(error) => {
             tracing::warn!(%error, "the cache server did not suspend the tenant");
-            return back(&current, Notice::error(not_suspended(&error)));
+            return fail(&not_suspended(&error));
         }
     };
     let Some(suspended_at) = suspended.suspended_at else {
         tracing::error!(organization = %organization.public_id, "the suspended tenant has no suspended_at");
-        return back(
-            &current,
-            Notice::error("The cache server's answer had no suspension time. Nothing changed; try again."),
-        );
+        return fail("The cache server's answer had no suspension time. Nothing changed; try again.");
     };
     let delete_after = teardown::delete_after(suspended_at)?;
     mark_deleting(&current, delete_after).await?;
@@ -140,10 +160,40 @@ pub async fn store(
     inertia::location(organization.path())
 }
 
-/// Where the subscription is cancelled once billing exists. It does nothing yet: no organization
-/// has a subscription.
-async fn cancel_subscription(_organization: &Organization) -> laravel::Result<()> {
-    Ok(())
+/// Cancels the organization's subscription in Stripe first, at once, so nothing is charged for
+/// an organization on its way out. Without a live subscription there is nothing to cancel. When
+/// Stripe does not cancel it, nothing else happens and the page says why.
+async fn cancel_subscription(current: &Current) -> laravel::Result<Result<bool, String>> {
+    let organization = &current.organization;
+    let live = organization.subscription_status.as_deref().is_some_and(is_live);
+    let Some(subscription) = organization.stripe_subscription_id.as_deref().filter(|_| live) else {
+        return Ok(Ok(false));
+    };
+    let billing = laravel::config().section::<Billing>().clone();
+    let Some(stripe) = Stripe::from_config(&billing) else {
+        return Ok(Err(BILLING_NOT_CONFIGURED.to_owned()));
+    };
+    if let Err(error) = stripe.cancel(subscription).await {
+        tracing::warn!(%error, organization = %organization.public_id, "Stripe did not cancel the subscription");
+        return Ok(Err(format!(
+            "Stripe did not cancel the organization's subscription ({error}), so nothing changed. Try again."
+        )));
+    }
+    update!(Organization::query().filter(Organization::id.eq(organization.id)) {
+        subscription_status: Some("canceled".to_owned()),
+        updated_at: laravel::now(),
+    })
+    .await?;
+    AuditEntry::record(
+        organization.id,
+        Some(current.membership.user_id),
+        AuditAction::SubscriptionCanceled,
+        &organization.name,
+        json!({ "subscription": subscription }),
+    )
+    .await?;
+
+    Ok(Ok(true))
 }
 
 /// Marks the organization `deleting`, revokes its open invitations and writes the audit row, in one
@@ -153,7 +203,7 @@ async fn mark_deleting(current: &Current, delete_after: Timestamp) -> laravel::R
     db::transaction(async |_| {
         let marked = update!(Organization::query()
             .filter(Organization::id.eq(organization.id))
-            .filter(Organization::status.eq(OrganizationStatus::Active)) {
+            .filter(Organization::status.is_in([OrganizationStatus::Active, OrganizationStatus::Lapsed])) {
             status: OrganizationStatus::Deleting,
             delete_after: Some(delete_after),
             updated_at: laravel::now(),

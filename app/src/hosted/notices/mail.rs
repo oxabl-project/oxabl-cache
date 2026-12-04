@@ -82,7 +82,22 @@ impl NoticeMail {
                     ),
                 )
             }
-            NoticeKind::PaymentFailed => (format!("A payment of {name} failed"), format!("{home}\n")),
+            NoticeKind::PaymentFailed => {
+                let until = fields
+                    .time("grace_ends_at")
+                    .map(|at| format!(" by {at}"))
+                    .unwrap_or_default();
+                (
+                    format!("A payment of {name} failed"),
+                    format!(
+                        "A payment of {name}'s subscription failed. Stripe tries the payment again. If no \
+                         payment succeeds{until}, the organization's tenant is suspended: nobody can sign in \
+                         to its caches until a payment succeeds. Check the payment method on the billing \
+                         page:\n\n{}\n",
+                        laravel::url::to(&format!("{}/billing", organization.path())),
+                    ),
+                )
+            }
         };
 
         Self {

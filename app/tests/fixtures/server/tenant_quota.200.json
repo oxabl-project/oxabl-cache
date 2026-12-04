@@ -1,0 +1,19 @@
+{
+  "body": {
+    "burst": 100,
+    "created_at": 1796412782,
+    "egress_bytes": 536870912000,
+    "hard_bytes": 53687091200,
+    "id": "t_7haqq1chkdnbrd3gvyq3xd7j37",
+    "name": "o_0123456789abcdefghjkmnpqrs",
+    "rate": 50,
+    "status": "active",
+    "suspended_at": null
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/admin/v1/tenants/t_7haqq1chkdnbrd3gvyq3xd7j37/quota",
+  "status": 200
+}

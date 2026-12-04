@@ -10,6 +10,7 @@ use app::cache::{
     AdminClient, AdminProof, CacheClient, CacheId, CreatedTenant, Error, JoinDecision, Limits, NewAccessPolicy,
     NewSignIn, NewTenant, OwnerKey, PolicyGrant, SessionToken, TenantId,
 };
+use app::config::billing::PlanLimits;
 use app::config::mode::{OperatorToken, ServerUrl};
 use app::hosted::{teardown, usage};
 use app::models::{CacheEvent, Membership, Notice, Organization, Role, User};
@@ -331,8 +332,16 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
 ) -> CreatedTenant {
     let operator: OperatorToken = ctx.app_operator_token.parse().expect("a token");
     let admin = AdminClient::new(server, operator, Limits::default());
+    // The organization's plan's limits, as billing gives them.
+    let plan = PlanLimits {
+        hard_bytes: 5 * 1024 * 1024 * 1024,
+        egress_bytes: 50 * 1024 * 1024 * 1024,
+        rate: 30,
+        burst: 60,
+    };
     let request = NewTenant {
         name: ctx.organization.clone(),
+        limits: Some(plan),
         admin: AdminProof {
             issuer: ctx.issuer.clone(),
             client_id: ctx.wizard_client_id.clone(),
@@ -345,6 +354,11 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
     assert_eq!(
         (created.name.as_str(), created.status.as_str()),
         (ctx.organization.as_str(), "active")
+    );
+    assert_eq!(
+        (created.hard_bytes, created.egress_bytes, created.rate, created.burst),
+        (Some(plan.hard_bytes), Some(plan.egress_bytes), plan.rate, plan.burst),
+        "the tenant is made with the plan's limits"
     );
     let again = admin.create_tenant(&request).await.expect("the identical request");
     assert_eq!(again, created, "the retry answers the same tenant");
@@ -374,6 +388,7 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
 
 /// The hosted service's daily usage read, and deleting an organization: its tenant is suspended,
 /// and the app's scoped token may not delete it before 30 days of suspension by the server's clock.
+/// Then billing's calls: a resume and new limits.
 async fn usage_is_read_and_a_suspended_tenant_is_held(ctx: &Context, server: &ServerUrl, created: &CreatedTenant) {
     let operator: OperatorToken = ctx.app_operator_token.parse().expect("a token");
     let admin = AdminClient::new(server, operator, Limits::default());
@@ -407,6 +422,29 @@ async fn usage_is_read_and_a_suspended_tenant_is_held(ctx: &Context, server: &Se
     assert!(
         teardown::delete_after(suspended_at).expect("a time").as_second() >= suspended_at + 31 * 86_400,
         "the sweep waits past the server's hold"
+    );
+
+    // Billing: a payment after a suspension resumes the tenant, and a plan change sets its limits.
+    let resumed = admin.resume_tenant(&created.id).await.expect("resumed");
+    assert_eq!((resumed.status.as_str(), resumed.suspended_at), ("active", None));
+    let business = PlanLimits {
+        hard_bytes: 500 * 1024 * 1024 * 1024,
+        egress_bytes: 5000 * 1024 * 1024 * 1024,
+        rate: 200,
+        burst: 400,
+    };
+    let set = admin
+        .set_quota(&created.id, &business)
+        .await
+        .expect("the plan's limits");
+    assert_eq!(
+        (set.hard_bytes, set.egress_bytes, set.rate, set.burst),
+        (
+            Some(business.hard_bytes),
+            Some(business.egress_bytes),
+            business.rate,
+            business.burst
+        )
     );
     let unknown: TenantId = "t_00000000000000000000000000".parse().expect("an id");
     assert!(admin.tenant(&unknown).await.expect_err("no such tenant").is_not_found());

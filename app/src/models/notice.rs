@@ -44,8 +44,8 @@ pub struct Notice {
     pub created_at: Timestamp,
 }
 
-/// What a notice is about. Each kind but `PaymentFailed` comes from one event of the server;
-/// payment failures come with billing, and the kind exists now so its preference does.
+/// What a notice is about. Each kind but `PaymentFailed` comes from one event of the cache
+/// server; payment failures come from Stripe's `invoice.payment_failed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
@@ -99,10 +99,5 @@ impl NoticeKind {
     /// Whether someone in `role` may turn this kind off. An owner always hears of a suspension.
     pub fn can_turn_off(self, role: Role) -> bool {
         !(self == Self::TenantSuspended && role == Role::Owner)
-    }
-
-    /// Whether the app mails this kind yet. Payment failures wait for billing.
-    pub const fn is_sent(self) -> bool {
-        !matches!(self, Self::PaymentFailed)
     }
 }

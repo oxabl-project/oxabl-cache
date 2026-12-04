@@ -19,8 +19,6 @@ interface KindRow {
     kind: NoticeKind;
     enabled: boolean;
     can_turn_off: boolean;
-    /** Whether the service mails this kind yet. */
-    sent: boolean;
 }
 
 interface Props {
@@ -105,7 +103,6 @@ export default function Notices({ organization, role, kinds, manager }: Props) {
                                 <p className="notice">
                                     {KINDS[row.kind].when}
                                     {!row.can_turn_off && ' Owners always get this notice: it cannot be turned off.'}
-                                    {!row.sent && ' Not sent yet: it comes with billing.'}
                                 </p>
                             </li>
                         ))}
