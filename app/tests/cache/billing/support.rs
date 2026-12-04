@@ -16,6 +16,8 @@ use crate::recorded::{Recorded, SERVER};
 
 /// The Stripe secret key of the tests. All of it is long enough to mean a leak.
 pub const STRIPE_KEY: &str = "sk_test_fake-billing-tests-key-no-page-or-log-carries";
+/// A live-mode Stripe secret key, for the mode check of the webhook.
+pub const LIVE_STRIPE_KEY: &str = "sk_live_fake-billing-tests-live-key-no-page-carries";
 /// The webhook endpoint's signing secret.
 pub const WEBHOOK_SECRET: &str = "whsec_fake-billing-tests-signing-secret";
 pub const STRIPE: &str = "https://api.stripe.com";
@@ -59,6 +61,20 @@ pub fn billed() -> Application {
 /// The same, with a free default plan: an ended subscription falls back to it.
 pub fn billed_with_a_free_tier() -> Application {
     configured(true).create()
+}
+
+/// The same, with a live-mode secret key.
+pub fn billed_live() -> Application {
+    configured(false)
+        .with_env("STRIPE_SECRET_KEY", LIVE_STRIPE_KEY)
+        .create()
+}
+
+/// The same, with a secret key of neither mode.
+pub fn billed_with_a_key_of_no_mode() -> Application {
+    configured(false)
+        .with_env("STRIPE_SECRET_KEY", "sk_billingTestsKeyOfNeitherMode0123456789")
+        .create()
 }
 
 /// The hosted service without Stripe's settings.

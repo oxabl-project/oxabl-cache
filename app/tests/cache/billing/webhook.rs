@@ -8,8 +8,8 @@ use laravel::queue;
 use laravel::testing::prelude::*;
 
 use super::support::{
-    CUSTOMER, SUBSCRIPTION, WEBHOOK_SECRET, billed, checkout_session, deliver, event, fresh, hex_mac, invoice, now,
-    post, self_hosted_with_stripe, signature, unbilled, with_customer,
+    CUSTOMER, SUBSCRIPTION, WEBHOOK_SECRET, billed, billed_live, billed_with_a_key_of_no_mode, checkout_session,
+    deliver, event, fresh, hex_mac, invoice, now, post, self_hosted_with_stripe, signature, unbilled, with_customer,
 };
 use crate::hosted::Team;
 use app::hosted::billing::rules::ReconcileBilling;
@@ -119,6 +119,87 @@ async fn without_the_webhook_secret_the_hook_answers_503_and_stores_nothing(app:
     let refused = post(&app, &body, Some(&signature(WEBHOOK_SECRET, now(), &body))).await;
 
     refused.assert_status(503);
+    assert_eq!(stored().await, 0);
+}
+
+/// The event as Stripe sends it in the other mode: the same, with `livemode` set.
+fn in_mode(mut event: serde_json::Value, live: bool) -> serde_json::Value {
+    event["livemode"] = json!(live);
+    event
+}
+
+#[laravel::test(app = billed)]
+async fn a_live_mode_event_is_refused_with_a_test_key_before_anything_is_stored(app: Application) {
+    let queue = queue::fake();
+    let team = Team::new("Example Works", None).await;
+    with_customer(&team).await;
+    let live = in_mode(
+        event(
+            "evt_LiveMode0001",
+            "checkout.session.completed",
+            now(),
+            checkout_session(&team.organization, "team"),
+        ),
+        true,
+    );
+
+    deliver(&app, &live).await.assert_status(400);
+
+    assert_eq!(stored().await, 0, "nothing is stored");
+    assert_eq!(fresh(&team).await.plan, None, "nothing changed");
+    queue.assert_nothing_pushed();
+    let test_mode = in_mode(live, false);
+    deliver(&app, &test_mode).await.assert_ok();
+    assert_eq!(
+        fresh(&team).await.plan.as_deref(),
+        Some("team"),
+        "the test-mode event is taken"
+    );
+}
+
+#[laravel::test(app = billed_live)]
+async fn a_test_mode_event_is_refused_with_a_live_key_before_anything_is_stored(app: Application) {
+    let team = Team::new("Example Works", None).await;
+    with_customer(&team).await;
+    let test_mode = event(
+        "evt_TestMode0001",
+        "checkout.session.completed",
+        now(),
+        checkout_session(&team.organization, "team"),
+    );
+
+    deliver(&app, &test_mode).await.assert_status(400);
+
+    assert_eq!(stored().await, 0, "nothing is stored");
+    assert_eq!(fresh(&team).await.plan, None, "nothing changed");
+    deliver(&app, &in_mode(test_mode, true)).await.assert_ok();
+    assert_eq!(
+        fresh(&team).await.plan.as_deref(),
+        Some("team"),
+        "the live event is taken"
+    );
+}
+
+#[laravel::test(app = billed_with_a_key_of_no_mode)]
+async fn with_a_key_of_neither_mode_the_hook_answers_503_and_stores_nothing(app: Application) {
+    for live in [false, true] {
+        let body = in_mode(
+            event("evt_NoMode0001", "invoice.paid", now(), invoice(SUBSCRIPTION)),
+            live,
+        );
+
+        deliver(&app, &body).await.assert_status(503);
+    }
+    assert_eq!(stored().await, 0);
+}
+
+#[laravel::test(app = billed)]
+async fn an_event_without_livemode_is_not_an_event(app: Application) {
+    let mut body = event("evt_NoLivemode0001", "invoice.paid", now(), invoice(SUBSCRIPTION));
+    body.as_object_mut().expect("an object").remove("livemode");
+
+    deliver(&app, &body).await.assert_status(400);
+
     assert_eq!(stored().await, 0);
 }
 

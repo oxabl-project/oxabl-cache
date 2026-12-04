@@ -55,6 +55,20 @@ impl Billing {
             .map(|secret| secret.0.as_bytes())
     }
 
+    /// Whether the secret key is a live one (`…_live_…`) or a test one (`…_test_…`); `None`
+    /// without a key or with a key of neither mode.
+    pub fn is_live_mode(&self) -> Option<bool> {
+        let key = self.secret_key.as_ref()?.expose();
+        let (_, rest) = key.split_once('_')?;
+        if rest.starts_with("live_") {
+            Some(true)
+        } else if rest.starts_with("test_") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     /// The address of Stripe's API: Stripe's own, unless a test named a loopback one.
     pub fn api(&self) -> &str {
         self.api_base.as_ref().map_or(STRIPE_API, |base| base.0.as_str())
