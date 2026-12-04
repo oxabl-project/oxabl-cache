@@ -7,6 +7,10 @@
 //!   state of the newest event (`subscription_changed_at`, the event's `created`): an older event
 //!   for the same subscription changes nothing, and a cancelled subscription stays cancelled,
 //!   since Stripe never revives one.
+//! - A completed Checkout session says only that the subscription started (and whether it was
+//!   paid). Stripe makes it a second or so after the subscription's own `created` event, and may
+//!   deliver it first, so its time is compared but never kept: the subscription's events, which
+//!   carry its item and paid period, are never older than it.
 //! - Another subscription id replaces the kept one only when the kept one has ended, or when the
 //!   new one is not ended and its event is not older. A late event of a replaced subscription
 //!   changes nothing.
@@ -73,6 +77,9 @@ struct SubscriptionState {
     /// The end of the period paid for.
     paid_until: Option<Timestamp>,
     at: Timestamp,
+    /// Whether the state is the subscription's own (a subscription event), rather than a
+    /// Checkout session's account of it.
+    own: bool,
 }
 
 /// The organization of the event, when one is found. The caller reconciles its tenant after
@@ -158,6 +165,7 @@ fn subscription_of(billing: &Billing, object: &Map<String, Value>, at: Timestamp
             .map(str::to_owned),
         paid_until,
         at,
+        own: true,
     })
 }
 
@@ -204,6 +212,7 @@ async fn checkout_completed(billing: &Billing, event: &StripeEvent) -> laravel::
         item: None,
         paid_until: None,
         at: event.created,
+        own: false,
     };
 
     apply_subscription(billing, organization, state).await
@@ -253,7 +262,7 @@ async fn apply_subscription(
         stripe_subscription_id: Some(state.id.clone()),
         stripe_subscription_item_id: item,
         subscription_status: Some(state.status.clone()),
-        subscription_changed_at: Some(state.at),
+        subscription_changed_at: if state.own { Some(state.at) } else { kept_at },
         paid_until: paid_until,
         grace_ends_at: grace_ends_at,
         status: status,

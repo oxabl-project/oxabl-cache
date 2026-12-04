@@ -10,7 +10,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde_json::Value;
 
 use super::support::{
-    GIB, OTHER_SUBSCRIPTION, SUBSCRIPTION, at, billed, billed_with_a_free_tier, cache_server, checkout_session,
+    GIB, ITEM, OTHER_SUBSCRIPTION, SUBSCRIPTION, at, billed, billed_with_a_free_tier, cache_server, checkout_session,
     deliver, event, fresh, invoice, now, recorded_tenant, server_calls, subscription, tenant_url, with_customer,
 };
 use crate::hosted::Team;
@@ -102,6 +102,74 @@ async fn a_completed_checkout_sets_the_plan_and_its_limits_on_the_tenant(app: Ap
     // The daily run finds the tenant as billing asks, and sends nothing more.
     enforce(&app).await;
     assert_eq!(server_calls(&http).len(), 1);
+}
+
+#[laravel::test(app = billed)]
+async fn a_checkout_delivered_before_its_subscriptions_created_event_still_gets_the_item_and_paid_period(
+    app: Application,
+) {
+    let _http = cache_server();
+    let team = team_with_tenant().await;
+    let t = now();
+    let period_end = t + 31 * DAY;
+    let kept = async || {
+        let organization = fresh(&team).await;
+        (
+            organization.plan,
+            organization.subscription_status,
+            organization.stripe_subscription_item_id,
+            organization.paid_until,
+        )
+    };
+
+    // As the sandbox sent them: Stripe makes the session's event a second after the
+    // subscription's, and the session's reaches the app first.
+    let session = event(
+        "evt_SessionFirst",
+        "checkout.session.completed",
+        t,
+        checkout_session(&team.organization, "team"),
+    );
+    deliver(&app, &session).await.assert_ok();
+    let created = event(
+        "evt_CreatedSecond",
+        "customer.subscription.created",
+        t - 1,
+        subscription(SUBSCRIPTION, "active", "price_team", period_end),
+    );
+    deliver(&app, &created).await.assert_ok();
+
+    assert_eq!(
+        kept().await,
+        (
+            Some("team".to_owned()),
+            Some("active".to_owned()),
+            Some(ITEM.to_owned()),
+            Some(at(period_end))
+        ),
+        "the item and the paid period from the subscription's event"
+    );
+
+    // The subscription's own events still keep their order.
+    let past_due = event(
+        "evt_PastDue",
+        "customer.subscription.updated",
+        t + 5,
+        subscription(SUBSCRIPTION, "past_due", "price_team", period_end),
+    );
+    deliver(&app, &past_due).await.assert_ok();
+    let stale = event(
+        "evt_Stale",
+        "customer.subscription.updated",
+        t + 2,
+        subscription(SUBSCRIPTION, "active", "price_team", period_end),
+    );
+    deliver(&app, &stale).await.assert_ok();
+    assert_eq!(
+        kept().await.1.as_deref(),
+        Some("past_due"),
+        "an older update changes nothing"
+    );
 }
 
 #[laravel::test(app = billed)]
