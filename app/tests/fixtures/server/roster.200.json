@@ -1,10 +1,10 @@
 {
-  "body_base64": "T1hSUwEAPZFYOWuksOxVrYlaQ2fh0QAAAAAAAAABAAAAAQABAAVvd25lcgABL2R49e+JKEsvSJ9dx4LvtC3IhCJhR0Jz9CQ7x9/1iioAAAAAD29wYXF1ZSBhZ2UgZmlsZQEvZHj174koSy9In13Hgu+0LciEImFHQnP0JDvH3/WKKsPGEELyEX9naQM7/TAUSD6ea6hncHaicfzE8AX73ZE9/8Hmz+bdDtqoiQCzFRIQ9EMrCIXmm3VGcdsWP4m5kwQ=",
+  "body_base64": "T1hSUwEAvH9uwwx2EJhp0Id9K94z8AAAAAAAAAABAAAAAQABAAVvd25lcgABgYZGQtYqbY8ojId/tOr8YWqJh2A9vc1iZ6O06rDdDXYAAAAAD29wYXF1ZSBhZ2UgZmlsZQGBhkZC1iptjyiMh3+06vxhaomHYD29zWJno7TqsN0NdnbDEcutcw+OvzkPvnhp4m6PSw8rMJ6U4zs3WPCgBSJZrRp5ntfUDH5ATwsN78HCVtYhc00joZEq2vBLoiYz0AE=",
   "headers": {
     "content-type": "application/vnd.oxabl-cache.v1",
     "etag": "\"v1\""
   },
   "method": "GET",
-  "path": "/v1/caches/c_1xj5c3jtx4p3p5bbc9b91pfreh/roster",
+  "path": "/v1/caches/c_5wfxqc633p22c6km47fmnxwczg/roster",
   "status": 200
 }

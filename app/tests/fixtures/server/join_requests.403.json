@@ -3,7 +3,7 @@
     "error": {
       "code": "forbidden",
       "message": "missing scope",
-      "request_id": "24062dyx8ee8r9080kmt0kzj2f",
+      "request_id": "3081dr29ar7dts18dt0795yqqg",
       "retryable": false
     }
   },
@@ -11,6 +11,6 @@
     "content-type": "application/json"
   },
   "method": "GET",
-  "path": "/v1/caches/c_1xj5c3jtx4p3p5bbc9b91pfreh/join-requests",
+  "path": "/v1/caches/c_5wfxqc633p22c6km47fmnxwczg/join-requests",
   "status": 403
 }
