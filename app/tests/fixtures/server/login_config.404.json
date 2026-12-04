@@ -3,7 +3,7 @@
     "error": {
       "code": "not_found",
       "message": "not found",
-      "request_id": "78s22t04e10bd8a52b5946kjfa",
+      "request_id": "2xwp88thshj69njh077mkem8gc",
       "retryable": false
     }
   },
@@ -11,6 +11,6 @@
     "content-type": "application/json"
   },
   "method": "GET",
-  "path": "/v1/auth/login-config?tenant=t_0463bctw7qh3sd4vszjadgbdg3",
+  "path": "/v1/auth/login-config?tenant=t_5d5wkhk904m106hvw2hgvzvy5h",
   "status": 404
 }

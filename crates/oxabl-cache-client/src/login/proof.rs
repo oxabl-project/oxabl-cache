@@ -45,7 +45,6 @@ impl ProofLogin {
             &endpoints.device?,
             &endpoints.token,
             &self.client_id,
-            &self.client_id,
         )
         .await
     }

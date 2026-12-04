@@ -3,7 +3,10 @@
 use std::time::{Duration, Instant};
 
 use crate::recorded::{Recorded, SERVER, cache_client, context, member, server};
-use app::cache::{Error, JoinDecision, Limits, NewAccessPolicy, NewSignIn, PolicyGrant, SessionToken};
+use app::cache::{
+    AdminClient, AdminProof, Error, JoinDecision, Limits, NewAccessPolicy, NewSignIn, NewTenant, PolicyGrant,
+    SessionToken,
+};
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -689,4 +692,69 @@ async fn a_session_token_never_prints(_app: Application) {
     let token = SessionToken::new("oxs_secret_value");
 
     assert_eq!(format!("{token:?}"), "[redacted]");
+}
+
+#[laravel::test]
+async fn the_operator_client_creates_a_tenant_with_its_token_and_never_prints_it(_app: Application) {
+    let ctx = context();
+    let secret = "oxo_01jx5c3jtx4p3p5bbc9b91pfre_operatorsecretoftheclienttest";
+    let admin = AdminClient::new(&server(), secret.parse().expect("a token"), Limits::default());
+    let request = NewTenant {
+        name: ctx.organization.clone(),
+        admin: AdminProof {
+            issuer: ctx.issuer.clone(),
+            client_id: ctx.wizard_client_id.clone(),
+            id_token: "header.claims.signature-of-the-client-test".into(),
+            required_claim: None,
+        },
+    };
+
+    let recorded = Recorded::load("tenant_create.201");
+    let http = recorded.serve();
+    let created = admin.create_tenant(&request).await.expect("a tenant");
+    assert_eq!(
+        (created.name.as_str(), created.status.as_str()),
+        (ctx.organization.as_str(), "active")
+    );
+    http.assert_sent(|request| {
+        recorded.matches(request)
+            && request.has_header("authorization", &format!("Bearer {secret}"))
+            && request.has_header("user-agent", USER_AGENT)
+    });
+    drop(http);
+
+    let held = Recorded::load("tenant_create.409").serve();
+    let refused = admin.create_tenant(&request).await.expect_err("a held pair");
+    assert!(refused.is_conflict("audience_held"), "{refused:?}");
+    drop(held);
+    let shared = Recorded::load("tenant_create.400").serve();
+    let refused = admin.create_tenant(&request).await.expect_err("a shared issuer");
+    assert!(refused.is_bad_request("required_claim_needed"), "{refused:?}");
+    drop(shared);
+
+    let listed = Recorded::load("tenants_list.200");
+    let http = listed.serve();
+    let found = admin
+        .tenant_named(&ctx.organization)
+        .await
+        .expect("the list")
+        .expect("the organization's tenant");
+    assert_eq!(
+        (found.name.as_str(), found.status.as_str()),
+        (ctx.organization.as_str(), "active")
+    );
+    http.assert_sent(|request| {
+        listed.matches(request) && request.has_header("authorization", &format!("Bearer {secret}"))
+    });
+    assert_eq!(admin.tenant_named("o_unknown").await.expect("the list"), None);
+    drop(http);
+    let unread = Recorded::load("tenants_list.403").serve();
+    let refused = admin.tenant_named(&ctx.organization).await.expect_err("no read scope");
+    assert!(refused.is_forbidden(), "{refused:?}");
+    drop(unread);
+
+    for printed in [format!("{admin:?}"), format!("{request:?}")] {
+        assert!(!printed.contains("operatorsecretoftheclienttest"), "{printed}");
+        assert!(!printed.contains("signature-of-the-client-test"), "{printed}");
+    }
 }

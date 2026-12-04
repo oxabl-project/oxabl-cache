@@ -5,6 +5,8 @@ mod cache_page;
 mod cache_toml;
 mod caches_page;
 mod client;
+mod identity_provider;
+mod org_sessions;
 mod owner_routes;
 mod pages;
 mod recorded;

@@ -387,6 +387,12 @@
         font-weight: 400;
     }
 
+    /* An invalid field keeps ink on paper: the boxed error under it carries the signal colour. */
+    :is(input, select, textarea, [data-slot='input'])[data-invalid] {
+        border-color: var(--ink);
+        outline-color: var(--ink);
+    }
+
     @media (pointer: coarse) {
         [data-slot='button'],
         input,

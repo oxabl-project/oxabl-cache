@@ -2,6 +2,9 @@ import type { Page } from '@playwright/test';
 import { expect, policyTest, test } from './support/fixtures';
 import { openCache, panel, signIn, signInAsAdmin, signInUrl } from './support/flows';
 import { makeOwner, newOwnedCache } from './support/owner';
+import { mailedLink, newEmail, verifiedAccount } from './support/accounts';
+import { invite, newOrganization } from './support/organizations';
+import { confirmPassword } from './support/wizard';
 
 const HEADERS = {
     'cross-origin-opener-policy': 'same-origin',
@@ -16,7 +19,7 @@ const DIRECTIVES = [
     "font-src 'self'",
     // The sign-in and cache pages add the tenant's identity provider and its token endpoint
     // (checked below).
-    /^connect-src 'self'( https:\/\/idp-\d+\.test https:\/\/idp-\d+\.test:8443)?$/,
+    /^connect-src 'self'( https:\/\/idp-\d+\.test https:\/\/token\.idp-\d+\.test)?$/,
     "worker-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
@@ -78,6 +81,36 @@ policyTest('every page carries the headers and the one nonce of its request', as
         nonces.add(await expectPolicy(page, `${app.origin}${path}`));
     }
     expect(nonces.size, 'a new nonce for every request').toBe(pages.length);
+});
+
+policyTest('every page of the hosted service carries the headers and one nonce', async ({ page, hostedApp }) => {
+    const nonces = new Set<string>();
+    const pages = ['/', '/sign-up', '/log-in', '/forgot-password', '/reset-password'];
+    for (const path of pages) {
+        nonces.add(await expectPolicy(page, `${hostedApp.origin}${path}`));
+    }
+    await verifiedAccount(page, hostedApp);
+    const id = await newOrganization(page, hostedApp, 'Policy Works');
+    await invite(page, hostedApp, id, newEmail(), 'member');
+    await page.goto(await mailedLink(hostedApp, 'invitations'));
+    await confirmPassword(page, hostedApp);
+    const accountPages = [
+        '/account',
+        '/confirm-password',
+        '/orgs',
+        '/orgs/create',
+        `/orgs/${id}`,
+        `/orgs/${id}/members`,
+        `/orgs/${id}/invitations`,
+        `/orgs/${id}/audit-log`,
+        `/orgs/${id}/sign-in`,
+        `/orgs/${id}/identity-provider`,
+        '/invitation',
+    ];
+    for (const path of accountPages) {
+        nonces.add(await expectPolicy(page, `${hostedApp.origin}${path}`));
+    }
+    expect(nonces.size, 'a new nonce for every request').toBe(pages.length + accountPages.length);
 });
 
 policyTest(

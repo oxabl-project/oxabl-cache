@@ -1,8 +1,12 @@
 //! The device authorization grant of the fake identity provider: a device endpoint and a
-//! token endpoint that answer like an issuer whose user approves after a few polls.
+//! token endpoint that answer like an issuer whose user approves after a few polls. The device
+//! endpoint requires PKCE S256 and the token endpoint checks the verifier, as an issuer that
+//! requires PKCE does.
 
 use super::keys::SigningKey;
 use super::tokens;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,7 +19,7 @@ pub struct Device {
     pub key: Arc<SigningKey>,
     /// The `sub` of every ID token.
     pub subject: String,
-    /// The `aud` of every ID token; `None` mints the audience the client asked for.
+    /// The `aud` of every ID token; `None` mints the client id, as most issuers do.
     pub audience: Option<String>,
     /// Polls that are answered `authorization_pending` before the approval.
     pub pending_polls: usize,
@@ -26,7 +30,7 @@ pub struct Device {
 }
 
 struct Waiting {
-    audience: String,
+    challenge: String,
     polls: usize,
 }
 
@@ -66,12 +70,18 @@ impl DeviceGrant {
         if field(body, "client_id").as_deref() != Some(&self.device.client_id) {
             return refusal("invalid_client");
         }
+        if field(body, "code_challenge_method").as_deref() != Some("S256") {
+            return refusal("invalid_request");
+        }
+        let Some(challenge) = field(body, "code_challenge").filter(|c| !c.is_empty()) else {
+            return refusal("invalid_request");
+        };
         self.issued += 1;
         let device_code = format!("device-code-{}", self.issued);
         self.waiting.insert(
             device_code.clone(),
             Waiting {
-                audience: field(body, "audience").unwrap_or_default(),
+                challenge,
                 polls: 0,
             },
         );
@@ -100,6 +110,14 @@ impl DeviceGrant {
         else {
             return refusal("expired_token");
         };
+        let verifier = field(body, "code_verifier").unwrap_or_default();
+        let proven = URL_SAFE_NO_PAD.encode(aws_lc_rs::digest::digest(
+            &aws_lc_rs::digest::SHA256,
+            verifier.as_bytes(),
+        ));
+        if proven != waiting.challenge {
+            return refusal("invalid_grant");
+        }
         waiting.polls += 1;
         if self.device.deny {
             return refusal("access_denied");
@@ -115,7 +133,7 @@ impl DeviceGrant {
             .device
             .audience
             .clone()
-            .unwrap_or_else(|| waiting.audience.clone());
+            .unwrap_or_else(|| self.device.client_id.clone());
         let claims = tokens::generic(issuer, &audience, &self.device.subject);
         (
             "200 OK",

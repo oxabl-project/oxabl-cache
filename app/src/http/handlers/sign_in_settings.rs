@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::cache::{CacheClient, Error, NewSignIn, SignInIssuer};
 use crate::http::handlers::caches::Panel;
-use crate::http::member::{Member, refused};
+use crate::http::member::{Member, Place, refused};
 use crate::http::sign_in::{Identity, Proof, issuer_origins, origins, with_connect_src};
 
 pub const SETTINGS_PATH: &str = "/settings/sign-in";
@@ -69,10 +69,10 @@ impl Notice {
 
 /// Shows the notice on the settings page, after a full page load: the page's `connect-src` names
 /// the tenant's issuers, which a client-side visit from another page would not carry.
-pub fn back_to_settings(notice: Notice) -> laravel::Result<HttpResponse> {
+pub fn back_to_settings(place: &Place, notice: Notice) -> laravel::Result<HttpResponse> {
     inertia::flash("notice", notice)?;
 
-    inertia::location(SETTINGS_PATH)
+    inertia::location(place.path(SETTINGS_PATH))
 }
 
 #[derive(Serialize)]
@@ -108,7 +108,7 @@ pub async fn show(
     request: Request,
 ) -> laravel::Result<Response> {
     if request.header("x-inertia").is_some() {
-        return Ok(Response::new(inertia::location(SETTINGS_PATH)?));
+        return Ok(Response::new(inertia::location(member.place.path(SETTINGS_PATH))?));
     }
     let me = match client.me(&member.token).await {
         Ok(me) => me,
@@ -141,7 +141,7 @@ pub async fn show(
             display_name: cache.display_name,
         })
         .collect();
-    let proof = Proof::peek(&session);
+    let proof = Proof::peek(&session, &member.place);
     let proof = proof.as_ref().map(|proof| WaitingProof {
         issuer: &proof.issuer,
         client_id: &proof.client_id,
@@ -170,8 +170,8 @@ pub async fn update(
     client: Inject<CacheClient>,
     session: Session,
 ) -> laravel::Result<HttpResponse> {
-    let Some(proof) = Proof::take(&session) else {
-        return back_to_settings(Notice::error(NO_PROOF));
+    let Some(proof) = Proof::take(&session, &member.place) else {
+        return back_to_settings(&member.place, Notice::error(NO_PROOF));
     };
     let sign_in = NewSignIn {
         issuer: proof.issuer,
@@ -191,7 +191,7 @@ pub async fn update(
         Err(error) => Notice::refused(error)?,
     };
 
-    back_to_settings(notice)
+    back_to_settings(&member.place, notice)
 }
 
 /// Clears the pair. The server keeps its client id reserved for the tenant for 14 days.
@@ -206,5 +206,5 @@ pub async fn destroy(
         Err(error) => Notice::refused(error)?,
     };
 
-    back_to_settings(notice)
+    back_to_settings(&member.place, notice)
 }

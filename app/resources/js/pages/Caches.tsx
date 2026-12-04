@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 import { formatInstant } from '../parts/format';
+import { usePlace } from '../parts/organization';
 import UsageMeter, { type Quota } from '../parts/UsageMeter';
 
 interface Cache {
@@ -33,6 +34,8 @@ interface Props {
 
 /** Everything comes with the page, so nothing on it moves after the first paint. */
 export default function Caches({ list, admin, pending }: Props) {
+    const { base } = usePlace();
+
     return (
         <div className="flex flex-col gap-8">
             <h1>Caches</h1>
@@ -46,7 +49,7 @@ export default function Caches({ list, admin, pending }: Props) {
                     {list.value.tenant_admin && (
                         <p>
                             {/* A full page load: the settings page's policy names the tenant's issuers. */}
-                            <a href="/settings/sign-in">Sign-in settings</a>
+                            <a href={`${base}/settings/sign-in`}>Sign-in settings</a>
                         </p>
                     )}
                 </>
@@ -117,11 +120,13 @@ function CacheRow({
     adminColumns: boolean;
     pending: number | undefined;
 }) {
+    const { base } = usePlace();
+
     return (
         <tr>
             <th scope="row">
                 <Link
-                    href={`/caches/${cache.id}`}
+                    href={`${base}/caches/${cache.id}`}
                     className="underline decoration-rule-strong underline-offset-4 hover:decoration-ink"
                 >
                     {cache.display_name}

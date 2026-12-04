@@ -51,3 +51,8 @@ export interface WaitingProof {
 }
 
 export const SETTINGS_PATH = '/settings/sign-in';
+
+/** The settings page of a place: `base` is empty self-hosted, `/orgs/{id}` in an organization. */
+export function settingsPath(base: string): string {
+    return `${base}${SETTINGS_PATH}`;
+}

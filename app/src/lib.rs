@@ -3,6 +3,7 @@ pub mod cache;
 pub mod config;
 mod console;
 pub mod events;
+pub mod hosted;
 pub mod http;
 pub mod listeners;
 pub mod models;

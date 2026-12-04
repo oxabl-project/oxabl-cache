@@ -12,6 +12,7 @@ use crate::cache::{
 };
 use crate::config::mode::{AppMode, ServerUrl};
 use crate::http::handlers::caches::Panel;
+use crate::http::handlers::owner::CacheAddress;
 use crate::http::member::{Member, refused};
 use crate::http::sign_in::{login_origins, with_connect_src};
 
@@ -128,14 +129,16 @@ struct OwnerResults {
 pub async fn show(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
-    Params(address): Params<String>,
+    Params(CacheAddress { cache: address }): Params<CacheAddress>,
     request: Request,
 ) -> laravel::Result<Response> {
     let Ok(id) = address.parse::<CacheId>() else {
         return Err(not_found());
     };
     if request.header("x-inertia").is_some() {
-        return Ok(Response::new(inertia::location(format!("/caches/{id}"))?));
+        return Ok(Response::new(inertia::location(
+            member.place.path(&format!("/caches/{id}")),
+        )?));
     }
     let (me, info, login) = task::join!(
         client.me(&member.token),

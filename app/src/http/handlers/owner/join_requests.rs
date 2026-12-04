@@ -5,13 +5,13 @@ use laravel::prelude::*;
 use laravel::routing::Params;
 
 use crate::cache::CacheClient;
-use crate::http::handlers::owner::{cache_of, for_worker, relay};
+use crate::http::handlers::owner::{CacheAddress, cache_of, for_worker, relay};
 use crate::http::member::Member;
 
 pub async fn index(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
-    Params(address): Params<String>,
+    Params(CacheAddress { cache: address }): Params<CacheAddress>,
     request: Request,
 ) -> laravel::Result<Response> {
     if let Some(refusal) = for_worker(&request) {

@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from '@playwright/test';
 import { startApp, type RunningApp } from './app';
+import { startGitHub, type FakeGitHub } from './github';
 import { startWorld, type World } from './world';
 
 const POLICY_MESSAGE = /content security policy|trusted ?type|trustedscript|refused to|violat/i;
@@ -66,7 +67,13 @@ async function watchPolicy(page: Page): Promise<PolicyWatch> {
 interface WorkerFixtures {
     world: World;
     app: RunningApp;
+    github: FakeGitHub;
+    /** The hosted service, with its accounts, and GitHub as its one provider. */
+    hostedApp: RunningApp;
 }
+
+const GITHUB_CLIENT_ID = 'browser-github-client';
+const GITHUB_CLIENT_SECRET = 'browser-github-secret';
 
 interface TestFixtures {
     /**
@@ -88,6 +95,30 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     app: [
         async ({ world }, use) => {
             const app = await startApp(world.server);
+            await use(app);
+            await app.stop();
+        },
+        { scope: 'worker' },
+    ],
+    github: [
+        async ({ browserName: _browser }, use) => {
+            const github = await startGitHub(GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET);
+            await use(github);
+            await github.stop();
+        },
+        { scope: 'worker' },
+    ],
+    hostedApp: [
+        async ({ world, github }, use) => {
+            const app = await startApp(world.server, {
+                hosted: true,
+                env: {
+                    OXABL_OPERATOR_TOKEN: world.appOperatorToken,
+                    GITHUB_URL: github.url,
+                    GITHUB_CLIENT_ID,
+                    GITHUB_CLIENT_SECRET,
+                },
+            });
             await use(app);
             await app.stop();
         },

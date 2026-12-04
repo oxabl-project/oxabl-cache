@@ -4,7 +4,10 @@ import type { RunningApp } from './support/app';
 import type { World } from './support/world';
 import { openCache, signIn, signInAsAdmin, signInUrl } from './support/flows';
 import { newSubject, signInWith } from './support/members';
+import { mailedLink, signUp, newEmail, verifiedAccount } from './support/accounts';
+import { invite, newOrganization } from './support/organizations';
 import { cachePage, makeOwner, newOwnedCache, requestRow, unlock } from './support/owner';
+import { namePair, openWizard, testSignIn } from './support/wizard';
 
 const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
 const WEIGHTS = new Set(['400', '500']);
@@ -208,7 +211,187 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: Wo
     ],
 ];
 
+/** The pages of the hosted service's accounts, on the hosted app. */
+const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: World) => Promise<void>])[] = [
+    [
+        'hosted home',
+        async (page, app) => {
+            await page.goto(app.origin);
+            await expect(page.getByRole('link', { name: 'Sign up' })).toBeVisible();
+        },
+    ],
+    [
+        'sign-up, with a refused form',
+        async (page, app) => {
+            await page.goto(`${app.origin}/sign-up`);
+            await page.getByLabel('Name').fill('Ada');
+            await page.getByLabel('Email').fill(newEmail());
+            await page.getByLabel('Password', { exact: true }).fill('too short');
+            await page.getByLabel('The password again').fill('too short');
+            await page.getByRole('button', { name: 'Sign up' }).click();
+            await expect(page.locator('[data-slot=field-error]').filter({ hasText: /\S/u })).toBeVisible();
+        },
+    ],
+    [
+        'log-in',
+        async (page, app) => {
+            await page.goto(`${app.origin}/log-in`);
+            await expect(page.getByRole('link', { name: 'Log in with GitHub' })).toBeVisible();
+        },
+    ],
+    [
+        'forgot password',
+        async (page, app) => {
+            await page.goto(`${app.origin}/forgot-password`);
+            await expect(page.getByRole('button', { name: 'Send the link' })).toBeVisible();
+        },
+    ],
+    [
+        'reset password, without a link',
+        async (page, app) => {
+            await page.goto(`${app.origin}/reset-password`);
+            await expect(page.getByRole('alert')).toBeVisible();
+        },
+    ],
+    [
+        'verify email',
+        async (page, app) => {
+            await signUp(page, app, newEmail());
+        },
+    ],
+    [
+        'account',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+        },
+    ],
+    [
+        'confirm password',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            await page.goto(`${app.origin}/confirm-password`);
+            await expect(page.getByRole('button', { name: 'Confirm' })).toBeVisible();
+        },
+    ],
+    [
+        'organizations, with none',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            await page.goto(`${app.origin}/orgs`);
+            await expect(page.locator('[data-state=no-organization]')).toBeVisible();
+        },
+    ],
+    [
+        'new organization, with a refused form',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            await page.goto(`${app.origin}/orgs/create`);
+            await page.getByLabel('Name').fill('x'.repeat(101));
+            await page.getByRole('button', { name: 'Create the organization' }).click();
+            await expect(page.locator('[data-slot=field-error]').filter({ hasText: /\S/u })).toBeVisible();
+        },
+    ],
+    [
+        'organization',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            await newOrganization(page, app, 'Style Works');
+            await expect(page.locator('[data-state=no-tenant]')).toBeVisible();
+        },
+    ],
+    [
+        'members',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            const id = await newOrganization(page, app, 'Style Works');
+            await page.goto(`${app.origin}/orgs/${id}/members`);
+            await expect(page.getByRole('button', { name: /^Leave / })).toBeVisible();
+        },
+    ],
+    [
+        'invitations, with one waiting',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            const id = await newOrganization(page, app, 'Style Works');
+            await invite(page, app, id, newEmail(), 'billing');
+            await expect(page.getByRole('button', { name: /^Revoke / })).toBeVisible();
+        },
+    ],
+    [
+        'audit log',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            const id = await newOrganization(page, app, 'Style Works');
+            await page.goto(`${app.origin}/orgs/${id}/audit-log`);
+            await expect(page.getByRole('cell', { name: 'Created the organization' })).toBeVisible();
+        },
+    ],
+    [
+        'invitation, for another email',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            const id = await newOrganization(page, app, 'Style Works');
+            await invite(page, app, id, newEmail(), 'member');
+            await page.goto(await mailedLink(app, 'invitations'));
+            await expect(page.locator('[data-state=wrong-account]')).toBeVisible();
+        },
+    ],
+    [
+        'organization sign-in, before the identity provider is set up',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            const id = await newOrganization(page, app, 'Style Works');
+            await page.goto(`${app.origin}/orgs/${id}/sign-in`);
+            await expect(page.locator('[data-state=no-tenant]')).toBeVisible();
+        },
+    ],
+    [
+        'identity provider wizard, with a refused pair',
+        async (page, app) => {
+            await openWizard(page, app);
+            await page.getByLabel('Identity provider', { exact: true }).selectOption('entra');
+            await page.getByLabel('Issuer', { exact: true }).fill('http://idp.example.test');
+            await page.getByLabel('Client id', { exact: true }).fill('a client');
+            await page.getByRole('button', { name: 'Continue to the test sign-in' }).click();
+            await expect(page.locator('[data-slot=field-error]').filter({ hasText: /\S/u })).toHaveCount(2);
+        },
+    ],
+    [
+        'identity provider wizard, at the test sign-in',
+        async (page, app, world) => {
+            await openWizard(page, app);
+            await namePair(page, world);
+        },
+    ],
+    [
+        'identity provider wizard, at the preview',
+        async (page, app, world) => {
+            await openWizard(page, app);
+            await testSignIn(page, world, await namePair(page, world), 'style-owner');
+        },
+    ],
+    [
+        'identity provider wizard, done',
+        async (page, app, world) => {
+            await openWizard(page, app);
+            await testSignIn(page, world, await namePair(page, world), 'style-owner');
+            await page.getByRole('button', { name: 'Create the tenant' }).click();
+            await expect(page.locator('[data-state=done]')).toBeVisible();
+        },
+    ],
+];
+
 for (const scheme of ['light', 'dark'] as const) {
+    for (const [name, open] of HOSTED_PAGES) {
+        policyTest(
+            `the ${name} page keeps the laws of the design in the ${scheme} theme`,
+            async ({ page, hostedApp, world }) => {
+                await page.emulateMedia({ colorScheme: scheme });
+                await open(page, hostedApp, world);
+                expect(await lawBreaks(page)).toEqual([]);
+            },
+        );
+    }
     for (const [name, open] of PAGES) {
         policyTest(
             `the ${name} page keeps the laws of the design in the ${scheme} theme`,

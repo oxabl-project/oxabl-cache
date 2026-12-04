@@ -11,7 +11,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use oxabl_cache_e2e::cache_server::{CacheServer, Tenant};
+use oxabl_cache_e2e::cache_server::{CacheServer, Metadata, Tenant};
 use oxabl_cache_e2e::fake_dns::FakeDns;
 use oxabl_cache_e2e::idp::ca::TestCa;
 use oxabl_cache_e2e::idp::code::CodeLogin;
@@ -34,6 +34,14 @@ const STAFF_ISSUER: &str = "https://idp.test/staff";
 const CLIENT_ID: &str = "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17";
 /// A client id another tenant holds.
 const HELD_CLIENT_ID: &str = "c0ffee00-1d2e-4f3a-8b5c-6d7e8f9a0b1c";
+/// The client id of an organization's registration, which the hosted wizard proves for a new tenant.
+const WIZARD_CLIENT_ID: &str = "3b9e1f7a-0c2d-4e8f-9a1b-5c6d7e8f9a0b";
+/// Organizations' public ids, the names of the tenants the hosted service creates.
+const ORGANIZATION: &str = "o_0123456789abcdefghjkmnpqrs";
+const OTHER_ORGANIZATION: &str = "o_srqpnmkjhgfedcba9876543210";
+/// The scopes of the hosted app's operator token: tenant creation with `admin`, and reading the
+/// tenants to find the one an earlier request made.
+const APP_OPERATOR_SCOPES: [&str; 2] = ["tenants:read", "tenants:write"];
 const DESCRIPTOR: &str = "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789";
 const BINARY: &str = "application/vnd.oxabl-cache.v1";
 /// Stands for a session secret in a recording, so no file holds a credential.
@@ -43,6 +51,10 @@ const ID_TOKEN_PLACEHOLDER: &str = "recorded.id-token.placeholder";
 struct Recorder {
     server: CacheServer,
     tenant: Tenant,
+    /// The hosted app's scoped operator token, which works on the public listener.
+    app_operator: String,
+    /// An operator token that lacks `tenants:read`, as a misconfigured app would hold.
+    unread_operator: String,
     http: reqwest::Client,
     output: PathBuf,
 }
@@ -163,6 +175,14 @@ impl Recorder {
     fn admin(&self) -> Option<&str> {
         Some(&self.tenant.admin)
     }
+
+    fn app_operator(&self) -> Option<&str> {
+        Some(&self.app_operator)
+    }
+
+    fn unread_operator(&self) -> Option<&str> {
+        Some(&self.unread_operator)
+    }
 }
 
 /// Session secrets and ID tokens become placeholders; everything else stays as the server said it.
@@ -204,6 +224,15 @@ fn proof(signing: &SigningKey, client_id: &str) -> String {
     claims["name"] = json!("Admin Person");
     claims["email"] = json!("admin@example.com");
     tokens::sign(signing, &claims)
+}
+
+/// `POST /admin/v1/tenants` as the hosted wizard sends it: the organization's public id as the
+/// name, the proof of the pair, and no limits.
+fn tenant_body(name: &str, issuer: &str, client_id: &str, id_token: &str) -> Body {
+    Body::Json(json!({
+        "name": name,
+        "admin": {"issuer": issuer, "client_id": client_id, "id_token": id_token},
+    }))
 }
 
 fn sign_in_body(issuer: &str, client_id: &str, id_token: &str) -> Body {
@@ -276,13 +305,45 @@ async fn start(output: PathBuf, ca_dir: &Path) -> (Recorder, FakeDns, Idp) {
         &["idp.test"],
     )
     .await;
-    let server = CacheServer::start(&format!(
-        "allowed_private_ranges = [\"{PUBLIC}/32\"]\ndns_servers = [\"{}\"]\nextra_ca_file = \"{}\"\n",
-        dns.addr,
-        ca_file.display()
-    ))
+    // The second issuer is shared, so tenant creation on it needs a required claim. The hosted
+    // app calls the operator API on the public listener, as it does in production.
+    let server = CacheServer::start_with(
+        Metadata::Sqlite,
+        &format!(
+            "allowed_private_ranges = [\"{PUBLIC}/32\"]\ndns_servers = [\"{}\"]\nextra_ca_file = \"{}\"\n\
+             shared_issuers = [\"{STAFF_ISSUER}\"]\n",
+            dns.addr,
+            ca_file.display()
+        ),
+        &[(
+            "OXABL_CACHED_SERVER_ADMIN_ON_PUBLIC".to_owned(),
+            "true".to_owned(),
+        )],
+    )
     .await;
     let tenant = server.tenant("acme").await;
+    let made = server
+        .operator(
+            "POST",
+            "/admin/v1/operator-tokens",
+            Some(&json!({"name": "app", "scopes": APP_OPERATOR_SCOPES})),
+        )
+        .await;
+    assert_eq!(made.status, 201, "the app's operator token: {}", made.body);
+    let app_operator = made.json()["token"].as_str().expect("token").to_owned();
+    let made = server
+        .operator(
+            "POST",
+            "/admin/v1/operator-tokens",
+            Some(&json!({"name": "app-without-read", "scopes": ["tenants:write"]})),
+        )
+        .await;
+    assert_eq!(
+        made.status, 201,
+        "the write-only operator token: {}",
+        made.body
+    );
+    let unread_operator = made.json()["token"].as_str().expect("token").to_owned();
     let http = reqwest::Client::builder()
         .no_proxy()
         .build()
@@ -291,6 +352,8 @@ async fn start(output: PathBuf, ca_dir: &Path) -> (Recorder, FakeDns, Idp) {
         Recorder {
             server,
             tenant,
+            app_operator,
+            unread_operator,
             http,
             output,
         },
@@ -503,6 +566,136 @@ async fn record_the_answers_the_app_client_is_tested_with() {
     .await;
     r.expect(200, "sign_in.200", r.admin(), "GET", sign_in, Body::None)
         .await;
+
+    // The hosted wizard's tenant creation, with the app's scoped operator token.
+    let tenants = "/admin/v1/tenants";
+    let wizard_proof = proof(&signing, WIZARD_CLIENT_ID);
+    let created = tenant_body(ORGANIZATION, ISSUER, WIZARD_CLIENT_ID, &wizard_proof);
+    r.expect(
+        201,
+        "tenant_create.201",
+        r.app_operator(),
+        "POST",
+        tenants,
+        created,
+    )
+    .await;
+    let again = tenant_body(ORGANIZATION, ISSUER, WIZARD_CLIENT_ID, &wizard_proof);
+    r.expect(
+        200,
+        "tenant_create.200",
+        r.app_operator(),
+        "POST",
+        tenants,
+        again,
+    )
+    .await;
+    let reused = tenant_body(OTHER_ORGANIZATION, ISSUER, WIZARD_CLIENT_ID, &wizard_proof);
+    r.expect(
+        403,
+        "tenant_create.403",
+        r.app_operator(),
+        "POST",
+        tenants,
+        reused,
+    )
+    .await;
+    let taken = tenant_body(
+        ORGANIZATION,
+        ISSUER,
+        WIZARD_CLIENT_ID,
+        &proof(&signing, WIZARD_CLIENT_ID),
+    );
+    r.expect(
+        409,
+        "tenant_create_exists.409",
+        r.app_operator(),
+        "POST",
+        tenants,
+        taken,
+    )
+    .await;
+    // Reading the tenants, to find the one an earlier request made.
+    let listed = r
+        .expect(
+            200,
+            "tenants_list.200",
+            r.app_operator(),
+            "GET",
+            tenants,
+            Body::None,
+        )
+        .await;
+    let wizard_tenant = listed.json()["tenants"]
+        .as_array()
+        .and_then(|all| all.iter().find(|tenant| tenant["name"] == ORGANIZATION))
+        .map(|tenant| tenant["id"].as_str().expect("an id").to_owned())
+        .expect("the wizard's tenant is listed");
+    r.expect(
+        403,
+        "tenants_list.403",
+        r.unread_operator(),
+        "GET",
+        tenants,
+        Body::None,
+    )
+    .await;
+    let status = format!("{tenants}/{wizard_tenant}");
+    r.setup(
+        200,
+        r.app_operator(),
+        "PATCH",
+        &status,
+        Body::Json(json!({"status": "suspended"})),
+    )
+    .await;
+    r.expect(
+        200,
+        "tenants_list_suspended.200",
+        r.app_operator(),
+        "GET",
+        tenants,
+        Body::None,
+    )
+    .await;
+    r.setup(
+        200,
+        r.app_operator(),
+        "PATCH",
+        &status,
+        Body::Json(json!({"status": "active"})),
+    )
+    .await;
+    let held = tenant_body(
+        OTHER_ORGANIZATION,
+        ISSUER,
+        HELD_CLIENT_ID,
+        &proof(&signing, HELD_CLIENT_ID),
+    );
+    r.expect(
+        409,
+        "tenant_create.409",
+        r.app_operator(),
+        "POST",
+        tenants,
+        held,
+    )
+    .await;
+    let shared = tenant_body(
+        OTHER_ORGANIZATION,
+        STAFF_ISSUER,
+        WIZARD_CLIENT_ID,
+        &proof(&signing, WIZARD_CLIENT_ID),
+    );
+    r.expect(
+        400,
+        "tenant_create.400",
+        r.app_operator(),
+        "POST",
+        tenants,
+        shared,
+    )
+    .await;
     r.expect(
         200,
         "login_config.200",
@@ -768,6 +961,7 @@ async fn record_the_answers_the_app_client_is_tested_with() {
 
     let context = json!({
         "tenant": tenant, "cache": cache, "issuer": ISSUER, "client_id": CLIENT_ID, "join_request": id,
+        "organization": ORGANIZATION, "wizard_client_id": WIZARD_CLIENT_ID,
         "recorded_at": recorded_at,
     });
     let text = serde_json::to_string_pretty(&context).expect("context") + "\n";
@@ -912,6 +1106,10 @@ async fn run_the_apps_client_against_a_real_server() {
         "first_roster_base64": STANDARD.encode(first_roster(&cache, &owner)),
         "join_request": filed.json()["id"],
         "join_label": "bob",
+        "app_operator_token": r.app_operator,
+        "organization": ORGANIZATION,
+        "wizard_client_id": WIZARD_CLIENT_ID,
+        "wizard_proof": proof(&signing, WIZARD_CLIENT_ID),
     });
     let context_file = work.path().join("context.json");
     std::fs::write(&context_file, context.to_string()).expect("write the context");

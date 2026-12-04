@@ -21,6 +21,8 @@ async fn the_owner_lists_requests_by_state_and_no_id_token_is_printed() {
     ] {
         let (_, filed) = env.join(name, group).await;
         assert_eq!(filed.status, 201, "{}", filed.body);
+        // `created_at` is in whole seconds: one second apart, the order is the filing order.
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     }
     let pending = env.owner.cli(&["join-requests", "list"]).ok();
     assert!(

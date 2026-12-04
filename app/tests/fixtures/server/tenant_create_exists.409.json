@@ -1,0 +1,17 @@
+{
+  "body": {
+    "error": {
+      "code": "conflict",
+      "message": "exists",
+      "reason": "exists",
+      "request_id": "6qf2307y9pr37xr68bc4x4e9v1",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/admin/v1/tenants",
+  "status": 409
+}

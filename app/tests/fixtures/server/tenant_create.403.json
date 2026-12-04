@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "the ID token was used before",
+      "request_id": "7gzmqx3yp606h9aet784a39exs",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/admin/v1/tenants",
+  "status": 403
+}

@@ -2,6 +2,7 @@
 //!
 //! The app reaches the server only through this protocol, with the signed-in member's own token.
 
+mod admin;
 pub mod cache_toml;
 mod client;
 mod error;
@@ -10,6 +11,7 @@ mod owner;
 mod protocol;
 mod tenant;
 
+pub use admin::{AdminClient, AdminProof, ClaimCondition, CreatedTenant, NewTenant, Provisioning};
 pub use cache_toml::{CacheToml, Login};
 pub use client::{CacheClient, Limits};
 pub use error::{Error, Refusal};

@@ -32,12 +32,13 @@ struct Login {
     _ca_dir: TestDir,
 }
 
-fn device(key: &Arc<SigningKey>, audience: Option<&str>) -> Device {
+/// The issuer mints the audience a tenant that sets no client id for its sign-in accepts.
+fn device(key: &Arc<SigningKey>, tenant: &str, audience: Option<&str>) -> Device {
     Device {
         client_id: CLIENT.to_owned(),
         key: key.clone(),
         subject: "alice".to_owned(),
-        audience: audience.map(str::to_owned),
+        audience: Some(audience.map_or_else(|| format!("oxabl-cache:{tenant}"), str::to_owned)),
         pending_polls: 1,
         slow_down: true,
         deny: false,
@@ -58,12 +59,12 @@ impl Login {
         .await;
         let key = Arc::new(SigningKey::generate(Alg::Es256, "k1"));
         idp.publish(PREFIX, vec![key.clone()]);
-        idp.device(PREFIX, device(&key, None));
         let world = World::start_with(&format!(
             "allowed_private_ranges = [\"{ADDRESS}/32\"]\nextra_ca_file = \"{}\"\n",
             ca_path.display()
         ))
         .await;
+        idp.device(PREFIX, device(&key, &world.tenant, None));
         let issuer = format!("https://{ADDRESS}{PREFIX}");
 
         let mut owner = Person::new("alice");
@@ -176,9 +177,10 @@ async fn a_person_logs_in_with_a_device_code_and_the_session_works_until_logout_
     let asked = env.idp.device_requests(PREFIX);
     assert_eq!(asked.len(), 1);
     assert!(
-        asked[0].contains(&format!("audience=oxabl-cache%3A{}", env.world.tenant))
-            && asked[0].contains("scope=openid")
-            && asked[0].contains(&format!("client_id={CLIENT}")),
+        asked[0].contains("scope=openid+profile+email")
+            && asked[0].contains("code_challenge_method=S256")
+            && asked[0].contains(&format!("client_id={CLIENT}"))
+            && !asked[0].contains("audience"),
         "{}",
         asked[0]
     );
@@ -250,14 +252,39 @@ async fn a_person_logs_in_with_a_device_code_and_the_session_works_until_logout_
     assert_eq!(again["removed"], false);
 }
 
+fn challenge_of(request: &str) -> String {
+    url::form_urlencoded::parse(request.as_bytes())
+        .find(|(key, _)| key == "code_challenge")
+        .map(|(_, value)| value.into_owned())
+        .expect("a code challenge")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_login_proves_a_fresh_pkce_verifier_to_an_issuer_that_requires_pkce() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Login::start().await;
+    for _ in 0..2 {
+        env.login().ok();
+    }
+    let asked = env.idp.device_requests(PREFIX);
+    assert_eq!(asked.len(), 2);
+    let (first, second) = (challenge_of(&asked[0]), challenge_of(&asked[1]));
+    assert!(first.len() >= 43, "an S256 challenge is 43 characters");
+    assert_ne!(first, second, "a new verifier for every login");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_login_whose_id_token_has_another_audience_sends_nothing_to_the_server() {
     if !netns::enter(&[ADDRESS]) {
         return;
     }
     let env = Login::start().await;
-    env.idp
-        .device(PREFIX, device(&env.key, Some("sts.amazonaws.com")));
+    env.idp.device(
+        PREFIX,
+        device(&env.key, &env.world.tenant, Some("sts.amazonaws.com")),
+    );
     let before = env.exchanges();
     let refused = env.login().exits(1);
     assert!(refused.stderr.contains("audience"), "{}", refused.stderr);
@@ -275,7 +302,7 @@ async fn a_denied_login_stores_nothing_and_fails() {
         return;
     }
     let env = Login::start().await;
-    let mut denied = device(&env.key, None);
+    let mut denied = device(&env.key, &env.world.tenant, None);
     denied.deny = true;
     env.idp.device(PREFIX, denied);
     let refused = env.login().exits(1);
@@ -289,7 +316,7 @@ async fn a_login_for_a_person_the_tenant_does_not_know_is_refused() {
         return;
     }
     let env = Login::start().await;
-    let mut stranger = device(&env.key, None);
+    let mut stranger = device(&env.key, &env.world.tenant, None);
     stranger.subject = "mallory".to_owned();
     stranger.pending_polls = 0;
     stranger.slow_down = false;

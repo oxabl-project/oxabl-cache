@@ -1,6 +1,7 @@
 // The messages between the page and the owner worker. Both sides import this file, so neither
 // reads a message any other way. The worker answers with public facts only: the vault and the ID
 // tokens of join requests stay in it, and the passphrase leaves it once, when it makes a new owner.
+import { isPlaceBase } from '../place';
 import { OWNER_MESSAGE_BYTES_MAX } from './limits';
 
 export type JoiningRole = 'reader' | 'developer';
@@ -16,8 +17,12 @@ export interface SignInPair {
     readonly clientId: string;
 }
 
+/**
+ * `base` is where the cache's owner routes are: empty in a self-hosted install, `/orgs/{id}` in an
+ * organization of the hosted service.
+ */
 export type WorkerRequest =
-    | { readonly kind: 'unlock'; readonly cache: string; readonly passphrase: string }
+    | { readonly kind: 'unlock'; readonly cache: string; readonly passphrase: string; readonly base: string }
     | {
           readonly kind: 'create';
           readonly tenant: string;
@@ -25,6 +30,7 @@ export type WorkerRequest =
           readonly label: string;
           readonly pair: SignInPair;
           readonly csrf: string;
+          readonly base: string;
       }
     /** Reads the roster and the requests; checks each request when `jwks` is there. */
     | { readonly kind: 'review'; readonly jwks: Uint8Array | null; readonly expected: SignInPair }
@@ -146,6 +152,12 @@ function chosenOf(value: unknown): ChosenRole[] | null {
     return chosen;
 }
 
+/** The `base` of a request: empty, or `/orgs/{id}`; anything else is refused. */
+function placeBaseOf(source: Source): string | null {
+    const base = source['base'];
+    return typeof base === 'string' && isPlaceBase(base) ? base : null;
+}
+
 function requestOf(source: Source): WorkerRequest | null {
     switch (source['kind']) {
         case 'lock':
@@ -153,14 +165,18 @@ function requestOf(source: Source): WorkerRequest | null {
         case 'unlock': {
             const cache = text(source, 'cache');
             const passphrase = text(source, 'passphrase');
-            return cache === null || passphrase === null ? null : { kind: 'unlock', cache, passphrase };
+            const base = placeBaseOf(source);
+            return cache === null || passphrase === null || base === null
+                ? null
+                : { kind: 'unlock', cache, passphrase, base };
         }
         case 'create': {
             const [tenant, cache, label, csrf] = ['tenant', 'cache', 'label', 'csrf'].map((name) => text(source, name));
             const pair = pairOf(source['pair']);
-            return tenant == null || cache == null || label == null || csrf == null || pair === null
+            const base = placeBaseOf(source);
+            return tenant == null || cache == null || label == null || csrf == null || pair === null || base === null
                 ? null
-                : { kind: 'create', tenant, cache, label, pair, csrf };
+                : { kind: 'create', tenant, cache, label, pair, csrf, base };
         }
         case 'review': {
             const jwks = source['jwks'] === null ? null : bytes(source, 'jwks');
@@ -200,9 +216,15 @@ export function decodeRequestMessage(data: unknown): RequestMessage | null {
 export function requestBytes(request: WorkerRequest): number {
     switch (request.kind) {
         case 'unlock':
-            return request.passphrase.length + request.cache.length;
+            return request.passphrase.length + request.cache.length + request.base.length;
         case 'create':
-            return request.tenant.length + request.cache.length + request.label.length + pairBytes(request.pair);
+            return (
+                request.tenant.length +
+                request.cache.length +
+                request.label.length +
+                request.base.length +
+                pairBytes(request.pair)
+            );
         case 'review':
             return (request.jwks?.length ?? 0) + pairBytes(request.expected);
         case 'approve':

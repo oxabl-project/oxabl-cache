@@ -13,8 +13,6 @@ const START_TIMEOUT_MS = 20_000;
 /** The addresses `scripts/in-netns.sh` adds to the loopback: one for each worker. */
 const FIRST_HOST = 10;
 const LAST_HOST = 25;
-/** The port of the provider's second origin, where its token endpoint is. */
-const TOKEN_PORT = 8443;
 
 /** The caches every world's tenant has, in the order the server lists them. */
 export const CACHE_NAMES = ['Docs site', 'Monorepo main'] as const;
@@ -32,7 +30,10 @@ export interface IdentityProvider {
     /** A second issuer of the provider, registered only after `registerSecondIssuer`. */
     readonly secondIssuer: string;
     readonly name: string;
-    /** The origin of the token endpoint: a second origin, as some real providers have. */
+    /**
+     * The origin of the token endpoint: a second origin on port 443 (`token.<name>`), as some real
+     * providers have.
+     */
     readonly tokenOrigin: string;
     /**
      * Who the provider signs in next, with which nonce, for which client id (the tenant's default
@@ -60,6 +61,11 @@ export interface RosterFacts {
 /** A real cache server built from the workspace, its tenant, and the identity provider. */
 export interface World {
     readonly server: string;
+    /**
+     * An operator token with only `tenants:read` and `tenants:write`, as the hosted app holds it. The server also
+     * serves `/admin/v1` on its public listener, to scoped tokens only.
+     */
+    readonly appOperatorToken: string;
     readonly tenant: string;
     /** The tenant's default audience, the client id of its sign-in when the world starts. */
     readonly defaultClientId: string;
@@ -110,6 +116,7 @@ export interface World {
 interface Ready {
     readonly issuer: string;
     readonly second_issuer: string;
+    readonly token_name: string;
     readonly dns: string;
     readonly idp: string;
     readonly ca_file: string;
@@ -171,27 +178,27 @@ async function startProvider(dir: string, name: string, address: string) {
 }
 
 /** The discovery document with its token endpoint moved to the provider's second origin. */
-function withTokenOnSecondOrigin(body: Buffer, name: string): Buffer {
+function withTokenOnSecondOrigin(body: Buffer, name: string, tokenName: string): Buffer {
     const document = JSON.parse(body.toString('utf8')) as Record<string, unknown>;
     const token = document['token_endpoint'];
     if (typeof token === 'string') {
         const moved = new URL(token);
-        moved.port = String(TOKEN_PORT);
         if (moved.hostname !== name) {
             throw new Error(`a token endpoint on an unexpected host: ${token}`);
         }
+        moved.hostname = tokenName;
         document['token_endpoint'] = moved.toString();
     }
     return Buffer.from(JSON.stringify(document));
 }
 
 /**
- * The provider's addresses for browsers and the cache server: TLS on 443 and on the second
- * origin's port, forwarding to the provider and adding the CORS header a real provider sends,
- * which the fake one of tests/e2e does not need for the CLI. The discovery document names the
- * second origin as the token endpoint's.
+ * The provider's address for browsers and the cache server: TLS on 443 for its name and for its
+ * second origin's name, forwarding to the provider and adding the CORS header a real provider
+ * sends, which the fake one of tests/e2e does not need for the CLI. The discovery document names
+ * the second origin as the token endpoint's.
  */
-async function startCorsFront(ready: Ready, name: string, address: string, listen: number): Promise<Server> {
+async function startCorsFront(ready: Ready, name: string, address: string): Promise<Server> {
     const [host, port] = ready.idp.split(':');
     const ca = readFileSync(ready.ca_file);
     const front = createServer(
@@ -227,7 +234,7 @@ async function startCorsFront(ready: Ready, name: string, address: string, liste
                         const parts: Buffer[] = [];
                         answer.on('data', (chunk: Buffer) => parts.push(chunk));
                         answer.on('end', () => {
-                            const document = withTokenOnSecondOrigin(Buffer.concat(parts), name);
+                            const document = withTokenOnSecondOrigin(Buffer.concat(parts), name, ready.token_name);
                             outgoing.writeHead(status, { ...cors, 'content-length': String(document.length) });
                             outgoing.end(document);
                         });
@@ -238,7 +245,7 @@ async function startCorsFront(ready: Ready, name: string, address: string, liste
             });
         },
     );
-    await new Promise<void>((resolve) => front.listen(listen, address, resolve));
+    await new Promise<void>((resolve) => front.listen(443, address, resolve));
     return front;
 }
 
@@ -257,6 +264,7 @@ async function startServer(dir: string, ready: Ready) {
             'listen = "127.0.0.1:0"',
             'admin_listen = "127.0.0.1:0"',
             'metrics_listen = "127.0.0.1:0"',
+            'admin_on_public = true',
             '[metadata]',
             `url = "sqlite://${dir}/meta.db"`,
             '[store]',
@@ -410,10 +418,7 @@ export async function startWorld(parallelIndex: number): Promise<World> {
     const name = `idp-${String(parallelIndex)}.test`;
     const dir = mkdtempSync(path.join(tmpdir(), 'oxabl-world-'));
     const provider = await startProvider(dir, name, address);
-    const fronts = [
-        await startCorsFront(provider.ready, name, address, 443),
-        await startCorsFront(provider.ready, name, address, TOKEN_PORT),
-    ];
+    const fronts = [await startCorsFront(provider.ready, name, address)];
     const started = await startServer(dir, provider.ready);
     const stopAll = async (): Promise<void> => {
         started.server.kill('SIGTERM');
@@ -427,6 +432,16 @@ export async function startWorld(parallelIndex: number): Promise<World> {
     try {
         const issuer = provider.ready.issuer;
         const made = await makeTenant(started.listening, started.operator, issuer, provider.ask);
+        const appOperator = (await call(
+            started.listening.admin,
+            started.operator,
+            'POST',
+            '/admin/v1/operator-tokens',
+            {
+                name: 'app',
+                scopes: ['tenants:read', 'tenants:write'],
+            },
+        )) as { token: string };
         const signInWith = async (
             nonce: NonceBehaviour,
             subject = 'ada',
@@ -501,6 +516,7 @@ export async function startWorld(parallelIndex: number): Promise<World> {
         };
         return {
             server: started.listening.public,
+            appOperatorToken: appOperator.token,
             tenant: made.tenant,
             defaultClientId: made.clientId,
             restoreSignIn: async () => {
@@ -615,7 +631,7 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                 issuer,
                 secondIssuer: provider.ready.second_issuer,
                 name,
-                tokenOrigin: `https://${name}:${String(TOKEN_PORT)}`,
+                tokenOrigin: `https://${provider.ready.token_name}`,
                 signInWith,
                 authorizations: async (choice: IssuerChoice = 'sign-in') => {
                     const answer = (await provider.ask({ authorizations: choice === 'second' ? 'second' : true })) as {

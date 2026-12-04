@@ -1,8 +1,10 @@
+import { Link } from '@inertiajs/react';
 import { Button } from '@ui-sdk/react/button';
 import { useState } from 'react';
+import { usePlace } from '../parts/organization';
 import { beginSignIn } from '../sign-in/flow';
 
-type State = 'ready' | 'not_set_up' | 'tenant_needed' | 'failed';
+type State = 'ready' | 'not_set_up' | 'tenant_needed' | 'failed' | 'no_tenant';
 
 interface Props {
     state: State;
@@ -21,13 +23,18 @@ const TENANT_NEEDED =
 
 /** The reason for the visit and the state show in the same frame, so the line that says why does not push the state down. */
 export default function SignIn({ state, tenant, reason, detail }: Props) {
+    const { organization, base } = usePlace();
     const [failure, setFailure] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const shown: State = failure === null ? state : 'failed';
 
     async function start(): Promise<void> {
         setBusy(true);
-        const started = await beginSignIn(tenant, { origin: window.location.origin, storage: window.sessionStorage });
+        const started = await beginSignIn(
+            tenant,
+            { origin: window.location.origin, storage: window.sessionStorage },
+            base,
+        );
         if (started.ok) {
             window.location.assign(started.value);
             return;
@@ -57,6 +64,20 @@ export default function SignIn({ state, tenant, reason, detail }: Props) {
                         This cache server has no identity provider for sign-in. A tenant admin registers one and gives
                         it a login client. Until then, use the command line with a token.
                     </p>
+                </section>
+            )}
+            {shown === 'no_tenant' && (
+                <section className="flex flex-col gap-4" data-state="no-tenant">
+                    <h2>The identity provider is not set up yet</h2>
+                    <p>
+                        {organization === null ? 'This organization' : organization.name} has no identity provider for
+                        cache sign-in yet, so nobody can sign in to its caches. An owner of the organization sets it up.
+                    </p>
+                    {organization !== null && (
+                        <p>
+                            <Link href={base}>Back to {organization.name}</Link>
+                        </p>
+                    )}
                 </section>
             )}
             {shown === 'tenant_needed' && (

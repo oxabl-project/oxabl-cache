@@ -89,6 +89,9 @@ pub struct Context {
     /// The client id of the tenant's sign-in pair.
     pub client_id: String,
     pub join_request: JoinRequestId,
+    /// The organization whose tenant the hosted wizard's recordings create, and its client id.
+    pub organization: String,
+    pub wizard_client_id: String,
     /// When the recording started, in Unix seconds: no time in a recorded answer is earlier.
     pub recorded_at: i64,
 }

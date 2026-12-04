@@ -3,11 +3,8 @@
 
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::Client;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::Instant;
@@ -15,6 +12,7 @@ use url::Url;
 
 use super::LoginError;
 use super::discovery::read_capped;
+use super::pkce::{self, SCOPE, random_text};
 
 /// How long the person has to finish signing in.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -40,19 +38,13 @@ struct Tokens {
     id_token: Option<String>,
 }
 
-fn random_text(bytes: usize) -> Result<String, LoginError> {
-    let mut buffer = vec![0u8; bytes];
-    getrandom::fill(&mut buffer).map_err(|_| LoginError::Protocol("no randomness"))?;
-    Ok(URL_SAFE_NO_PAD.encode(buffer))
-}
-
 fn authorization_url(request: &Request<'_>, redirect: &str, state: &str, challenge: &str) -> Url {
     let mut url = request.authorization.clone();
     url.query_pairs_mut()
         .append_pair("response_type", "code")
         .append_pair("client_id", request.client_id)
         .append_pair("redirect_uri", redirect)
-        .append_pair("scope", "openid profile email")
+        .append_pair("scope", SCOPE)
         .append_pair("state", state)
         .append_pair("nonce", request.nonce)
         .append_pair("code_challenge", challenge)
@@ -133,8 +125,8 @@ pub(super) async fn sign_in(
         .map_err(|_| LoginError::Protocol("no loopback port for the sign-in"))?
         .port();
     let redirect = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
-    let (state, verifier) = (random_text(16)?, random_text(32)?);
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let state = random_text(16)?;
+    let (verifier, challenge) = pkce::pair()?;
     open(authorization_url(&request, &redirect, &state, &challenge).as_str());
     let code = await_code(&listener, &state).await?;
     let response = http

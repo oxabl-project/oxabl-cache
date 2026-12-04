@@ -3,6 +3,7 @@ import { useState } from 'react';
 import CacheTomlPanel, { type CacheTomlView } from '../parts/CacheTomlPanel';
 import Facts from '../parts/Facts';
 import { formatBytes } from '../parts/format';
+import { usePlace } from '../parts/organization';
 import OwnerPanels, { type SignInView, type VaultView } from '../parts/OwnerPanels';
 import Panel, { Gated, NEEDS_TENANT_ADMIN, type PanelState } from '../parts/Panel';
 import TenantPanels, { type TenantPanelData } from '../parts/TenantPanels';
@@ -38,11 +39,12 @@ interface Props extends TenantPanelData {
  */
 export default function Cache({ overview, cache_toml, vault, join_requests, sign_in, reachable, ...tenant }: Props) {
     const [clientIdWithheld, setClientIdWithheld] = useState(false);
+    const { base } = usePlace();
 
     return (
         <div className="flex flex-col gap-8">
             <p>
-                <Link href="/caches">Back to all caches</Link>
+                <Link href={`${base}/caches`}>Back to all caches</Link>
             </p>
             {overview.status === 'failed' ? (
                 <>

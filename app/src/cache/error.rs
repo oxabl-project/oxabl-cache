@@ -44,6 +44,21 @@ impl Error {
         matches!(self, Self::Refused(refusal) if refusal.status == 409 && refusal.reason.as_deref() == Some(reason))
     }
 
+    /// A failure that the identical request may not meet again: no answer in time, no connection,
+    /// or a 5xx.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Timeout | Self::Unreachable => true,
+            Self::Refused(refusal) => refusal.status >= 500,
+            _ => false,
+        }
+    }
+
+    /// 400 with this `reason`, such as `required_claim_needed`.
+    pub fn is_bad_request(&self, reason: &str) -> bool {
+        matches!(self, Self::Refused(refusal) if refusal.status == 400 && refusal.reason.as_deref() == Some(reason))
+    }
+
     /// 412: the `If-Match` version is stale; read again and retry.
     pub fn is_stale(&self) -> bool {
         self.status() == Some(412)

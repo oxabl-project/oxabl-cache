@@ -134,8 +134,11 @@ function expect<K extends WorkerReply['kind'], T>(
     return answer.value.kind === kind ? ok(read(answer.value as Extract<WorkerReply, { kind: K }>)) : err(UNEXPECTED);
 }
 
-/** Starts the owner worker, once for each unlock or new owner. */
-export function startOwnerWorker(): Result<OwnerWorker, string> {
+/**
+ * Starts the owner worker, once for each unlock or new owner. `base` is where the cache's owner
+ * routes are: empty self-hosted, `/orgs/{id}` in an organization.
+ */
+export function startOwnerWorker(base = ''): Result<OwnerWorker, string> {
     let worker: Worker;
     try {
         worker = new Worker(workerScript() as string, { type: 'module' });
@@ -146,9 +149,9 @@ export function startOwnerWorker(): Result<OwnerWorker, string> {
 
     return ok({
         unlock: async (cache, passphrase) =>
-            expect(await call({ kind: 'unlock', cache, passphrase }), 'vault', (reply) => reply.facts),
+            expect(await call({ kind: 'unlock', cache, passphrase, base }), 'vault', (reply) => reply.facts),
         create: async (input) =>
-            expect(await call({ kind: 'create', ...input, csrf: csrfToken() }), 'created', (reply) => ({
+            expect(await call({ kind: 'create', ...input, base, csrf: csrfToken() }), 'created', (reply) => ({
                 facts: reply.facts,
                 passphrase: reply.passphrase,
                 problem: reply.problem,

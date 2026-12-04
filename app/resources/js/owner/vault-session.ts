@@ -284,9 +284,9 @@ export function createSession(): (request: WorkerRequest) => Promise<WorkerReply
         return { kind: 'approved', report };
     };
 
-    const unlock = async (cache: string, passphrase: string): Promise<WorkerReply> => {
+    const unlock = async (cache: string, passphrase: string, base: string): Promise<WorkerReply> => {
         lock();
-        const routes = new OwnerRoutes(cache);
+        const routes = new OwnerRoutes(cache, base);
         const stored = await routes.vault();
         if (!stored.ok) {
             return failed(stored.error.status === 404 ? NO_VAULT_STORED : stored.error.message);
@@ -312,7 +312,7 @@ export function createSession(): (request: WorkerRequest) => Promise<WorkerReply
      */
     const create = async (request: Extract<WorkerRequest, { kind: 'create' }>): Promise<WorkerReply> => {
         lock();
-        const routes = new OwnerRoutes(request.cache);
+        const routes = new OwnerRoutes(request.cache, request.base);
         const made = createOwner(
             request.tenant,
             request.cache,
@@ -373,7 +373,7 @@ export function createSession(): (request: WorkerRequest) => Promise<WorkerReply
             return { kind: 'locked' };
         }
         if (request.kind === 'unlock') {
-            return unlock(request.cache, request.passphrase);
+            return unlock(request.cache, request.passphrase, request.base);
         }
         if (request.kind === 'create') {
             return create(request);

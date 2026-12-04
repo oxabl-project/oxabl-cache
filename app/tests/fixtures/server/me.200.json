@@ -4,7 +4,7 @@
       {
         "display_name": "codebase",
         "epoch": 0,
-        "id": "c_1xj5c3jtx4p3p5bbc9b91pfreh",
+        "id": "c_271x3mc4eh5arcpz4vnk6ea5dt",
         "quota": {
           "hard_bytes": 21474836480,
           "live_bytes": 0,
@@ -18,8 +18,8 @@
         ]
       }
     ],
-    "principal": "p_7d4aq2ff192978bz86q2c56xay",
-    "tenant": "t_0463bctw7qh3sd4vszjadgbdg3",
+    "principal": "p_3pbd1fnrxa6xw28zmmaba3q2pp",
+    "tenant": "t_5d5wkhk904m106hvw2hgvzvy5h",
     "tenant_admin": false
   },
   "headers": {

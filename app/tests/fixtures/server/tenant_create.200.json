@@ -1,0 +1,19 @@
+{
+  "body": {
+    "burst": 200,
+    "created_at": 1796389778,
+    "egress_bytes": null,
+    "hard_bytes": null,
+    "id": "t_2551vx581d1acm2v22yct7j7zb",
+    "name": "o_0123456789abcdefghjkmnpqrs",
+    "rate": 50,
+    "status": "active",
+    "suspended_at": null
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/admin/v1/tenants",
+  "status": 200
+}

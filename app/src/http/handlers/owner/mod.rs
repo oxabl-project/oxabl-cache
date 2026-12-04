@@ -17,6 +17,12 @@ use serde_json::json;
 use crate::cache::{self, CacheId};
 use crate::http::member::refused;
 
+/// The `{cache}` of the route, by name, since an organization's address has `{org}` before it.
+#[derive(serde::Deserialize)]
+pub struct CacheAddress {
+    pub cache: String,
+}
+
 /// The cache of the address; a text that is no cache id is the app's 404.
 pub(crate) fn cache_of(address: &str) -> laravel::Result<CacheId> {
     address.parse().map_err(|_| laravel::abort(404))

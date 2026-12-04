@@ -1,0 +1,45 @@
+{
+  "body": {
+    "tenants": [
+      {
+        "burst": 200,
+        "created_at": 1796389778,
+        "egress_bytes": null,
+        "hard_bytes": null,
+        "id": "t_2551vx581d1acm2v22yct7j7zb",
+        "name": "o_0123456789abcdefghjkmnpqrs",
+        "rate": 50,
+        "status": "suspended",
+        "suspended_at": 1796389778
+      },
+      {
+        "burst": 200,
+        "created_at": 1796389778,
+        "egress_bytes": null,
+        "hard_bytes": null,
+        "id": "t_3g5295qgg1gv8y0esdtjr7ybs6",
+        "name": "globex",
+        "rate": 50,
+        "status": "active",
+        "suspended_at": null
+      },
+      {
+        "burst": 200,
+        "created_at": 1796389778,
+        "egress_bytes": null,
+        "hard_bytes": null,
+        "id": "t_5d5wkhk904m106hvw2hgvzvy5h",
+        "name": "acme",
+        "rate": 50,
+        "status": "active",
+        "suspended_at": null
+      }
+    ]
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/admin/v1/tenants",
+  "status": 200
+}
