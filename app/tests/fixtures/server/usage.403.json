@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "the operator token lacks the scope",
+      "request_id": "3e2nbw6xd5yk25smajg5j4kf06",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/admin/v1/usage?month=2026-12",
+  "status": 403
+}

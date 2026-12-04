@@ -39,9 +39,10 @@ const WIZARD_CLIENT_ID: &str = "3b9e1f7a-0c2d-4e8f-9a1b-5c6d7e8f9a0b";
 /// Organizations' public ids, the names of the tenants the hosted service creates.
 const ORGANIZATION: &str = "o_0123456789abcdefghjkmnpqrs";
 const OTHER_ORGANIZATION: &str = "o_srqpnmkjhgfedcba9876543210";
-/// The scopes of the hosted app's operator token: tenant creation with `admin`, and reading the
-/// tenants to find the one an earlier request made.
-const APP_OPERATOR_SCOPES: [&str; 2] = ["tenants:read", "tenants:write"];
+/// The scopes of the hosted app's operator token: tenant creation with `admin`, reading the tenants
+/// to find the one an earlier request made, suspending and deleting a deleted organization's
+/// tenant, and the daily usage read.
+const APP_OPERATOR_SCOPES: [&str; 4] = ["tenants:read", "tenants:write", "tenants:delete", "usage"];
 const DESCRIPTOR: &str = "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789";
 const BINARY: &str = "application/vnd.oxabl-cache.v1";
 /// Stands for a session secret in a recording, so no file holds a credential.
@@ -85,9 +86,22 @@ impl Recorder {
         path: &str,
         body: Body,
     ) -> (Answer, Value) {
+        self.send_to(&self.server.public, token, method, path, body)
+            .await
+    }
+
+    /// Sends one call to `listener` and returns the answer with its recording.
+    async fn send_to(
+        &self,
+        listener: &str,
+        token: Option<&str>,
+        method: &str,
+        path: &str,
+        body: Body,
+    ) -> (Answer, Value) {
         let mut request = self.http.request(
             reqwest::Method::from_bytes(method.as_bytes()).expect("method"),
-            format!("http://{}{path}", self.server.public),
+            format!("http://{listener}{path}"),
         );
         if let Some(token) = token {
             request = request.bearer_auth(token);
@@ -142,13 +156,33 @@ impl Recorder {
         body: Body,
     ) -> Answer {
         let (answer, fixture) = self.send(token, method, path, body).await;
+        self.write(status, name, answer, &fixture)
+    }
+
+    /// Records one call on the operator listener with the unscoped operator token, for an answer
+    /// the app's scoped token gets only later, such as a delete after the 30-day hold.
+    async fn expect_unscoped(&self, status: u16, name: &str, method: &str, path: &str) -> Answer {
+        let (answer, fixture) = self
+            .send_to(
+                &self.server.admin,
+                Some(&self.server.operator),
+                method,
+                path,
+                Body::None,
+            )
+            .await;
+        self.write(status, name, answer, &fixture)
+    }
+
+    /// Checks the answer's status and writes its recording to `<name>.json`.
+    fn write(&self, status: u16, name: &str, answer: Answer, fixture: &Value) -> Answer {
         assert_eq!(
             answer.status,
             status,
             "{name}: {}",
             String::from_utf8_lossy(&answer.body)
         );
-        let text = serde_json::to_string_pretty(&fixture).expect("fixture") + "\n";
+        let text = serde_json::to_string_pretty(fixture).expect("fixture") + "\n";
         std::fs::write(self.output.join(format!("{name}.json")), text).expect("write fixture");
         answer
     }
@@ -287,6 +321,25 @@ fn first_roster(cache: &str, owner: &SigningKey) -> Vec<u8> {
     bytes.extend(&key);
     bytes.extend(owner.sign(&message));
     bytes
+}
+
+/// `YYYY-MM` of a Unix time in UTC, the month the server's usage route takes.
+fn month_of(unix_seconds: u64) -> String {
+    // Days to a civil date, after Howard Hinnant's `civil_from_days`.
+    let days = (unix_seconds / 86_400) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}")
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -640,9 +693,11 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         Body::None,
     )
     .await;
+    // Deleting an organization suspends its tenant; the scoped token's delete waits 30 days.
     let status = format!("{tenants}/{wizard_tenant}");
-    r.setup(
+    r.expect(
         200,
+        "tenant_suspend.200",
         r.app_operator(),
         "PATCH",
         &status,
@@ -658,12 +713,66 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         Body::None,
     )
     .await;
+    r.expect(
+        200,
+        "tenant_suspended.200",
+        r.app_operator(),
+        "GET",
+        &status,
+        Body::None,
+    )
+    .await;
+    r.expect(
+        409,
+        "tenant_delete_hold.409",
+        r.app_operator(),
+        "DELETE",
+        &status,
+        Body::None,
+    )
+    .await;
     r.setup(
         200,
         r.app_operator(),
         "PATCH",
         &status,
         Body::Json(json!({"status": "active"})),
+    )
+    .await;
+    r.expect(
+        200,
+        "tenant_active.200",
+        r.app_operator(),
+        "GET",
+        &status,
+        Body::None,
+    )
+    .await;
+    // A tenant past the hold is deleted (202), and is gone afterwards (404).
+    let doomed = r
+        .server
+        .operator("POST", tenants, Some(&json!({"name": "doomed"})))
+        .await;
+    assert_eq!(doomed.status, 201, "the doomed tenant: {}", doomed.body);
+    let doomed = format!("{tenants}/{}", doomed.json()["id"].as_str().expect("an id"));
+    r.expect_unscoped(202, "tenant_delete.202", "DELETE", &doomed)
+        .await;
+    r.expect(
+        404,
+        "tenant_delete.404",
+        r.app_operator(),
+        "DELETE",
+        &doomed,
+        Body::None,
+    )
+    .await;
+    r.expect(
+        404,
+        "tenant.404",
+        r.app_operator(),
+        "GET",
+        &doomed,
+        Body::None,
     )
     .await;
     let held = tenant_body(
@@ -959,6 +1068,37 @@ async fn record_the_answers_the_app_client_is_tested_with() {
     r.expect(401, "me.401", Some(&alice), "GET", "/v1/me", Body::None)
         .await;
 
+    // The hosted service's daily usage read, after a call the server counts as a request.
+    let sample = format!("/v1/caches/{cache}/sample?namespace=trusted&n=1");
+    r.setup(200, cache_admin, "GET", &sample, Body::None).await;
+    let usage = format!("/admin/v1/usage?month={}", month_of(recorded_at));
+    let read = r
+        .expect(
+            200,
+            "usage.200",
+            r.app_operator(),
+            "GET",
+            &usage,
+            Body::None,
+        )
+        .await;
+    assert!(
+        read.json()["usage"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["tenant"] == tenant.as_str())),
+        "the usage names the tenant: {}",
+        String::from_utf8_lossy(&read.body)
+    );
+    r.expect(
+        403,
+        "usage.403",
+        r.unread_operator(),
+        "GET",
+        &usage,
+        Body::None,
+    )
+    .await;
+
     let context = json!({
         "tenant": tenant, "cache": cache, "issuer": ISSUER, "client_id": CLIENT_ID, "join_request": id,
         "organization": ORGANIZATION, "wizard_client_id": WIZARD_CLIENT_ID,
@@ -1090,6 +1230,10 @@ async fn run_the_apps_client_against_a_real_server() {
     let joins = format!("/v1/caches/{cache}/join-requests");
     let filed = r
         .setup(201, Some(&bob), "POST", &joins, Body::Json(filed))
+        .await;
+    // A call the server counts as a request, so the tenant has usage to read.
+    let sample = format!("/v1/caches/{cache}/sample?namespace=trusted&n=1");
+    r.setup(200, Some(&owner_token), "GET", &sample, Body::None)
         .await;
 
     let context = json!({

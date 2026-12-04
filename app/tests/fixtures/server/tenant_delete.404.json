@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "not found",
+      "request_id": "7tmebzrq4sbkktvz8sqc44rnyg",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "DELETE",
+  "path": "/admin/v1/tenants/t_08etr8jfqjnf9xzg0pdcaw3tgw",
+  "status": 404
+}
