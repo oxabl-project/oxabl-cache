@@ -4,8 +4,9 @@
 //! is parsed or anything is written, the `Stripe-Signature` header must hold `t=` and at least one
 //! `v1=`, `t` within 300 seconds of the app's clock either way, and one `v1` equal to the
 //! HMAC-SHA256 of `<t>.<raw body>` under `STRIPE_WEBHOOK_SECRET`, compared in constant time, as
-//! Stripe documents. A bad signature is a 400, as Stripe's guide answers. Each event is then
-//! stored once by its id; a redelivered event is a 200 that does nothing more.
+//! Stripe documents. A bad signature is a 400, as Stripe's guide answers. An event of the other
+//! mode than the secret key's (`livemode`) is a 400 too. Each event is then stored once by its id;
+//! a redelivered event is a 200 that does nothing more.
 
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::axum::body::Bytes;
@@ -49,6 +50,7 @@ struct WireEvent {
     #[serde(rename = "type")]
     kind: String,
     created: i64,
+    livemode: bool,
     data: WireData,
 }
 
@@ -59,7 +61,8 @@ struct WireData {
 
 pub async fn store(headers: HeaderMap, body: Bytes) -> laravel::Result<Response> {
     let billing = laravel::config().section::<Billing>().clone();
-    let Some(key) = billing.webhook_key() else {
+    // Without the key's mode an event's mode cannot be checked: nothing is taken.
+    let (Some(key), Some(live)) = (billing.webhook_key(), billing.is_live_mode()) else {
         return Err(laravel::abort_with(503, "The Stripe webhook is not set up."));
     };
     let header = headers.get(SIGNATURE_HEADER).and_then(|value| value.to_str().ok());
@@ -77,6 +80,13 @@ pub async fn store(headers: HeaderMap, body: Bytes) -> laravel::Result<Response>
     let (true, Some(created)) = (shaped, created) else {
         return Err(laravel::abort_with(400, "The body is not a Stripe event."));
     };
+    if wire.livemode != live {
+        tracing::warn!(event = %wire.id, livemode = wire.livemode, "a Stripe event of the other mode than the key's is refused");
+        return Err(laravel::abort_with(
+            400,
+            "The event is not of the secret key's Stripe mode.",
+        ));
+    }
     let event = StripeEvent {
         id: wire.id,
         kind: wire.kind,

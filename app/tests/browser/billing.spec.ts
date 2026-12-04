@@ -42,6 +42,7 @@ policyTest(
             object: 'event',
             type: 'checkout.session.completed',
             created: Math.floor(Date.now() / 1000),
+            livemode: false,
             data: {
                 object: {
                     id: 'cs_test_done',

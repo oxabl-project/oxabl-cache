@@ -482,3 +482,65 @@ async fn no_stripe_key_or_webhook_secret_reaches_an_answer(app: Application) {
         "{config}"
     );
 }
+
+/// The version whose shapes the app reads (`docs/hosted.md`, "Billing"). A change of it is a
+/// change of this test, after the shapes were checked against the new version's events.
+const PINNED_VERSION: &str = "2026-06-24.dahlia";
+
+#[laravel::test(app = billed)]
+async fn every_call_to_stripe_names_the_api_version_whose_shapes_the_app_reads(app: Application) {
+    let cancel_url = format!("{STRIPE}/v1/subscriptions/{SUBSCRIPTION}");
+    let http = stripe().with(&cancel_url, json!({"id": SUBSCRIPTION, "status": "canceled"}));
+    let team = Team::new("Example Works", None).await;
+
+    choose(&app, &team, &team.owner, "team")
+        .await
+        .assert_redirect_to(CHECKOUT_URL);
+    update!(Organization::query().filter(Organization::id.eq(team.organization.id)) {
+        plan: Some("small".to_owned()),
+        stripe_subscription_id: Some(SUBSCRIPTION.to_owned()),
+        stripe_subscription_item_id: Some(ITEM.to_owned()),
+        subscription_status: Some("active".to_owned()),
+    })
+    .await
+    .expect("subscribed");
+    choose(&app, &team, &team.owner, "team")
+        .await
+        .assert_redirect_to(PORTAL_URL);
+    app.post(team.path("/billing/portal"))
+        .acting_as(&team.owner)
+        .await
+        .assert_redirect_to(PORTAL_URL);
+    app.post(team.path("/deletion"))
+        .acting_as(&team.owner)
+        .with_session(confirmed(&team.owner))
+        .form([("name", "Example Works")])
+        .await
+        .assert_redirect_to("/orgs");
+
+    let sent = http.sent();
+    let calls: Vec<String> = sent
+        .iter()
+        .map(|request| format!("{} {}", request.method(), request.url()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            format!("POST {STRIPE}/v1/customers"),
+            format!("POST {STRIPE}/v1/checkout/sessions"),
+            format!("POST {STRIPE}/v1/billing_portal/sessions"),
+            format!("POST {STRIPE}/v1/billing_portal/sessions"),
+            format!("DELETE {cancel_url}"),
+        ],
+        "a customer, Checkout, the portal's confirmation, the portal, the cancellation"
+    );
+    for request in &sent {
+        assert_eq!(
+            request.header("stripe-version"),
+            Some(PINNED_VERSION),
+            "{} {}: the pinned API version",
+            request.method(),
+            request.url()
+        );
+    }
+}

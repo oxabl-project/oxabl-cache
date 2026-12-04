@@ -16,6 +16,10 @@ use serde::de::DeserializeOwned;
 use crate::config::billing::{Billing, Plan, STRIPE_API, StripeSecret};
 use crate::models::Organization;
 
+/// The API version of every call, sent as `Stripe-Version`. The webhook endpoint must send its
+/// events in the same version: the shapes `super::events` reads are this version's.
+pub const API_VERSION: &str = "2026-06-24.dahlia";
+
 const TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -240,6 +244,7 @@ impl Stripe {
         self.http
             .request(method, format!("{}{path}", self.base))
             .accept_json()
+            .header("Stripe-Version", API_VERSION)
             .token(self.key.expose())
     }
 
