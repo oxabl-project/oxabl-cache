@@ -732,6 +732,27 @@ async fn the_operator_client_creates_a_tenant_with_its_token_and_never_prints_it
     assert!(refused.is_bad_request("required_claim_needed"), "{refused:?}");
     drop(shared);
 
+    let listed = Recorded::load("tenants_list.200");
+    let http = listed.serve();
+    let found = admin
+        .tenant_named(&ctx.organization)
+        .await
+        .expect("the list")
+        .expect("the organization's tenant");
+    assert_eq!(
+        (found.name.as_str(), found.status.as_str()),
+        (ctx.organization.as_str(), "active")
+    );
+    http.assert_sent(|request| {
+        listed.matches(request) && request.has_header("authorization", &format!("Bearer {secret}"))
+    });
+    assert_eq!(admin.tenant_named("o_unknown").await.expect("the list"), None);
+    drop(http);
+    let unread = Recorded::load("tenants_list.403").serve();
+    let refused = admin.tenant_named(&ctx.organization).await.expect_err("no read scope");
+    assert!(refused.is_forbidden(), "{refused:?}");
+    drop(unread);
+
     for printed in [format!("{admin:?}"), format!("{request:?}")] {
         assert!(!printed.contains("operatorsecretoftheclienttest"), "{printed}");
         assert!(!printed.contains("signature-of-the-client-test"), "{printed}");

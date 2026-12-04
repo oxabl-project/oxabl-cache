@@ -39,8 +39,9 @@ const WIZARD_CLIENT_ID: &str = "3b9e1f7a-0c2d-4e8f-9a1b-5c6d7e8f9a0b";
 /// Organizations' public ids, the names of the tenants the hosted service creates.
 const ORGANIZATION: &str = "o_0123456789abcdefghjkmnpqrs";
 const OTHER_ORGANIZATION: &str = "o_srqpnmkjhgfedcba9876543210";
-/// The scopes of the hosted app's operator token: tenant creation with `admin`, and nothing else.
-const APP_OPERATOR_SCOPES: [&str; 1] = ["tenants:write"];
+/// The scopes of the hosted app's operator token: tenant creation with `admin`, and reading the
+/// tenants to find the one an earlier request made.
+const APP_OPERATOR_SCOPES: [&str; 2] = ["tenants:read", "tenants:write"];
 const DESCRIPTOR: &str = "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789";
 const BINARY: &str = "application/vnd.oxabl-cache.v1";
 /// Stands for a session secret in a recording, so no file holds a credential.
@@ -52,6 +53,8 @@ struct Recorder {
     tenant: Tenant,
     /// The hosted app's scoped operator token, which works on the public listener.
     app_operator: String,
+    /// An operator token that lacks `tenants:read`, as a misconfigured app would hold.
+    unread_operator: String,
     http: reqwest::Client,
     output: PathBuf,
 }
@@ -175,6 +178,10 @@ impl Recorder {
 
     fn app_operator(&self) -> Option<&str> {
         Some(&self.app_operator)
+    }
+
+    fn unread_operator(&self) -> Option<&str> {
+        Some(&self.unread_operator)
     }
 }
 
@@ -324,6 +331,19 @@ async fn start(output: PathBuf, ca_dir: &Path) -> (Recorder, FakeDns, Idp) {
         .await;
     assert_eq!(made.status, 201, "the app's operator token: {}", made.body);
     let app_operator = made.json()["token"].as_str().expect("token").to_owned();
+    let made = server
+        .operator(
+            "POST",
+            "/admin/v1/operator-tokens",
+            Some(&json!({"name": "app-without-read", "scopes": ["tenants:write"]})),
+        )
+        .await;
+    assert_eq!(
+        made.status, 201,
+        "the write-only operator token: {}",
+        made.body
+    );
+    let unread_operator = made.json()["token"].as_str().expect("token").to_owned();
     let http = reqwest::Client::builder()
         .no_proxy()
         .build()
@@ -333,6 +353,7 @@ async fn start(output: PathBuf, ca_dir: &Path) -> (Recorder, FakeDns, Idp) {
             server,
             tenant,
             app_operator,
+            unread_operator,
             http,
             output,
         },
@@ -592,6 +613,57 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         "POST",
         tenants,
         taken,
+    )
+    .await;
+    // Reading the tenants, to find the one an earlier request made.
+    let listed = r
+        .expect(
+            200,
+            "tenants_list.200",
+            r.app_operator(),
+            "GET",
+            tenants,
+            Body::None,
+        )
+        .await;
+    let wizard_tenant = listed.json()["tenants"]
+        .as_array()
+        .and_then(|all| all.iter().find(|tenant| tenant["name"] == ORGANIZATION))
+        .map(|tenant| tenant["id"].as_str().expect("an id").to_owned())
+        .expect("the wizard's tenant is listed");
+    r.expect(
+        403,
+        "tenants_list.403",
+        r.unread_operator(),
+        "GET",
+        tenants,
+        Body::None,
+    )
+    .await;
+    let status = format!("{tenants}/{wizard_tenant}");
+    r.setup(
+        200,
+        r.app_operator(),
+        "PATCH",
+        &status,
+        Body::Json(json!({"status": "suspended"})),
+    )
+    .await;
+    r.expect(
+        200,
+        "tenants_list_suspended.200",
+        r.app_operator(),
+        "GET",
+        tenants,
+        Body::None,
+    )
+    .await;
+    r.setup(
+        200,
+        r.app_operator(),
+        "PATCH",
+        &status,
+        Body::Json(json!({"status": "active"})),
     )
     .await;
     let held = tenant_body(

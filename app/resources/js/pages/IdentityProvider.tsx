@@ -75,8 +75,9 @@ export default function IdentityProvider({ organization, registration, wizard }:
             {wizard.step === 'done' && <Done base={base} step={wizard} />}
             {wizard.step === 'not_configured' && (
                 <p className="notice error" role="alert" data-state="not-configured">
-                    The hosted service is not set up to create tenants yet, so this wizard cannot finish. Everything
-                    else in the organization works as before.
+                    The hosted service is not set up to create tenants yet (it has no operator token with the scopes
+                    tenants:read and tenants:write), so this wizard cannot finish. Everything else in the organization
+                    works as before.
                 </p>
             )}
             {wizard.step === 'pair' && <PairStep base={base} registration={registration} />}

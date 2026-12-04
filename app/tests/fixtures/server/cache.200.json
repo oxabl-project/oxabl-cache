@@ -3,7 +3,7 @@
     "dictionary_version": 0,
     "display_name": "codebase",
     "epoch": 0,
-    "id": "c_5wfxqc633p22c6km47fmnxwczg",
+    "id": "c_271x3mc4eh5arcpz4vnk6ea5dt",
     "limits": {
       "commit_entries": 2000,
       "lookup_ids": 10000,
@@ -27,6 +27,6 @@
     "content-type": "application/json"
   },
   "method": "GET",
-  "path": "/v1/caches/c_5wfxqc633p22c6km47fmnxwczg",
+  "path": "/v1/caches/c_271x3mc4eh5arcpz4vnk6ea5dt",
   "status": 200
 }

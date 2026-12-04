@@ -27,6 +27,7 @@ pub enum AuditAction {
     MemberRemoved,
     MemberLeft,
     TenantCreated,
+    TenantAdopted,
 }
 
 impl AuditAction {
@@ -41,6 +42,7 @@ impl AuditAction {
             Self::MemberRemoved => "member.removed",
             Self::MemberLeft => "member.left",
             Self::TenantCreated => "tenant.created",
+            Self::TenantAdopted => "tenant.adopted",
         }
     }
 }
