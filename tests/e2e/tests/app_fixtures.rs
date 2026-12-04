@@ -766,8 +766,11 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         Body::None,
     )
     .await;
-    r.setup(
+    // Billing resumes a tenant it suspended, and sets the limits of the organization's plan (after
+    // the read of the active tenant, whose recording has no limits).
+    r.expect(
         200,
+        "tenant_resume.200",
         r.app_operator(),
         "PATCH",
         &status,
@@ -781,6 +784,20 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         "GET",
         &status,
         Body::None,
+    )
+    .await;
+    r.expect(
+        200,
+        "tenant_quota.200",
+        r.app_operator(),
+        "PUT",
+        &format!("{status}/quota"),
+        Body::Json(json!({
+            "hard_bytes": 53_687_091_200_u64,
+            "egress_bytes": 536_870_912_000_u64,
+            "rate": 50,
+            "burst": 100,
+        })),
     )
     .await;
     // A tenant past the hold is deleted (202), and is gone afterwards (404).
