@@ -217,6 +217,6 @@ pub(crate) async fn resolve(
 
 async fn fetch_with_roots(config: &Config) -> Option<ServerLogin> {
     let roots = roots::load(config.ca_file.as_deref()).ok()?;
-    let http = http_client(1, &roots).ok()?;
+    let http = http_client(1, &roots, &config.program).ok()?;
     fetch_server_login(&http, config.server.as_str(), &config.pins.tenant).await
 }

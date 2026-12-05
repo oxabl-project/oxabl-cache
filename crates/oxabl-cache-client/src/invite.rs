@@ -245,6 +245,7 @@ impl Invite {
             passphrase: None,
             state_dir: None,
             ca_file: None,
+            program: crate::config::Program::default(),
             connections: DEFAULT_CONNECTIONS,
             zstd_level: oxabl_cache_crypto::DEFAULT_ZSTD_LEVEL,
             max_plain_bytes: oxabl_cache_format::limits::DEFAULT_PLAINTEXT_BYTES,

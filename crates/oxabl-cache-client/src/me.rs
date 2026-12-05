@@ -42,7 +42,7 @@ pub struct Me {
 pub async fn me(config: &Config) -> Result<Me, OpenError> {
     check_server(&config.server)?;
     let roots = roots::load(config.ca_file.as_deref())?;
-    let http = http_client(1, &roots).map_err(|_| OpenError::Unreachable)?;
+    let http = http_client(1, &roots, &config.program).map_err(|_| OpenError::Unreachable)?;
     let server = config.server.as_str().trim_end_matches('/').to_owned();
     let state = StateDirs::new(config.state_dir.as_deref());
     let auth = Authenticator::establish(
@@ -85,7 +85,7 @@ pub async fn me(config: &Config) -> Result<Me, OpenError> {
 pub async fn round_trip(config: &Config, tries: usize) -> Result<Duration, OpenError> {
     check_server(&config.server)?;
     let roots = roots::load(config.ca_file.as_deref())?;
-    let http = http_client(1, &roots).map_err(|_| OpenError::Unreachable)?;
+    let http = http_client(1, &roots, &config.program).map_err(|_| OpenError::Unreachable)?;
     let url = format!("{}/v1/health", config.server.as_str().trim_end_matches('/'));
     let mut best: Option<Duration> = None;
     for _ in 0..tries.max(1) {

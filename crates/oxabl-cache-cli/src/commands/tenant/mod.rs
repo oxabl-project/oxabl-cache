@@ -9,7 +9,7 @@ use oxabl_cache_client::{Credentials, RequiredClaim, TenantAdmin, TenantError, T
 use url::Url;
 
 use crate::cli::{TargetArgs, TenantArgs, TenantCommand};
-use crate::context::Context;
+use crate::context::{Context, PROGRAM};
 use crate::failure::Failure;
 use crate::secrets;
 
@@ -38,7 +38,9 @@ pub fn site(context: &Context, args: &TargetArgs) -> Result<Site, Failure> {
             let server = server_flag
                 .or_else(|| config.as_ref().map(|c| c.server().clone()))
                 .ok_or_else(|| Failure::usage("--tenant needs --server or a repository"))?;
-            let target = TenantTarget::new(server, tenant).map_err(Failure::from)?;
+            let target = TenantTarget::new(server, tenant)
+                .map_err(Failure::from)?
+                .with_program(PROGRAM);
             let same = config.filter(|c| c.tenant() == target.tenant());
             (target, same)
         }

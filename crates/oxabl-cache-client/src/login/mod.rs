@@ -77,7 +77,8 @@ impl DeviceLogin {
         }
         let roots = roots::load(config.ca_file.as_deref())?;
         Ok(Self {
-            http: http_client(1, &roots).map_err(|e| LoginError::unreachable(&e))?,
+            http: http_client(1, &roots, &config.program)
+                .map_err(|e| LoginError::unreachable(&e))?,
             issuer,
             client_id: client_id.to_owned(),
             secret,
@@ -284,7 +285,7 @@ pub async fn logout(config: &Config) -> Result<Logout, LoginError> {
         });
     };
     let roots = roots::load(config.ca_file.as_deref())?;
-    let http = http_client(1, &roots).map_err(|e| LoginError::unreachable(&e))?;
+    let http = http_client(1, &roots, &config.program).map_err(|e| LoginError::unreachable(&e))?;
     let answer = http
         .delete(format!(
             "{}/v1/auth/session",
