@@ -9,7 +9,7 @@
 use app::cache::{
     AdminClient, AdminProof, CacheClient, CacheId, ClientSecret, CreatedTenant, Error, Flow, FlowSet, FlowState,
     JoinDecision, Limits, LoginClient, NamedClient, NamedClients, NewAccessPolicy, NewFlowClient, NewSignIn, NewTenant,
-    OwnerKey, PolicyGrant, SecretChange, SessionToken, TenantId,
+    OwnerKey, PolicyGrant, SecretChange, SessionToken, TenantId, TenantLimits,
 };
 use app::config::billing::PlanLimits;
 use app::config::mode::{OperatorToken, ServerUrl};
@@ -326,6 +326,7 @@ async fn the_apps_calls_work_against_a_real_server(_app: Application) {
 
     let created = provisioning_creates_a_tenant_whose_proof_also_signs_in(&ctx, &server, &client).await;
     usage_is_read_and_a_suspended_tenant_is_held(&ctx, &server, &created).await;
+    the_console_reads_the_tenants_and_the_health_and_sets_limits(&ctx, &server, &created).await;
 }
 
 /// The hosted wizard's last step: the tenant is created with the proof on the public listener,
@@ -521,6 +522,38 @@ async fn usage_is_read_and_a_suspended_tenant_is_held(ctx: &Context, server: &Se
     );
     let unknown: TenantId = "t_00000000000000000000000000".parse().expect("an id");
     assert!(admin.tenant(&unknown).await.expect_err("no such tenant").is_not_found());
+}
+
+/// The operator console's calls: the whole tenant list, the server's health, and limits an
+/// operator chose, with no limit on the stored bytes.
+async fn the_console_reads_the_tenants_and_the_health_and_sets_limits(
+    ctx: &Context,
+    server: &ServerUrl,
+    created: &CreatedTenant,
+) {
+    let operator: OperatorToken = ctx.app_operator_token.parse().expect("a token");
+    let admin = AdminClient::new(server, operator, Limits::default());
+
+    let tenants = admin.tenants().await.expect("the tenants");
+    assert!(
+        tenants.iter().any(|tenant| tenant.id == ctx.tenant) && tenants.iter().any(|tenant| tenant.id == created.id),
+        "the list holds every tenant: {tenants:?}"
+    );
+    let health = admin.health().await.expect("the health report");
+    assert_eq!((health.metadata.as_str(), health.store.as_str()), ("ok", "ok"));
+
+    let chosen = TenantLimits {
+        hard_bytes: None,
+        egress_bytes: Some(1024 * 1024 * 1024),
+        rate: 7,
+        burst: 9,
+    };
+    let set = admin.set_limits(&created.id, &chosen).await.expect("the limits");
+    assert_eq!(
+        TenantLimits::from(&set),
+        chosen,
+        "no limit is sent as null and kept as none"
+    );
 }
 
 /// The server's event sink posted the batch with bob's join request to the app's address; the

@@ -4,5 +4,5 @@
 mod checkout;
 mod config;
 mod rules;
-mod support;
+pub mod support;
 mod webhook;

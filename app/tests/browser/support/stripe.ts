@@ -14,6 +14,8 @@ export interface FakeStripe {
     readonly sign: (secret: string, body: string) => string;
     /** The next API call is refused, with a message that names the key it was sent, as Stripe's can. */
     readonly refuseNext: () => void;
+    /** The webhook endpoints `GET /v1/webhook_endpoints` lists from now on. */
+    readonly setEndpoints: (endpoints: readonly unknown[]) => void;
     readonly stop: () => Promise<void>;
 }
 
@@ -24,6 +26,10 @@ export interface StripeCall {
     readonly idempotencyKey: string;
     readonly form: URLSearchParams;
 }
+
+/** The account's default API version, which Stripe names in `Stripe-Version` when a request names none. */
+export const DEFAULT_API_VERSION = '2026-06-24.dahlia';
+const PORTAL_PRODUCTS_EXPANSION = 'data.features.subscription_update.products';
 
 /** The deployment's plans in the browser tests. */
 export const PLANS = JSON.stringify([
@@ -52,6 +58,7 @@ export async function startStripe(): Promise<FakeStripe> {
     const calls: StripeCall[] = [];
     let origin = '';
     let refuse = false;
+    let endpoints: readonly unknown[] = [];
     const server = createServer((request, response) => {
         const url = new URL(request.url ?? '/', 'http://stripe.test');
         void (async () => {
@@ -96,6 +103,33 @@ export async function startStripe(): Promise<FakeStripe> {
                 json({ id: `cus_browser${id}`, object: 'customer' });
             } else if (url.pathname === '/v1/checkout/sessions') {
                 json({ id: `cs_test_${id}`, object: 'checkout.session', url: `${origin}/checkout/cs_test_${id}` });
+            } else if (request.method === 'GET' && url.pathname === '/v1/webhook_endpoints') {
+                response.writeHead(200, {
+                    'content-type': 'application/json',
+                    'stripe-version': String(request.headers['stripe-version'] ?? DEFAULT_API_VERSION),
+                });
+                response.end(JSON.stringify({ object: 'list', data: endpoints, has_more: false }));
+            } else if (request.method === 'GET' && url.pathname === '/v1/billing_portal/configurations') {
+                json({
+                    object: 'list',
+                    has_more: false,
+                    data: [
+                        {
+                            id: 'bpc_browser',
+                            object: 'billing_portal.configuration',
+                            is_default: true,
+                            features: {
+                                subscription_update: {
+                                    enabled: true,
+                                    // Stripe leaves the products out unless the request expands them.
+                                    ...(url.searchParams.getAll('expand[]').includes(PORTAL_PRODUCTS_EXPANSION)
+                                        ? { products: [{ product: 'prod_browserTeam', prices: ['price_browserTeam'] }] }
+                                        : {}),
+                                },
+                            },
+                        },
+                    ],
+                });
             } else if (url.pathname === '/v1/billing_portal/sessions') {
                 json({ id: `bps_${id}`, object: 'billing_portal.session', url: `${origin}/portal/bps_${id}` });
             } else {
@@ -120,6 +154,9 @@ export async function startStripe(): Promise<FakeStripe> {
         },
         refuseNext: () => {
             refuse = true;
+        },
+        setEndpoints: (listed) => {
+            endpoints = listed;
         },
         stop: () => new Promise((resolve) => server.close(() => resolve())),
     };

@@ -40,6 +40,10 @@ pub enum AuditAction {
     BillingSuspended,
     BillingResumed,
     Lapsed,
+    OperatorSuspended,
+    OperatorResumed,
+    OperatorQuotaSet,
+    OverrideEnded,
 }
 
 impl AuditAction {
@@ -67,6 +71,10 @@ impl AuditAction {
             Self::BillingSuspended => "billing.suspended",
             Self::BillingResumed => "billing.resumed",
             Self::Lapsed => "organization.lapsed",
+            Self::OperatorSuspended => "operator.suspended",
+            Self::OperatorResumed => "operator.resumed",
+            Self::OperatorQuotaSet => "operator.quota_set",
+            Self::OverrideEnded => "operator.override_ended",
         }
     }
 }

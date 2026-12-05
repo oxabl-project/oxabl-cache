@@ -13,7 +13,8 @@
 //! [`reconcile`] runs after each Stripe event (the job `billing.reconcile`) and each day for every
 //! organization (`billing:enforce`), so a grace that ran out, a paid period that ended, a failed
 //! call or a changed plan in the configuration is caught within a day. It only calls the server
-//! when the tenant differs from what the app last set.
+//! when the tenant differs from what the app last set, and leaves alone what an operator's override
+//! holds (`super::overrides`).
 
 use laravel::model::update;
 use laravel::queue::{Queueable, job};
@@ -21,6 +22,7 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 use super::events::{falls_back_to_free, is_ended, lapse_until};
+use super::overrides;
 use crate::cache::{AdminClient, Provisioning, TenantId};
 use crate::config::billing::{Billing, Plan};
 use crate::models::{AuditAction, AuditEntry, Organization, OrganizationStatus};
@@ -96,8 +98,15 @@ pub async fn reconcile(admin: &AdminClient, id: i64) -> laravel::Result<Reconcil
     let billing = laravel::config().section::<Billing>().clone();
     let now = Timestamp::from(laravel::now());
 
-    let limits = set_limits(admin, &billing, &organization, &tenant, now).await?;
-    let status = set_status(admin, &billing, &organization, &tenant, now).await?;
+    let held = overrides::standing(&billing, &organization, now).await?;
+    let limits = match held.limits {
+        true => Reconciled::Nothing,
+        false => set_limits(admin, &billing, &organization, &tenant, now).await?,
+    };
+    let status = match held.status {
+        true => Reconciled::Nothing,
+        false => set_status(admin, &billing, &organization, &tenant, now).await?,
+    };
 
     Ok(match (limits, status) {
         (Reconciled::Failed, _) | (_, Reconciled::Failed) => Reconciled::Failed,

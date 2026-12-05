@@ -8,7 +8,7 @@ use crate::http::member::{SessionRefused, SignInRequired, drop_refused_session, 
 use crate::http::middleware::{
     HandleInertiaRequests, content_security_policy, example_middleware, static_content_security_policy,
 };
-use crate::{hosted, routes};
+use crate::{hosted, operator, routes};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -38,6 +38,15 @@ pub fn configure() -> ApplicationBuilder {
             } else {
                 routing.web(routes::web::member_routes);
             }
+            // The operator console, in either mode; off, its paths are the 404 fallback.
+            match (
+                config.section::<AppMode>().operator_console,
+                config.section::<AppMode>().hosted,
+            ) {
+                (true, true) => routing.web(operator::hosted_routes),
+                (true, false) => routing.web(operator::self_hosted_routes),
+                (false, _) => routing,
+            };
         })
         .with_middleware(|middleware, _| {
             middleware.append(static_content_security_policy).web(|web| {

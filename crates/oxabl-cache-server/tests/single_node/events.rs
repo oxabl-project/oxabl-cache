@@ -553,11 +553,68 @@ fn a_quota_notice_repeats_only_after_usage_falls_below_75_percent() {
         .into_iter()
         .find(|event| event["data"]["cache"] == world.cache.as_str())
         .expect("the cache's warning");
+    // The warning counts live plus pending bytes, and a scan may run while the pack is
+    // reserved and not yet committed: then it reports the whole object, not its segments.
+    let used = cache["data"]["used_bytes"].as_u64().expect("used bytes");
+    assert!(
+        used == 3_000 || used == pack.bytes.len() as u64,
+        "the committed segments or the reserved pack: {used}"
+    );
     assert_eq!(
         cache["data"],
         json!({"tenant": world.tenant, "cache": world.cache,
-               "used_bytes": 3_000, "quota_bytes": 3_700})
+               "used_bytes": used, "quota_bytes": 3_700})
     );
+}
+
+#[test]
+fn a_quota_warning_counts_a_reserved_pack_as_used() {
+    if !netns::enter(&ADDRESSES) {
+        return;
+    }
+    let sink = Sink::start("events-quota-pending");
+    let world = World::build(
+        "events-quota-pending",
+        sink.options(Options::default()),
+        json!({}),
+        json!({"hard_bytes": 3_700}),
+    );
+    let pack = frames::pack(world.cache_bytes, &[3_000]);
+    let size = pack.bytes.len() as u64;
+    assert!(size > 3_000, "the object is larger than its segments");
+    let reserved = world.reserve_bytes(&world.ci, "trusted", &pack.bytes);
+    assert_eq!(reserved.status, 200);
+    let slot = reserved.json()["packs"][0].clone();
+    assert_eq!(slot["status"], "ok", "{slot}");
+    assert_eq!(world.put_slot(&slot, &pack.bytes).status, 200);
+    let quota = world.info(&world.ci)["quota"].clone();
+    assert_eq!(quota["live_bytes"], 0, "{quota}");
+    assert_eq!(quota["pending_bytes"], size, "{quota}");
+
+    assert!(
+        sink.receiver
+            .wait_until(DELIVERY, |r| !r.accepted_of("quota.warning").is_empty()),
+        "a warning for the reserved pack"
+    );
+    let warning = sink.receiver.accepted_of("quota.warning")[0].clone();
+    assert_eq!(
+        warning["data"],
+        json!({"tenant": world.tenant, "cache": world.cache,
+               "used_bytes": size, "quota_bytes": 3_700}),
+        "admission counts a reservation, so does the notice"
+    );
+
+    let pack_id = slot["pack_id"].as_str().expect("pack id");
+    let entries = [frames::Entry::new(frames::lookup_id(), 0)];
+    let committed = world.commit(
+        &world.ci,
+        pack_id,
+        &frames::commit(format::Namespace::Trusted, &pack, &entries),
+    );
+    assert_eq!(committed.status, 200);
+    let quota = world.info(&world.ci)["quota"].clone();
+    assert_eq!(quota["live_bytes"], 3_000, "{quota}");
+    assert_eq!(quota["pending_bytes"], 0, "{quota}");
 }
 
 /// A trigger that refuses every change of a tenant's status, as a failing database would.

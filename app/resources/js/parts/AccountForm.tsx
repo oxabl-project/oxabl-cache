@@ -18,6 +18,7 @@ interface TextFieldProps {
     description?: string;
     defaultValue?: string;
     required?: boolean;
+    maxLength?: number;
 }
 
 /** One labelled input of an account form, with the server's message for it. */
@@ -30,6 +31,7 @@ export function TextField({
     description,
     defaultValue,
     required = true,
+    maxLength = 255,
 }: TextFieldProps) {
     return (
         <Field name={name} invalid={error === undefined ? undefined : true} className="flex w-full flex-col gap-1">
@@ -40,7 +42,7 @@ export function TextField({
                 autoComplete={autoComplete}
                 defaultValue={defaultValue}
                 spellCheck={false}
-                maxLength={255}
+                maxLength={maxLength}
                 required={required}
             />
             {description !== undefined && (

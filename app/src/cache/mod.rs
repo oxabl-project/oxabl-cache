@@ -13,7 +13,7 @@ mod tenant;
 
 pub use admin::{
     AdminClient, AdminProof, ClaimCondition, CreatedTenant, NamedClient, NamedClients, NewTenant, Provisioning,
-    UsageRow,
+    ServerHealth, TenantLimits, UsageRow,
 };
 pub use cache_toml::{CacheToml, Login};
 pub use client::{CacheClient, Limits};

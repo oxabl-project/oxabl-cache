@@ -55,8 +55,14 @@ const ORGANIZATION: &str = "o_0123456789abcdefghjkmnpqrs";
 const OTHER_ORGANIZATION: &str = "o_srqpnmkjhgfedcba9876543210";
 /// The scopes of the hosted app's operator token: tenant creation with `admin`, reading the tenants
 /// to find the one an earlier request made, suspending and deleting a deleted organization's
-/// tenant, and the daily usage read.
-const APP_OPERATOR_SCOPES: [&str; 4] = ["tenants:read", "tenants:write", "tenants:delete", "usage"];
+/// tenant, the daily usage read, and the operator console's health page.
+const APP_OPERATOR_SCOPES: [&str; 5] = [
+    "tenants:read",
+    "tenants:write",
+    "tenants:delete",
+    "usage",
+    "health",
+];
 const DESCRIPTOR: &str = "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789";
 const BINARY: &str = "application/vnd.oxabl-cache.v1";
 /// Stands for a session secret in a recording, so no file holds a credential.
@@ -1256,6 +1262,41 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         r.unread_operator(),
         "GET",
         &usage,
+        Body::None,
+    )
+    .await;
+
+    // The operator console's health page: the server reports its stores once it has started.
+    let health = "/admin/v1/health";
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while r
+        .send(r.app_operator(), "GET", health, Body::None)
+        .await
+        .0
+        .status
+        != 200
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the health report answers 200 once the server has started"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    r.expect(
+        200,
+        "health.200",
+        r.app_operator(),
+        "GET",
+        health,
+        Body::None,
+    )
+    .await;
+    r.expect(
+        403,
+        "health.403",
+        r.unread_operator(),
+        "GET",
+        health,
         Body::None,
     )
     .await;

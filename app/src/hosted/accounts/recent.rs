@@ -75,3 +75,13 @@ pub fn ask_for_confirmation(request: &Request) -> Response {
 
     Redirect::to("/confirm-password").into_response()
 }
+
+/// Sends the person to `/confirm-password` and, after it, to `return_to`: for a write, whose own
+/// address cannot be opened again.
+pub fn ask_for_confirmation_then(request: &Request, return_to: &str) -> Response {
+    if let Ok(session) = request.session() {
+        session.put(RETURN_TO, return_to.to_owned());
+    }
+
+    Redirect::to("/confirm-password").into_response()
+}

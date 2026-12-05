@@ -4,6 +4,7 @@
 
 pub mod events;
 pub mod hook;
+pub mod overrides;
 pub mod page;
 pub mod rules;
 pub mod stripe;

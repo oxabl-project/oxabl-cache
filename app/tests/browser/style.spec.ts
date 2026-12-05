@@ -8,6 +8,7 @@ import { mailedLink, signUp, newEmail, verifiedAccount } from './support/account
 import { invite, newOrganization } from './support/organizations';
 import { cachePage, makeOwner, newOwnedCache, requestRow, unlock } from './support/owner';
 import { confirmPassword, namePair, openWizard, organizationWithTenant, testSignIn } from './support/wizard';
+import { operatorAccount } from './support/console';
 
 const SIZES_PX = new Set(['12px', '14px', '17px', '24px']);
 const WEIGHTS = new Set(['400', '500']);
@@ -414,6 +415,31 @@ const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp, wo
             app.command(['usage:read']);
             await page.goto(`${app.origin}/orgs/${id}`);
             await expect(page.locator('[data-state=read]')).toBeVisible();
+        },
+    ],
+    [
+        'operator console, the tenants',
+        async (page, app) => {
+            await operatorAccount(page, app);
+            await page.goto(`${app.origin}/console`);
+            await expect(page.locator('[data-state=pages]')).toBeVisible();
+        },
+    ],
+    [
+        'operator console, one tenant',
+        async (page, app, world) => {
+            const tenant = await world.newTenant(`style-${String(Date.now())}`);
+            await operatorAccount(page, app);
+            await page.goto(`${app.origin}/console/tenants/${tenant}`);
+            await expect(page.getByRole('button', { name: 'Suspend the tenant' })).toBeVisible();
+        },
+    ],
+    [
+        'operator console, health',
+        async (page, app) => {
+            await operatorAccount(page, app);
+            await page.goto(`${app.origin}/console/health`);
+            await expect(page.locator('[data-check=endpoint]')).toBeVisible();
         },
     ],
     [
