@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-app-v0.2.0...oxabl-cache-app-v0.3.0) (2026-12-05)
+
+
+### Features
+
+* **app:** add two-factor sign-in (TOTP) for hosted accounts ([8cf5aff](https://github.com/oxabl-project/oxabl-cache/commit/8cf5affae28efdaabc27c3baf899a34700f180b4))
+* **app:** billing writes need a recent re-authentication ([a11a7f3](https://github.com/oxabl-project/oxabl-cache/commit/a11a7f3b325374d62102a75700dda7c7c1ffdcff))
+* **app:** two-factor sign-in (TOTP) for hosted accounts ([47e4617](https://github.com/oxabl-project/oxabl-cache/commit/47e4617ac449e75147cfa782c7615943ccc17ac2))
+* **deploy:** build the app on Laravel Cloud ([c4ba518](https://github.com/oxabl-project/oxabl-cache/commit/c4ba518128f00a4f8a3e180e04b90c769a219845))
+* prepare the Laravel Cloud deploy and send a User-Agent from the client ([a68109c](https://github.com/oxabl-project/oxabl-cache/commit/a68109c8e00dd870dc3df15ad1bff7ff882bc498))
+
 ## [0.2.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-app-v0.1.0...oxabl-cache-app-v0.2.0) (2026-12-05)
 
 
