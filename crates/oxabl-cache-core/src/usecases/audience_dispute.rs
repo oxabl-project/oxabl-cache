@@ -1,12 +1,13 @@
 //! Releasing a disputed (issuer, audience) pair from the tenant that holds it.
 
-use crate::domain::oidc::{AudiencePair, default_audience};
+use crate::domain::oidc::{AudiencePair, Flow, default_audience};
 use crate::domain::tenant::TenantStatus;
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
 use crate::ids::TenantId;
 use crate::ports::{Clock, MetadataStore, ObjectStore, PackAssembler, TxScope};
 use crate::usecases::oidc_rules::{check_client_id, check_issuer_url};
+use crate::usecases::sign_in::release;
 
 /// A pair an operator takes away from the tenant that holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +28,8 @@ where
     C: Clock,
 {
     /// Releases a pair held by a suspended tenant: its issuer stops accepting the
-    /// audience, and a sign-in on the pair is cleared. The pair stays reserved for no
+    /// audience, a sign-in on the pair is cleared (its flow client ids go into the
+    /// reservation for the tenant), and a flow client id on the pair is cleared. The pair stays reserved for no
     /// tenant, or is free at once with `skip_reservation`. A pair nobody holds is
     /// `NotFound`; held by another tenant than the one named, `Conflict(HolderMismatch)`;
     /// held by an active tenant, `Conflict(HolderActive)`. An operator action.
@@ -55,11 +57,27 @@ where
                 if found.status == TenantStatus::Active {
                     return Err(Error::Conflict(Conflict::HolderActive));
                 }
-                let signs_in = tx.sign_in(&tenant)?.is_some_and(|sign_in| {
-                    sign_in.issuer == pair.issuer && sign_in.client_id == pair.audience
-                });
-                if signs_in {
-                    tx.set_sign_in(&tenant, None)?;
+                if let Some(sign_in) = tx.sign_in(&tenant)?.filter(|s| s.issuer == pair.issuer) {
+                    if sign_in.client_id == pair.audience {
+                        for other in sign_in.accepted_pairs() {
+                            if other != pair {
+                                release(tx, &tenant, &other, Some(&tenant), now)?;
+                            }
+                        }
+                        tx.set_sign_in(&tenant, None)?;
+                    } else {
+                        let mut kept = sign_in;
+                        for flow in Flow::ALL {
+                            let slot = kept.flow_mut(flow);
+                            if slot
+                                .as_ref()
+                                .is_some_and(|own| own.client_id == pair.audience)
+                            {
+                                *slot = None;
+                            }
+                        }
+                        tx.set_sign_in(&tenant, Some(&kept))?;
+                    }
                 }
                 if !tx.release_audience(&tenant, &pair, None, now)? {
                     return Err(Error::internal("the holder of a pair did not hold it"));

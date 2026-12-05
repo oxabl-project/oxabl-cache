@@ -19,6 +19,8 @@ mod events;
 mod exchange;
 #[path = "../oidc/first_admin.rs"]
 mod first_admin;
+#[path = "../oidc/flow_clients.rs"]
+mod flow_clients;
 #[path = "../oidc/join.rs"]
 mod join;
 #[path = "../oidc/logs.rs"]

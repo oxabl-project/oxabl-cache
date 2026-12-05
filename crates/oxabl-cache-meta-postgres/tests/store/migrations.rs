@@ -2,7 +2,7 @@
 
 use crate::support::{fresh, options};
 use oxabl_cache_core::Error;
-use oxabl_cache_core::domain::oidc::{ClaimCondition, SignIn};
+use oxabl_cache_core::domain::oidc::{ClaimCondition, ClientSecret, FlowClient, FlowState, SignIn};
 use oxabl_cache_core::ids::TenantId;
 use oxabl_cache_core::ports::MetadataStore;
 use oxabl_cache_e2e::postgres::Postgres;
@@ -37,7 +37,7 @@ async fn nodes_starting_together_migrate_once() {
         .iter()
         .map(|row| row.get(0))
         .collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -152,10 +152,7 @@ async fn an_upgrade_stores_the_default_audience_of_every_issuer_and_sign_in() {
     );
     assert_eq!(
         sign_in,
-        Some(SignIn {
-            issuer: issuer.to_owned(),
-            client_id: default
-        }),
+        Some(SignIn::new(issuer.to_owned(), default)),
         "the sign-in's client id is the audience it required before"
     );
 }
@@ -326,4 +323,144 @@ async fn an_upgrade_leaves_every_issuer_without_a_required_claim_and_one_round_t
         )
         .await;
     assert!(half.is_err(), "a claim without its hash is refused");
+}
+
+/// The schema of the release before flow client ids.
+const BEFORE_SIGN_IN_CLIENTS: [&str; 5] = [
+    include_str!("../../schema/0008_audiences.sql"),
+    include_str!("../../schema/0009_operator_scopes.sql"),
+    include_str!("../../schema/0010_admin_invites.sql"),
+    include_str!("../../schema/0011_event_outbox.sql"),
+    include_str!("../../schema/0012_webhooks.sql"),
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_12_sign_in_upgrades_unchanged_and_its_flow_clients_round_trip() {
+    let database = tokio::task::spawn_blocking(Postgres::shared)
+        .await
+        .expect("cluster")
+        .create_database()
+        .await
+        .expect("create database");
+    let client = database.connect().await.expect("sql");
+    client
+        .batch_execute(
+            "CREATE TABLE schema_migrations (version BIGINT PRIMARY KEY, applied_at BIGINT NOT NULL)",
+        )
+        .await
+        .expect("migrations table");
+    for (index, sql) in BEFORE_AUDIENCES
+        .iter()
+        .chain(BEFORE_SIGN_IN_CLIENTS.iter())
+        .enumerate()
+    {
+        client.batch_execute(sql).await.expect("old schema");
+        client
+            .execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES ($1, 0)",
+                &[&(index as i64 + 1)],
+            )
+            .await
+            .expect("old version");
+    }
+    let tenant = TenantId::random();
+    let issuer = "https://sso.example.com/realms/dev";
+    let id = tenant.as_bytes().as_slice();
+    let default = format!("oxabl-cache:{tenant}");
+    client
+        .execute(
+            "INSERT INTO tenants (tenant_id, name, status, rate, burst, created_at)
+             VALUES ($1, 'acme', 0, 50, 200, 1)",
+            &[&id],
+        )
+        .await
+        .expect("tenant");
+    client
+        .execute(
+            "INSERT INTO oidc_issuers (tenant_id, issuer, shape, created_at) VALUES ($1, $2, 2, 1)",
+            &[&id, &issuer],
+        )
+        .await
+        .expect("issuer");
+    for audience in [default.as_str(), "0oa-dashboard"] {
+        client
+            .execute(
+                "INSERT INTO oidc_audiences (tenant_id, issuer, audience) VALUES ($1, $2, $3)",
+                &[&id, &issuer, &audience],
+            )
+            .await
+            .expect("audience");
+    }
+    client
+        .execute(
+            "INSERT INTO tenant_sign_in (tenant_id, issuer, client_id) VALUES ($1, $2, '0oa-dashboard')",
+            &[&id, &issuer],
+        )
+        .await
+        .expect("sign-in");
+
+    let store = PostgresStore::connect(&options(&database))
+        .await
+        .expect("upgrade");
+    let (found, sign_in) = store
+        .read(move |tx| Ok((tx.issuer(&tenant, issuer)?, tx.sign_in(&tenant)?)))
+        .await
+        .expect("read");
+    assert_eq!(
+        sign_in,
+        Some(SignIn::new(issuer.to_owned(), "0oa-dashboard".to_owned())),
+        "the sign-in is the same, and every flow uses its client id"
+    );
+    assert_eq!(
+        found.expect("the issuer survives").audiences,
+        vec!["0oa-dashboard".to_owned(), default],
+        "the issuer accepts the same audiences, so the same tokens sign in"
+    );
+
+    let mut wanted = SignIn::new(issuer.to_owned(), "0oa-dashboard".to_owned());
+    wanted.device = Some(FlowClient {
+        client_id: "0oa-cli".to_owned(),
+        secret: Some(ClientSecret::new(
+            "fake-device-client-secret-for-tests".to_owned(),
+        )),
+        state: FlowState::Pending {
+            subject: "admin-person".to_owned(),
+            until: 86_401,
+        },
+        set_at: 1,
+    });
+    wanted.loopback = Some(FlowClient {
+        client_id: "0oa-desktop".to_owned(),
+        secret: None,
+        state: FlowState::Held {
+            subject: "admin-person".to_owned(),
+        },
+        set_at: 2,
+    });
+    let stored = wanted.clone();
+    let read = store
+        .transact(move |tx| {
+            tx.set_sign_in(&tenant, Some(&stored))?;
+            tx.sign_in(&tenant)
+        })
+        .await
+        .expect("set");
+    assert_eq!(read.as_ref(), Some(&wanted), "both flows round-trip");
+    let gone = store
+        .transact(move |tx| {
+            tx.delete_issuer(&tenant, issuer)?;
+            tx.sign_in(&tenant)
+        })
+        .await
+        .expect("delete the issuer");
+    assert_eq!(gone, None);
+    let rows: i64 = client
+        .query_one("SELECT count(*) FROM sign_in_clients", &[])
+        .await
+        .expect("count")
+        .get(0);
+    assert_eq!(
+        rows, 0,
+        "deleting the sign-in issuer deletes its flow clients"
+    );
 }

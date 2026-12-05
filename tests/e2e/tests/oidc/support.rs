@@ -94,6 +94,17 @@ impl Env {
         }
     }
 
+    /// An HTTP client of the fake identity provider at `idp.test`, trusting its test CA.
+    pub fn idp_http(&self) -> reqwest::Client {
+        let pem = std::fs::read(self._ca_dir.path().join("ca.pem")).expect("ca file");
+        reqwest::Client::builder()
+            .no_proxy()
+            .add_root_certificate(reqwest::Certificate::from_pem(&pem).expect("ca"))
+            .resolve("idp.test", format!("{PUBLIC}:443").parse().expect("addr"))
+            .build()
+            .expect("client")
+    }
+
     /// Connections the listeners on addresses no fetch may reach have received.
     pub fn decoy_connections(&self) -> usize {
         self.decoys.iter().map(Decoy::connections).sum()

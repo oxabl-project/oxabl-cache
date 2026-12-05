@@ -5,20 +5,21 @@ use crate::app::{App, Backend};
 use crate::audit;
 use crate::auth::Operator;
 use crate::error::ApiError;
-use crate::json::{RequiredClaimBody, json_response, read_json};
+use crate::json::{NamedClientsBody, RequiredClaimBody, json_response, read_json};
 use crate::path::tenant_id;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use oxabl_cache_core::domain::admin_invite::{AdminBound, AdminVia};
-use oxabl_cache_core::usecases::AdminProof;
+use oxabl_cache_core::usecases::{AdminProof, NamedClients};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
 /// Either `subject`, or `client_id` with an `id_token` that proves the pair and names
-/// the subject, and the issuer's `required_claim` when it gets one.
+/// the subject, the issuer's `required_claim` when it gets one, and `clients`: device and
+/// loopback client ids, pending until that subject signs in with each.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Admin {
@@ -27,6 +28,7 @@ struct Admin {
     client_id: Option<String>,
     id_token: Option<String>,
     required_claim: Option<RequiredClaimBody>,
+    clients: Option<NamedClientsBody>,
 }
 
 /// Binds a `tenant:admin` user: 201 when new, 200 when the same subject already is the
@@ -40,6 +42,8 @@ pub(crate) async fn post<B: Backend>(
     operator.caller.require_unscoped()?;
     let tenant = tenant_id(&tenant)?;
     let body: Admin = read_json(body).await?;
+    let clients: NamedClients = body.clients.map(Into::into).unwrap_or_default();
+    let named = clients != NamedClients::default();
     let form = (
         body.subject,
         body.client_id,
@@ -47,7 +51,7 @@ pub(crate) async fn post<B: Backend>(
         body.required_claim,
     );
     let (id, created) = match form {
-        (Some(subject), None, None, None) => {
+        (Some(subject), None, None, None) if !named => {
             app.engine
                 .bootstrap_tenant_admin(
                     &app.verifier,
@@ -64,6 +68,7 @@ pub(crate) async fn post<B: Backend>(
                 client_id,
                 id_token,
                 required_claim: required_claim.map(Into::into),
+                clients: clients.clone(),
             };
             app.engine
                 .bootstrap_tenant_admin_with_proof(
@@ -77,12 +82,12 @@ pub(crate) async fn post<B: Backend>(
         _ => {
             return Err(ApiError::bad_request(
                 "name the administrator by subject, or by client_id and id_token \
-                 (with required_claim when the issuer needs one)",
+                 (with required_claim when the issuer needs one, and clients)",
             ));
         }
     };
     let status = if created {
-        audit::admin_bound(
+        audit::admin_bound_with_clients(
             &operator.ctx,
             &AdminBound {
                 tenant,
@@ -91,6 +96,7 @@ pub(crate) async fn post<B: Backend>(
                     operator: operator.caller.token,
                 },
             },
+            &clients,
         );
         StatusCode::CREATED
     } else {

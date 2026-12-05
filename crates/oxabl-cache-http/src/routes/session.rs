@@ -4,14 +4,16 @@ use crate::app::{App, Backend};
 use crate::auth::bearer;
 use crate::error::ApiError;
 use crate::json::{empty, json_response, read_json};
+use crate::log::{Level, emit};
 use crate::routes::tenant::tokens::grants_json;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use oxabl_cache_core::Error;
+use oxabl_cache_core::usecases::{HELD_ELSEWHERE, OTHER_SUBJECT};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 #[derive(Deserialize)]
@@ -22,7 +24,9 @@ struct OidcBody {
 }
 
 /// Exchanges an identity token for a session. Every refusal is the same 401, so a
-/// caller learns nothing about which check failed.
+/// caller learns nothing about which check failed; a token that proves a pending flow
+/// client id but completes nothing writes a `sign_in_client_not_completed` line for the
+/// operator.
 pub(crate) async fn oidc<B: Backend>(
     State(app): State<Arc<App<B>>>,
     body: Body,
@@ -65,8 +69,20 @@ pub(crate) async fn oidc<B: Backend>(
             count("rejected");
             Err(Error::TenantSuspended.into())
         }
-        Err(_) => {
+        Err(error) => {
             count("rejected");
+            if let Error::Forbidden(why) = error
+                && (why == OTHER_SUBJECT || why == HELD_ELSEWHERE)
+            {
+                emit(
+                    Level::Warn,
+                    "sign_in_client_not_completed",
+                    vec![
+                        ("tenant", Value::from(tenant.to_string())),
+                        ("reason", Value::from(why)),
+                    ],
+                );
+            }
             Err(Error::Unauthenticated.into())
         }
     }

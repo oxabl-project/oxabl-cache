@@ -14,9 +14,11 @@ pub trait SignInTx {
     fn access_policies_of(&self, tenant: &TenantId) -> Result<Vec<AccessPolicy>>;
     /// Deletes an access policy; `false` if it does not exist.
     fn delete_access_policy(&mut self, tenant: &TenantId, name: &str) -> Result<bool>;
-    /// Sets or clears the issuer and client id people of the tenant sign in with.
+    /// Sets or clears the issuer and client ids people of the tenant sign in with: the
+    /// stored flow client ids become exactly those of `sign_in`.
     fn set_sign_in(&mut self, tenant: &TenantId, sign_in: Option<&SignIn>) -> Result<()>;
-    /// The issuer and client id people of the tenant sign in with. A sign-in a release
-    /// before client ids wrote has the tenant's default audience as its client id.
+    /// The issuer and client ids people of the tenant sign in with, with every stored flow
+    /// client id, expired ones included. A sign-in a release before client ids wrote has
+    /// the tenant's default audience as its client id.
     fn sign_in(&self, tenant: &TenantId) -> Result<Option<SignIn>>;
 }

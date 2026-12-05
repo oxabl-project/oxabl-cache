@@ -280,6 +280,8 @@ impl OidcTx for SqliteTx<'_> {
             "DELETE FROM access_policy_grants WHERE tenant_id = ?1 AND name IN
                (SELECT name FROM access_policies WHERE tenant_id = ?1 AND issuer = ?2)",
             "DELETE FROM access_policies WHERE tenant_id = ?1 AND issuer = ?2",
+            "DELETE FROM sign_in_clients WHERE tenant_id = ?1 AND EXISTS
+               (SELECT 1 FROM tenant_sign_in WHERE tenant_id = ?1 AND issuer = ?2)",
             "DELETE FROM tenant_sign_in WHERE tenant_id = ?1 AND issuer = ?2",
             "DELETE FROM oidc_audiences WHERE tenant_id = ?1 AND issuer = ?2",
         ] {
