@@ -7,6 +7,7 @@ use url::Url;
 
 use super::{TenantAdmin, TenantError, parse};
 use crate::config::owner_key_text;
+use crate::login::{FlowState, SignInFlow};
 
 /// The roster version a cache's first roster has.
 const FIRST_ROSTER_VERSION: u64 = 1;
@@ -20,6 +21,39 @@ struct OwnerKeys {
 struct LoginConfig {
     issuer: String,
     client_id: String,
+    #[serde(default)]
+    clients: Option<FlowClients>,
+}
+
+/// The client ids of `login-config`'s `clients`; the secrets are never read here.
+#[derive(Deserialize)]
+struct FlowClients {
+    device: FlowClient,
+    loopback: FlowClient,
+}
+
+#[derive(Deserialize)]
+struct FlowClient {
+    client_id: String,
+    state: FlowState,
+}
+
+impl LoginConfig {
+    /// The `[login]` keys of a flow's own client id: only when it differs from `client_id`
+    /// and no other tenant holds it.
+    fn flow_keys(&self) -> Vec<(&'static str, &str)> {
+        let Some(clients) = &self.clients else {
+            return Vec::new();
+        };
+        [
+            (SignInFlow::Device.key(), &clients.device),
+            (SignInFlow::Loopback.key(), &clients.loopback),
+        ]
+        .into_iter()
+        .filter(|(_, flow)| flow.client_id != self.client_id && flow.state != FlowState::Held)
+        .map(|(key, flow)| (key, flow.client_id.as_str()))
+        .collect()
+    }
 }
 
 /// The text of a 64-digit hex public key as 32 bytes.
@@ -77,7 +111,8 @@ fn origin(url: &Url) -> Result<String, TenantError> {
 impl TenantAdmin {
     /// The `.oxabl/cache.toml` for `cache`, with `public` as the address people's clients
     /// reach: the server's registered owner keys, the roster version it is at, and the
-    /// tenant's sign-in as `[login]` when it has one, its client id included.
+    /// tenant's sign-in as `[login]` when it has one, its client id included, and the own
+    /// client id of the device and loopback flows when one differs and is not held.
     pub async fn cache_toml(&self, cache: &str, public: &Url) -> Result<String, TenantError> {
         let server = origin(public)?;
         let visible = self
@@ -118,6 +153,9 @@ impl TenantAdmin {
                 toml_string(&login.issuer),
                 toml_string(&login.client_id),
             ));
+            for (key, id) in login.flow_keys() {
+                text.push_str(&format!("{key} = {}\n", toml_string(id)));
+            }
         }
         Ok(text)
     }

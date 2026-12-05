@@ -74,13 +74,15 @@ pub(crate) async fn use_token(context: &Arc<Context>, invite: &Invite, token: Se
     context.send(Event::SignedIn);
 }
 
-/// The device login: shows the person a code and a page, then stores the session it opens.
+/// The device login: shows the person a code and a page, then stores the session it opens. The
+/// issuer and the device flow's client id come from the invite; the client secret, when the
+/// device client has one, from the server's `login-config` by the client library's rule.
 pub(crate) async fn sign_in(context: &Arc<Context>, invite: &Invite) {
-    let Some((issuer, client_id)) = invite.sign_in() else {
+    if invite.sign_in().is_none() {
         return context.send(Event::NeedsToken(None));
-    };
+    }
     let config = config_of(context, invite);
-    let login = match DeviceLogin::new(&config, issuer, client_id) {
+    let login = match DeviceLogin::for_repo(&config, None, None).await {
         Ok(login) => login,
         Err(error) => return context.send(Event::SignInFailed(error.to_string())),
     };

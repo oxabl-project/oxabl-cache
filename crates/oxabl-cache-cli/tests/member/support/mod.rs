@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod cli;
 pub mod flaky;
+pub mod older_server;
 pub mod person;
 pub mod scenario;
 pub mod sets;

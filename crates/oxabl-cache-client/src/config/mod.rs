@@ -46,6 +46,16 @@ pub(crate) struct Pins {
     pub login: Option<LoginPins>,
 }
 
+impl Pins {
+    /// Every client id the `[login]` table pins, each once.
+    pub fn client_ids(&self) -> Vec<String> {
+        self.login
+            .as_ref()
+            .map(LoginPins::client_ids)
+            .unwrap_or_default()
+    }
+}
+
 /// Configuration; trust fields come only from `.oxabl/cache.toml`.
 #[derive(Clone)]
 pub struct Config {
@@ -66,9 +76,10 @@ impl Config {
     /// Reads `<root>/.oxabl/cache.toml` and the environment.
     ///
     /// The file holds exactly `server`, `tenant`, `cache`, `owner_keys` and
-    /// `min_roster_version`, and optionally a `[login]` table with `issuer` and `client_id`. Setting `OXABL_CACHE_TENANT`, `OXABL_CACHE_CACHE`,
-    /// `OXABL_CACHE_OWNER_KEYS` or `OXABL_CACHE_MIN_ROSTER_VERSION` is a
-    /// [`ConfigError::TrustOverride`].
+    /// `min_roster_version`, and optionally a `[login]` table with `issuer`, `client_id`,
+    /// `device_client_id` and `loopback_client_id`; a `client_secret` there is refused.
+    /// Setting `OXABL_CACHE_TENANT`, `OXABL_CACHE_CACHE`, `OXABL_CACHE_OWNER_KEYS` or
+    /// `OXABL_CACHE_MIN_ROSTER_VERSION` is a [`ConfigError::TrustOverride`].
     pub fn from_repo(root: &Path) -> Result<Config, ConfigError> {
         let environment = Environment::read()?;
         let file = RepoFile::read(root)?;

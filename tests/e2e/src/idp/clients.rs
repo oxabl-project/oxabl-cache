@@ -2,7 +2,7 @@
 //! has: each client allows the code grant, the device grant or both, may have a secret, and
 //! lists its redirect addresses. One person signs in, with the same subject at every client
 //! unless the issuer gives pairwise subjects. Every request to the authorization, device and
-//! token endpoints is recorded, with whether it carried a `client_secret`.
+//! token endpoints is recorded as it came, with whether it carried a `client_secret`.
 
 use super::keys::SigningKey;
 use super::tokens;
@@ -47,6 +47,8 @@ pub struct ClientRequest {
     pub client_id: Option<String>,
     /// Whether the request carried a `client_secret`.
     pub secret: bool,
+    /// The query string or form body as it came, so that a test can search it for a value.
+    pub text: String,
 }
 
 struct Started {
@@ -95,6 +97,7 @@ impl ClientGrants {
             endpoint,
             client_id: client_id.clone(),
             secret: field(text, "client_secret").is_some(),
+            text: text.to_owned(),
         });
         self.clients
             .iter()

@@ -115,11 +115,13 @@ pub(super) async fn authorize(
     })
 }
 
-/// Polls the token endpoint until the person approves, denies, or the code expires.
+/// Polls the token endpoint until the person approves, denies, or the code expires. A client
+/// secret goes in the body of each poll (`client_secret_post`), and nowhere else.
 pub(super) async fn await_id_token(
     http: &Client,
     challenge: &Challenge,
     client_id: &str,
+    secret: Option<&SecretString>,
 ) -> Result<SecretString, LoginError> {
     let deadline = Instant::now() + challenge.expires_in;
     let mut interval = challenge.interval;
@@ -129,15 +131,19 @@ pub(super) async fn await_id_token(
         if Instant::now() >= deadline {
             return Err(LoginError::Expired);
         }
+        let mut form = vec![
+            ("grant_type", GRANT),
+            ("device_code", challenge.device_code.expose_secret()),
+            ("client_id", client_id),
+            ("code_verifier", challenge.verifier.expose_secret()),
+        ];
+        if let Some(secret) = secret {
+            form.push(("client_secret", secret.expose_secret()));
+        }
         let response = http
             .post(challenge.token_endpoint.clone())
             .timeout(TIMEOUT)
-            .form(&[
-                ("grant_type", GRANT),
-                ("device_code", challenge.device_code.expose_secret()),
-                ("client_id", client_id),
-                ("code_verifier", challenge.verifier.expose_secret()),
-            ])
+            .form(&form)
             .send()
             .await;
         let response = match response {

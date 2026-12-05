@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use oxabl_cache_crypto::{ExposeSecret, SecretString};
 use reqwest::Client;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -30,6 +31,8 @@ pub(super) struct Request<'a> {
     pub authorization: &'a Url,
     pub token: &'a Url,
     pub client_id: &'a str,
+    /// Sent only as `client_secret` in the token request.
+    pub secret: Option<&'a SecretString>,
     pub nonce: &'a str,
 }
 
@@ -129,16 +132,20 @@ pub(super) async fn sign_in(
     let (verifier, challenge) = pkce::pair()?;
     open(authorization_url(&request, &redirect, &state, &challenge).as_str());
     let code = await_code(&listener, &state).await?;
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", redirect.as_str()),
+        ("client_id", request.client_id),
+        ("code_verifier", verifier.as_str()),
+    ];
+    if let Some(secret) = request.secret {
+        form.push(("client_secret", secret.expose_secret()));
+    }
     let response = http
         .post(request.token.clone())
         .timeout(TOKEN_TIMEOUT)
-        .form(&[
-            ("grant_type", "authorization_code"),
-            ("code", code.as_str()),
-            ("redirect_uri", redirect.as_str()),
-            ("client_id", request.client_id),
-            ("code_verifier", verifier.as_str()),
-        ])
+        .form(&form)
         .send()
         .await
         .map_err(|e| LoginError::unreachable(&e))?;

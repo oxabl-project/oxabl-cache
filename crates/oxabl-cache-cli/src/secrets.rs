@@ -92,6 +92,24 @@ pub fn read_id_token_file(path: &Path) -> Result<SecretString, Failure> {
     Ok(SecretString::from(token.to_owned()))
 }
 
+/// A client secret file holds one secret of 1 to 256 printable ASCII characters and at most
+/// one trailing newline. The message of a refusal never quotes the file.
+pub fn read_client_secret_file(path: &Path) -> Result<SecretString, Failure> {
+    let text = read_secret_file(path)?;
+    let secret = text
+        .strip_suffix('\n')
+        .map(|t| t.strip_suffix('\r').unwrap_or(t))
+        .unwrap_or(&text);
+    let printable = secret.chars().all(|c| c == ' ' || c.is_ascii_graphic());
+    if secret.is_empty() || secret.len() > 256 || !printable {
+        return Err(Failure::usage(format!(
+            "{}: a client secret is 1 to 256 printable ASCII characters",
+            path.display()
+        )));
+    }
+    Ok(SecretString::from(secret.to_owned()))
+}
+
 /// Writes `secret` and a newline to a new file of mode 0600, creating missing parent directories
 /// with mode 0700. An existing file is refused, never overwritten.
 pub fn write_new_secret_file(path: &Path, secret: &SecretString) -> Result<(), Failure> {

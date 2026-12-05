@@ -59,11 +59,7 @@ pub async fn list_join_requests(
         &http,
         &server,
         config.pins.tenant,
-        config
-            .pins
-            .login
-            .as_ref()
-            .and_then(|login| login.client_id.as_deref()),
+        &config.pins.client_ids(),
         &dirs,
     )
     .await

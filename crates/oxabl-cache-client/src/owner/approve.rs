@@ -11,7 +11,7 @@ use url::Url;
 
 use super::Owner;
 use super::error::OwnerError;
-use crate::login::fetch_server_login;
+use crate::login::{SignInFlow, fetch_server_login};
 
 /// Largest discovery or key document read.
 const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -84,15 +84,16 @@ impl Owner {
     /// Verifies every pending join request by itself (the issuer's keys, the signature, the
     /// issuer, the audience, the sign-in's age and the nonce that binds the device) and adds
     /// the verified devices a rule admits, in one roster version. The issuer and the audience
-    /// (the client id) are the `[login]` pins of the repository, the client id defaulting to
-    /// `oxabl-cache:<tenant>`; the server names nothing that is trusted. When the server says
-    /// that people now sign in with another client id, the pass fails with
+    /// (the loopback client id: `loopback_client_id`, else `client_id`, else
+    /// `oxabl-cache:<tenant>`) are the `[login]` pins of the repository; the server names
+    /// nothing that is trusted. When the server says that people now join with another client
+    /// id, the pass fails with
     /// [`OwnerError::ClientIdChanged`] and decides nothing. A request whose proof fails is
     /// rejected; a verified one no rule admits waits.
     pub async fn approve_joins(&self, rules: &[ApprovalRule]) -> Result<ApprovalPass, OwnerError> {
         let inner = &self.cache.inner;
-        let (issuer, client_id) =
-            self.pinned_sign_in("approving joins needs the [login] issuer in .oxabl/cache.toml")?;
+        let (issuer, client_id) = self
+            .pinned_join_sign_in("approving joins needs the [login] issuer in .oxabl/cache.toml")?;
         let mut rows = inner
             .api
             .pending_join_requests()
@@ -106,10 +107,13 @@ impl Owner {
             });
         }
         let hint = fetch_server_login(&self.http, inner.api.server(), &inner.pins.tenant).await;
-        if let Some(server) = hint.filter(|s| s.is_for(&issuer) && s.client_id != client_id) {
+        let named = hint
+            .filter(|s| s.is_for(&issuer))
+            .map(|s| s.flow(SignInFlow::Loopback).client_id);
+        if let Some(server) = named.filter(|named| *named != client_id) {
             return Err(OwnerError::ClientIdChanged {
                 pinned: client_id,
-                server: server.client_id,
+                server,
             });
         }
         let keys = issuer_keys(&self.http, &issuer).await?;
