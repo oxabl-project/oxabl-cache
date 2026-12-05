@@ -6,7 +6,7 @@ import OrganizationList, { type OrganizationRow } from '../parts/OrganizationLis
 import Panel from '../parts/Panel';
 
 interface Props {
-    account: { name: string; email: string; has_password: boolean };
+    account: { name: string; email: string; has_password: boolean; two_factor: boolean };
     providers: { id: string; label: string; linked: boolean; offered: boolean }[];
     /** Whether a confirmation of the last ten minutes covers linking and unlinking now. */
     recently_confirmed: boolean;
@@ -43,6 +43,18 @@ export default function Account({ account, providers, recently_confirmed, organi
             </Panel>
             <Panel id="password" title="Password">
                 <PasswordForm hasPassword={account.has_password} />
+            </Panel>
+            <Panel id="two-factor" title="Two-factor sign-in">
+                <p className="notice" data-state={account.two_factor ? 'on' : 'off'}>
+                    {account.two_factor
+                        ? 'On: every log-in and confirmation asks for a code from your authenticator app.'
+                        : 'Off.'}
+                </p>
+                <p>
+                    <Link href="/account/two-factor">
+                        {account.two_factor ? 'Manage two-factor sign-in' : 'Set up two-factor sign-in'}
+                    </Link>
+                </p>
             </Panel>
             <Panel id="providers" title="Log in with">
                 <ProviderList providers={providers} recentlyConfirmed={recently_confirmed} />

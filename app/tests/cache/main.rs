@@ -17,4 +17,6 @@ mod sign_in;
 mod sign_in_settings;
 mod sign_out;
 mod teardown;
+#[path = "../shared/two_factor.rs"]
+mod two_factor;
 mod usage;

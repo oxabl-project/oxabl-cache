@@ -19,10 +19,16 @@ name = "app"
 [dependencies]
 laravel-rust = { version = "=0.1.2", features = ["database-postgres", "database-sqlite"] }
 base64 = "0.22"
+# Already in the tree through the framework: the random bytes of a two-factor secret.
+getrandom = "0.4"
 hmac = "0.13"
 mimalloc = "0.1"
+# The QR code of a two-factor secret, which the app draws as SVG itself. No dependencies.
+qrcodegen = "=1.8.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Already in the tree through the framework: TOTP is HMAC-SHA-1 (RFC 6238).
+sha1 = "0.11"
 sha2 = "0.11"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros"] }

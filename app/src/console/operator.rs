@@ -1,5 +1,6 @@
 //! The deployer's commands for the operator role of the hosted service: no page grants or revokes
-//! it. Each change is written to the console audit, with the account and the reason.
+//! it. Each change is written to the console audit, with the account and the reason. The console
+//! refuses an operator without two-factor sign-in, so a grant warns when the account has none.
 
 use laravel::config::Section;
 use laravel::console::{Console, command};
@@ -9,19 +10,20 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 use crate::config::mode::AppMode;
+use crate::hosted::accounts::two_factor::settings::SETTINGS_PATH as TWO_FACTOR_SETTINGS;
 use crate::models::{Actor, ConsoleAction, ConsoleAuditEntry, ConsoleRecord, User};
 
 const SELF_HOSTED: &str = "the operator role belongs to the hosted service (HOSTED=true); self-hosted, the console's \
                            operators are the administrators of OPERATOR_TENANT on the cache server";
 
-fn hosted_only(mode: &AppMode) -> laravel::Result<()> {
+pub(super) fn hosted_only(mode: &AppMode) -> laravel::Result<()> {
     match mode.hosted {
         true => Ok(()),
         false => Err(laravel::Error::msg(SELF_HOSTED)),
     }
 }
 
-async fn account(email: &str) -> laravel::Result<User> {
+pub(super) async fn account(email: &str) -> laravel::Result<User> {
     User::first_where(User::email.eq(email))
         .await?
         .ok_or_else(|| laravel::Error::msg(format!("no account has the email {email}")))
@@ -68,16 +70,21 @@ async fn grant(
     }
     if user.operator_since.is_some() {
         console.info(format!("{email} is an operator already."));
-        return Ok(());
+    } else {
+        set_role(
+            &user,
+            Some(Timestamp::from(laravel::now())),
+            ConsoleAction::OperatorGranted,
+            &reason,
+        )
+        .await?;
+        console.info(format!("{email} is an operator of the console now."));
     }
-    set_role(
-        &user,
-        Some(Timestamp::from(laravel::now())),
-        ConsoleAction::OperatorGranted,
-        &reason,
-    )
-    .await?;
-    console.info(format!("{email} is an operator of the console now."));
+    if !user.has_two_factor() {
+        console.warn(format!(
+            "{email} has no two-factor sign-in: the console refuses it until it turns it on at {TWO_FACTOR_SETTINGS}."
+        ));
+    }
 
     Ok(())
 }
@@ -123,7 +130,11 @@ async fn list(console: &mut Console, mode: Section<AppMode>) -> laravel::Result<
             Some(_) => "",
             None => " (email not verified: refused by the console)",
         };
-        console.info(format!("{} since {since}{verified}", operator.email));
+        let two_factor = match operator.has_two_factor() {
+            true => "",
+            false => " (no two-factor sign-in: refused by the console)",
+        };
+        console.info(format!("{} since {since}{verified}{two_factor}", operator.email));
     }
 
     Ok(())

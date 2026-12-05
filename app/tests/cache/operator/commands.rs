@@ -18,21 +18,30 @@ async fn grant_and_revoke_change_the_role_and_write_the_audit(app: Application) 
 
     app.command("operator:grant ada@example.test --reason 'on call this quarter'")
         .await
-        .assert_successful();
+        .assert_successful()
+        .assert_error_output_contains(
+            "ada@example.test has no two-factor sign-in: the console refuses it until it turns it on at /account/two-factor",
+        );
     assert!(reread(&ada).await.operator_since.is_some());
     app.get("/console")
         .acting_as(&reread(&ada).await)
         .await
-        .assert_status(200);
+        .assert_status(403);
+    let ada = crate::two_factor::turned_on(&ada).await;
+    app.get("/console").acting_as(&ada).await.assert_status(200);
 
     app.command("operator:list")
         .await
         .assert_successful()
         .assert_error_output_contains("ada@example.test since");
-    app.command("operator:grant ada@example.test")
-        .await
+    let repeated = app.command("operator:grant ada@example.test").await;
+    repeated
         .assert_successful()
         .assert_error_output_contains("is an operator already");
+    assert!(
+        !repeated.error_output().contains("two-factor"),
+        "no warning for an account with two-factor sign-in"
+    );
 
     app.command("operator:revoke ada@example.test")
         .await

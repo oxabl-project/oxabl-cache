@@ -1,6 +1,7 @@
-//! Who reaches the console: nobody when it is off; hosted, an account with the operator role and a
-//! verified email, and a write only after a recent re-authentication; self-hosted, a member whom
-//! the server reports as an admin of `OPERATOR_TENANT`, which the app cannot start without.
+//! Who reaches the console: nobody when it is off; hosted, an account with the operator role, a
+//! verified email and two-factor sign-in, and a write only after a recent re-authentication with
+//! the second factor; self-hosted, a member whom the server reports as an admin of
+//! `OPERATOR_TENANT`, which the app cannot start without.
 
 use app::models::User;
 use laravel::model::update;
@@ -95,6 +96,35 @@ async fn an_operator_whose_email_is_not_verified_gets_403(app: Application) {
 }
 
 #[laravel::test(app = hosted_console)]
+async fn an_operator_without_two_factor_sign_in_gets_403_with_the_way_to_set_it_up(app: Application) {
+    let http = serve(&[]);
+    let user = operator("op@example.test").await;
+    update!(User::query().filter(User::id.eq(user.id)) {
+        two_factor_enabled_at: None::<laravel::time::Timestamp>,
+    })
+    .await
+    .expect("two-factor sign-in off");
+    let user = User::find_or_fail(user.id).await.expect("the account");
+
+    for (method, path) in console_paths() {
+        send(&app, method, &path, Some(&user)).await.assert_status(403);
+    }
+    app.get("/console")
+        .acting_as(&user)
+        .await
+        .assert_status(403)
+        .assert_inertia()
+        .component("Error")
+        .equals("error.status", 403)
+        .equals(
+            "error.message",
+            "Set up two-factor sign-in first: the operator console needs it on your account.",
+        )
+        .equals("error.link.href", "/account/two-factor");
+    http.assert_nothing_sent();
+}
+
+#[laravel::test(app = hosted_console)]
 async fn an_operator_reads_the_console(app: Application) {
     let http = admin_server("tenant_active.200");
     let user = operator("op@example.test").await;
@@ -157,11 +187,31 @@ async fn an_operator_without_a_recent_reauthentication_cannot_write(app: Applica
 
     http.assert_nothing_sent();
     assert!(super::console_audit().await.is_empty());
-    // After the confirmation the person comes back to the tenant's page.
-    app.post("/confirm-password")
+    // A confirmation without the second factor does not count for an operator.
+    let password_only = serde_json::json!({"account_confirmed": {
+        "user_id": user.id,
+        "at": laravel::now().timestamp().as_second(),
+    }});
+    app.post(format!("{page}/status"))
+        .acting_as(&user)
+        .with_session(password_only)
+        .form([("status", "suspended"), ("reason", "abuse report")])
+        .await
+        .assert_redirect_to("/confirm-password");
+    http.assert_nothing_sent();
+
+    // After the password and the code the person comes back to the tenant's page.
+    let password = app
+        .post("/confirm-password")
         .acting_as(&user)
         .with_cookies_from(&suspend)
         .form([("password", "password")])
+        .await;
+    password.assert_redirect_to("/confirm-password/two-factor");
+    app.post("/confirm-password/two-factor")
+        .acting_as(&user)
+        .with_cookies_from(&password)
+        .form([("code", crate::two_factor::code_now(crate::two_factor::SECRET))])
         .await
         .assert_redirect_to(&page);
 }

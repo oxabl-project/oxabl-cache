@@ -92,9 +92,13 @@ impl Team {
     }
 }
 
-/// A session in which `user` confirmed the password just now.
+/// A session in which `user` re-authenticated just now, with the second factor when it has one.
 pub fn confirmed(user: &User) -> Value {
-    json!({"account_confirmed": {"user_id": user.id, "at": laravel::now().timestamp().as_second()}})
+    json!({"account_confirmed": {
+        "user_id": user.id,
+        "at": laravel::now().timestamp().as_second(),
+        "second_factor": true,
+    }})
 }
 
 /// The text of what the app logs while the guard lives, on this test's thread.

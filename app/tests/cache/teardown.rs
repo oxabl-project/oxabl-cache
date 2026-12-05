@@ -158,6 +158,39 @@ async fn deleting(name: &str, delete_after: Timestamp) -> Organization {
 }
 
 #[laravel::test(app = hosted)]
+async fn an_owner_with_two_factor_sign_in_confirms_with_the_code_before_the_deletion(app: Application) {
+    let team = Team::new(NAME, None).await;
+    let http = client::fake().prevent_stray_requests();
+    let owner = crate::two_factor::turned_on(&team.owner).await;
+    let password_only = serde_json::json!({"account_confirmed": {
+        "user_id": owner.id,
+        "at": laravel::now().timestamp().as_second(),
+    }});
+
+    app.get(team.path("/deletion"))
+        .acting_as(&owner)
+        .with_session(password_only.clone())
+        .await
+        .assert_redirect_to("/confirm-password");
+    app.post(team.path("/deletion"))
+        .acting_as(&owner)
+        .with_session(password_only)
+        .form([("name", NAME)])
+        .await
+        .assert_redirect_to("/confirm-password");
+    assert!(team.fresh().await.is_some(), "nothing is deleted");
+    http.assert_nothing_sent();
+
+    app.get(team.path("/deletion"))
+        .acting_as(&owner)
+        .with_session(confirmed(&owner))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("OrganizationDeletion");
+}
+
+#[laravel::test(app = hosted)]
 async fn only_an_owner_after_a_recent_confirmation_reaches_the_deletion(app: Application) {
     let team = Team::new(NAME, None).await;
     let http = client::fake().prevent_stray_requests();

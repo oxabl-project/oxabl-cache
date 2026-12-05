@@ -15,10 +15,11 @@ use super::events::is_live;
 use super::rules::{effective_plan, subscription_over};
 use super::stripe::{PlanChange, Stripe, StripeError};
 use crate::config::billing::{Billing, Plan};
+use crate::hosted::accounts::recent;
 use crate::hosted::organizations::Current;
 use crate::hosted::usage;
 use crate::http::handlers::sign_in_settings::Notice;
-use crate::models::{AuditAction, AuditEntry, Organization, OrganizationPolicy};
+use crate::models::{AuditAction, AuditEntry, Organization, OrganizationPolicy, User};
 
 const BILLING_ONLY: &str = "Only an owner or billing manages the organization's billing.";
 const NOT_CONFIGURED: &str = "Billing is not configured on this service. Nothing changed.";
@@ -37,6 +38,26 @@ pub async fn billing_manager(request: Request, next: Next) -> laravel::Result<Re
     }
 
     Ok(next.run(request).await)
+}
+
+/// The guard of the billing writes: a re-authentication in the last ten minutes, with the second
+/// factor when the account has it. Without one nothing goes to Stripe, and the person goes to
+/// `/confirm-password` and back to the billing page.
+#[middleware]
+pub async fn recently_confirmed(request: Request, next: Next) -> laravel::Result<Response> {
+    let Some(current) = request.extension::<Current>().cloned() else {
+        return Err(laravel::abort(404));
+    };
+    let user: Option<User> = request.user().await?;
+    let session = request.session()?;
+    if user.is_some_and(|user| recent::is_recent(session, &user)) {
+        return Ok(next.run(request).await);
+    }
+
+    Ok(recent::ask_for_confirmation_then(
+        &request,
+        &format!("{}/billing", current.organization.path()),
+    ))
 }
 
 #[laravel::query]

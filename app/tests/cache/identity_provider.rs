@@ -328,7 +328,7 @@ async fn the_wizard_waits_for_a_recent_reauthentication(app: Application) {
         .acting_as(&world.owner)
         .await
         .assert_redirect_to("/confirm-password")
-        .assert_session_has("account_confirm_return_to", format!("http://localhost{page}"));
+        .assert_session_has("account_confirm_return_to", &page);
     app.post(path(&world.organization, "/identity-provider/pair"))
         .acting_as(&world.owner)
         .form([("issuer", ISSUER), ("client_id", CLIENT_ID)])
@@ -359,6 +359,40 @@ async fn the_wizard_waits_for_a_recent_reauthentication(app: Application) {
         .with_cookies_from(&fresh)
         .await
         .assert_redirect_to("/confirm-password");
+}
+
+#[laravel::test(app = hosted)]
+async fn the_wizard_waits_for_the_second_factor_of_an_owner_who_has_it(app: Application) {
+    let world = World::new().await;
+    let http = tenants(500);
+    let owner = crate::two_factor::turned_on(&world.owner).await;
+    let page = path(&world.organization, "/identity-provider");
+
+    app.get(&page)
+        .acting_as(&owner)
+        .with_session(confirmed(&owner))
+        .await
+        .assert_redirect_to("/confirm-password");
+    app.post(path(&world.organization, "/identity-provider/tenant"))
+        .acting_as(&owner)
+        .with_session(confirmed(&owner))
+        .form([("client_secret", "")])
+        .await
+        .assert_redirect_to("/confirm-password");
+    http.assert_nothing_sent();
+
+    let both = json!({"account_confirmed": {
+        "user_id": owner.id,
+        "at": laravel::now().timestamp().as_second(),
+        "second_factor": true,
+    }});
+    app.get(&page)
+        .acting_as(&owner)
+        .with_session(both)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("IdentityProvider");
 }
 
 #[laravel::test(app = hosted)]

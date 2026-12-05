@@ -131,7 +131,7 @@ async fn log_out_ends_the_account_and_the_cache_session_in_it(app: Application) 
 #[laravel::test(app = hosted)]
 async fn a_form_from_another_site_is_refused(app: Application) {
     let user = account(EMAIL).await;
-    let forms: [(&str, &str); 12] = [
+    let forms: [(&str, &str); 18] = [
         ("POST", "/sign-up"),
         ("POST", "/log-in"),
         ("POST", "/forgot-password"),
@@ -144,6 +144,12 @@ async fn a_form_from_another_site_is_refused(app: Application) {
         ("PUT", "/account"),
         ("PUT", "/account/password"),
         ("DELETE", "/account/providers/github"),
+        ("POST", "/two-factor-challenge"),
+        ("POST", "/confirm-password/two-factor"),
+        ("POST", "/account/two-factor"),
+        ("POST", "/account/two-factor/confirmation"),
+        ("POST", "/account/two-factor/recovery-codes"),
+        ("DELETE", "/account/two-factor"),
     ];
 
     for (method, path) in forms {
