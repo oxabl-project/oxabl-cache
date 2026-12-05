@@ -151,7 +151,7 @@ People can join with no hand-off when your identity provider puts them in a grou
    client_id = "<the client id at the issuer>"
    ```
 
-   The approver accepts only that audience. When the tenant changes its client id, `approve` stops and says so; print the file again, commit it, and run `oxabl-cache owner vault` to re-pin the owner vault from it.
+   When the tenant's device or loopback flow has its own client id, the table also has `device_client_id` or `loopback_client_id` (client.md, "Flow client ids"). The approver accepts only the loopback client id: `loopback_client_id`, else `client_id`. When the tenant changes it, `approve` stops and says so; print the file again, commit it, and run `oxabl-cache owner vault` to re-pin the owner vault from it.
 
 3. Run the approver with your owner identity, on a machine that stays on, or now and then:
 

@@ -38,8 +38,8 @@ struct Overview {
     tenant_admin: bool,
 }
 
-/// The tenant's sign-in pair, which a new owner vault pins and an unlocked one is compared with.
-/// `None` when the tenant has none.
+/// The tenant's sign-in issuer and the client id its join tokens carry (the loopback flow's), which
+/// a new owner vault pins and an unlocked one is compared with. `None` when the tenant has none.
 #[derive(Serialize)]
 struct SignInView {
     issuer: String,
@@ -155,8 +155,8 @@ pub async fn show(
     };
     let sign_in = Panel::from_result(login.clone().map(|config| {
         config.map(|config| SignInView {
+            client_id: config.loopback_client_id().to_owned(),
             issuer: config.issuer,
-            client_id: config.client_id,
         })
     }))
     .map_err(refused)?;
@@ -446,10 +446,7 @@ fn cache_toml(
         cache: &info.id,
         owner_keys: keys,
         roster_version: info.roster_version,
-        login: login.map(|config| Login {
-            issuer: &config.issuer,
-            client_id: &config.client_id,
-        }),
+        login: login.map(Login::of),
     };
 
     CacheTomlView {

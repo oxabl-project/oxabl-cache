@@ -2,6 +2,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use oxabl_cache_crypto::{ExposeSecret, SecretString};
 use oxabl_cache_format::TenantId;
+use oxabl_cache_format::audience::{Claim, issued_to};
 
 use crate::error::IdTokenError;
 
@@ -12,18 +13,19 @@ pub(crate) fn audience(tenant: &TenantId) -> String {
 }
 
 /// The audiences an ID token may carry: the tenant's default, which workload issuers mint for,
-/// and the client id the repository pins for people's sign-ins.
+/// and the client ids of people's sign-ins: the one of the flow being checked, or every one the
+/// repository pins for a token that came from elsewhere.
 #[derive(Debug, Clone)]
 pub(crate) struct Audiences {
     workload: String,
-    client_id: Option<String>,
+    client_ids: Vec<String>,
 }
 
 impl Audiences {
-    pub fn new(tenant: &TenantId, client_id: Option<&str>) -> Self {
+    pub fn new(tenant: &TenantId, client_ids: &[String]) -> Self {
         Self {
             workload: audience(tenant),
-            client_id: client_id.map(str::to_owned),
+            client_ids: client_ids.to_vec(),
         }
     }
 
@@ -34,7 +36,8 @@ impl Audiences {
 
     /// Refuses a token minted for any other audience.
     pub fn check(&self, token: &SecretString) -> Result<(), IdTokenError> {
-        let accepted = std::iter::once(self.workload.as_str()).chain(self.client_id.as_deref());
+        let accepted = std::iter::once(self.workload.as_str())
+            .chain(self.client_ids.iter().map(String::as_str));
         check_audience(token, &accepted.collect::<Vec<_>>())
     }
 }
@@ -63,13 +66,28 @@ pub(crate) fn string_claim(
         .map(str::to_owned))
 }
 
-/// Refuses an ID token unless its `aud` is exactly one of `expected`. The signature is the
-/// server's to check; this only keeps a token minted for another audience from leaving the
-/// process.
+fn claim(value: Option<&serde_json::Value>) -> Claim<'_> {
+    use serde_json::Value;
+    match value {
+        None => Claim::Absent,
+        Some(Value::String(text)) => Claim::String(text),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()
+            .map_or(Claim::Other, Claim::Strings),
+        Some(_) => Claim::Other,
+    }
+}
+
+/// Refuses an ID token unless it was issued to one of `expected`, by the rule of
+/// [`oxabl_cache_format::audience`]. The signature is the server's to check; this only keeps
+/// a token minted for another audience from leaving the process.
 pub(crate) fn check_audience(token: &SecretString, expected: &[&str]) -> Result<(), IdTokenError> {
     let claims = payload(token)?;
-    match claims.get("aud").and_then(serde_json::Value::as_str) {
-        Some(aud) if expected.contains(&aud) => Ok(()),
-        _ => Err(IdTokenError::AudienceMismatch),
-    }
+    issued_to(&claim(claims.get("aud")), &claim(claims.get("azp")), |id| {
+        expected.contains(&id)
+    })
+    .map(|_| ())
+    .ok_or(IdTokenError::AudienceMismatch)
 }

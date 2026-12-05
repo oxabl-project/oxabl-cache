@@ -32,6 +32,11 @@ the cache's key and shares it through the server, which cannot read it (docs/sec
    it in the keyring, never in a file. **Sign out** in Settings forgets it; only the
    administrator can revoke it. The window skips this step when the computer already has a
    credential for the organisation: a sign-in, a kept token, or `OXABL_CACHE_TOKEN`.
+   When the organisation's identity provider needs a client per kind of app, the invite also
+   names the device client (`oxabl-cache invite --device-client-id`), and the sign-in uses it.
+   A device client's secret, when it has one, comes from the server at each sign-in and is never
+   kept (docs/client.md, "Flow client ids"). Builds older than the first release after 0.1.0
+   refuse an invite with flow client ids; one whose flows share a client id stays as it was.
 3. **Ask to be added.** Copy the request and send it to an owner, who runs it once. The window
    notices by itself and says "You're in".
 

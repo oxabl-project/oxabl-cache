@@ -1,0 +1,30 @@
+{
+  "body": {
+    "client_id": "3b9e1f7a-0c2d-4e8f-9a1b-5c6d7e8f9a0b",
+    "clients": {
+      "browser": {
+        "client_id": "3b9e1f7a-0c2d-4e8f-9a1b-5c6d7e8f9a0b"
+      },
+      "device": {
+        "client_id": "8f2c6d1e-3a4b-4c5d-9e6f-7a8b9c0d1e2f",
+        "pending_until": 1796476177,
+        "secret_set": true,
+        "state": "pending"
+      },
+      "loopback": {
+        "client_id": "5e4d3c2b-1a09-4f8e-8d7c-6b5a49382716",
+        "pending_until": 1796476177,
+        "secret_set": false,
+        "state": "pending"
+      }
+    },
+    "issuer": "https://idp.test/people",
+    "required_claim": null
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/tenant/sign-in",
+  "status": 200
+}

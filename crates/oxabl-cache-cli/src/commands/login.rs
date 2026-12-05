@@ -19,6 +19,9 @@ pub async fn run(context: &Context, args: LoginArgs) -> Result<(), Failure> {
     let login = DeviceLogin::for_repo(&config, args.issuer.as_deref(), args.client_id.as_deref())
         .await
         .map_err(login_failure)?;
+    for notice in login.notices() {
+        eprintln!("note: {notice}");
+    }
     let challenge = login.begin().await.map_err(login_failure)?;
     eprintln!(
         "Open {} and enter the code {}",

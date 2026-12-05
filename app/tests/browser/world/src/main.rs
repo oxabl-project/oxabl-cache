@@ -12,6 +12,12 @@
 //!   the browser sent or with a forged one, at the second issuer when `issuer` is `second`.
 //! - `{"proof": {"client_id": "…"}}` answers `{"id_token": "…"}`: a fresh ID token of the issuer
 //!   for that client id, with a `jti` of its own, as a tenant admin's sign-in change needs.
+//! - `{"clients": {"subject": "…", "clients": [{"id": "…", "code": true, "device": true,
+//!   "secret": "…", "redirects": ["…"]}]}}` makes the third issuer (`/apps`, an issuer with one
+//!   client per kind of app) serve both grants for that client list, signing the subject in at
+//!   every client with the groups of the access policies. It replaces the issuer's earlier list.
+//! - `{"client_requests": true}` lists the third issuer's authorization, device and token requests:
+//!   the endpoint, the client id and whether a `client_secret` came.
 //! - `{"authorizations": true}` lists the query strings of the authorization requests;
 //!   `{"authorizations": "second"}` those of the second issuer.
 //! - `{"member_token": {"client_id": "…", "subject": "…", "nonce": "…", "signer": "issuer" |
@@ -32,6 +38,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use oxabl_cache_e2e::fake_dns::FakeDns;
 use oxabl_cache_e2e::idp::ca::TestCa;
+use oxabl_cache_e2e::idp::clients::{Client, Person};
 use oxabl_cache_e2e::idp::code::CodeLogin;
 use oxabl_cache_e2e::idp::keys::{Alg, SigningKey};
 use oxabl_cache_e2e::idp::server::Idp;
@@ -45,6 +52,8 @@ mod owner;
 const ISSUER_PATH: &str = "/people";
 /// A second issuer of the same provider, which a tenant may register besides its sign-in issuer.
 const SECOND_ISSUER_PATH: &str = "/staff";
+/// A third issuer, which needs one client per kind of app, as Auth0 does.
+const CLIENTS_ISSUER_PATH: &str = "/apps";
 const PEM_LINE_CHARS: usize = 64;
 
 fn pem(label: &str, der: &[u8]) -> String {
@@ -108,6 +117,56 @@ fn sign_in(idp: &Idp, keys: [&Arc<SigningKey>; 2], command: &Value) -> Value {
     json!({"ok": true})
 }
 
+/// Makes the third issuer serve the client list for one person.
+fn clients(idp: &Idp, key: &Arc<SigningKey>, command: &Value) -> Value {
+    let Some(subject) = command["subject"].as_str() else {
+        return json!({"error": "clients needs a subject"});
+    };
+    let Some(list) = command["clients"].as_array() else {
+        return json!({"error": "clients needs a client list"});
+    };
+    let mut registered = Vec::with_capacity(list.len());
+    for client in list {
+        let Some(id) = client["id"].as_str() else {
+            return json!({"error": "a client needs an id"});
+        };
+        let redirects = client["redirects"]
+            .as_array()
+            .map(|redirects| redirects.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default();
+        registered.push(Client {
+            id: id.to_owned(),
+            code: client["code"].as_bool().unwrap_or(false),
+            device: client["device"].as_bool().unwrap_or(false),
+            secret: client["secret"].as_str().map(str::to_owned),
+            redirects,
+        });
+    }
+    let person = Person {
+        key: Arc::clone(key),
+        subject: subject.to_owned(),
+        claims: json!({
+            "preferred_username": subject,
+            "email": "ada@example.com",
+            "groups": ["/oxabl-readers", "/oxabl-admins"],
+        }),
+        pairwise: false,
+        project: None,
+    };
+    idp.clients(CLIENTS_ISSUER_PATH, person, registered);
+    json!({"ok": true})
+}
+
+/// The third issuer's requests, without any secret.
+fn client_requests(idp: &Idp) -> Value {
+    let requests: Vec<Value> = idp
+        .client_requests(CLIENTS_ISSUER_PATH)
+        .into_iter()
+        .map(|request| json!({"endpoint": request.endpoint, "client_id": request.client_id, "secret": request.secret}))
+        .collect();
+    json!({"client_requests": requests})
+}
+
 /// A fresh ID token of `issuer` for the client id, which `PUT /v1/tenant/sign-in` takes as proof.
 fn proof(issuer: &str, key: &SigningKey, command: &Value) -> Value {
     let Some(client_id) = command["client_id"].as_str() else {
@@ -165,6 +224,8 @@ async fn main() {
     idp.publish(ISSUER_PATH, vec![Arc::clone(&signing)]);
     let second = Arc::new(SigningKey::generate(Alg::Es256, "staff-1"));
     idp.publish(SECOND_ISSUER_PATH, vec![Arc::clone(&second)]);
+    let apps = Arc::new(SigningKey::generate(Alg::Es256, "apps-1"));
+    idp.publish(CLIENTS_ISSUER_PATH, vec![Arc::clone(&apps)]);
     let stranger = SigningKey::generate(Alg::Es256, "stranger-1");
 
     let issuer = format!("https://{name}{ISSUER_PATH}");
@@ -173,6 +234,7 @@ async fn main() {
         json!({"ready": {
             "issuer": issuer,
             "second_issuer": format!("https://{name}{SECOND_ISSUER_PATH}"),
+            "clients_issuer": format!("https://{name}{CLIENTS_ISSUER_PATH}"),
             "token_name": token_name,
             "dns": dns.addr.to_string(),
             "idp": idp_address.to_string(),
@@ -187,6 +249,10 @@ async fn main() {
         let command: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         let answer = if command.get("sign_in").is_some() {
             sign_in(&idp, [&signing, &second], &command["sign_in"])
+        } else if command.get("clients").is_some() {
+            clients(&idp, &apps, &command["clients"])
+        } else if command.get("client_requests").is_some() {
+            client_requests(&idp)
         } else if command.get("proof").is_some() {
             proof(&issuer, &signing, &command["proof"])
         } else if command.get("authorizations").is_some() {

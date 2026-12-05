@@ -58,7 +58,8 @@ pub use keyring::{
     stored_token,
 };
 pub use login::{
-    Challenge, DeviceLogin, JoinFiled, LoginError, LoginSession, Logout, ProofLogin, join, logout,
+    Challenge, DeviceLogin, FlowState, JoinFiled, LoginError, LoginSession, Logout, ProofLogin,
+    SignInFlow, SignInNotice, join, logout,
 };
 pub use me::{Me, VisibleCache, me, round_trip, signed_in};
 pub use mode::Mode;
@@ -75,7 +76,8 @@ pub use stats::Stats;
 pub use status::{Quota, ServerStatus, Status};
 pub use store::{ArtifactFileRef, StoreFailure, StoreOutcome, StoreReport, Uploader};
 pub use tenant::{
-    AccessPolicyInfo, ClaimChange, CreatedToken, CreatedWebhook, GrantInfo, IssuerInfo,
-    NewAccessPolicy, NewIssuer, NewToken, PolicyInfo, RequiredClaim, SignIn, TenantAdmin,
-    TenantError, TenantTarget, TokenGrant, TokenInfo, UserInfo, WebhookAdmin, WebhookInfo,
+    AccessPolicyInfo, ClaimChange, CreatedToken, CreatedWebhook, FlowClientInfo, FlowClientSet,
+    GrantInfo, IssuerInfo, NewAccessPolicy, NewIssuer, NewToken, PolicyInfo, RequiredClaim,
+    SecretChange, SignIn, SignInClients, TenantAdmin, TenantError, TenantTarget, TokenGrant,
+    TokenInfo, UserInfo, WebhookAdmin, WebhookInfo,
 };

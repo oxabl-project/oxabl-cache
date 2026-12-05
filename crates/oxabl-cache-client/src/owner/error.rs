@@ -14,8 +14,9 @@ pub enum OwnerError {
     /// An input is malformed or breaks a rule of the roster.
     Invalid(&'static str),
     NoSuchMember,
-    /// The server names another sign-in client id than the repository pins. Nothing was decided:
-    /// the owner sets `[login] client_id` in `.oxabl/cache.toml` and re-pins the vault.
+    /// The server names another loopback client id (the one join tokens carry) than the
+    /// repository pins. Nothing was decided: the owner sets `[login] loopback_client_id` (or
+    /// `client_id`) in `.oxabl/cache.toml` and re-pins the vault.
     ClientIdChanged {
         pinned: String,
         server: String,
@@ -70,7 +71,7 @@ impl fmt::Display for OwnerError {
             Self::NoSuchMember => f.write_str("the roster has no such member"),
             Self::ClientIdChanged { pinned, server } => write!(
                 f,
-                "the server says people now sign in with client id {server}, but .oxabl/cache.toml pins {pinned}, so no join request was decided; if the change is right, set [login] client_id in .oxabl/cache.toml and run `oxabl-cache owner vault` to re-pin the owner vault"
+                "the server says people now join with client id {server}, but .oxabl/cache.toml pins {pinned}, so no join request was decided; if the change is right, set [login] loopback_client_id (or client_id, when every flow uses one) in .oxabl/cache.toml and run `oxabl-cache owner vault` to re-pin the owner vault"
             ),
             Self::LastOwner => f.write_str("the roster would be left without an owner"),
             Self::RemovesSigner => f.write_str("another owner must remove the identity that signs"),

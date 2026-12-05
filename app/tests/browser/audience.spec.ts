@@ -121,7 +121,7 @@ test('after the client id changes, approval fails until the owner re-pins from a
     await expect(file.getByRole('button', { name: COPY })).toBeDisabled();
     expect(watch.changes).toEqual([]);
 
-    const field = page.getByLabel('Client id from the identity provider');
+    const field = page.getByLabel('Loopback client id from the identity provider');
     await field.fill(OTHER_GUID);
     await expect(ownerPanel(page).locator('[data-state=still-differs]')).toBeVisible();
     expect(await ownerPanelsText(page)).not.toContain(GUID);

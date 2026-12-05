@@ -94,6 +94,7 @@ pub async fn token(current: Current, session: Session, Valid(input): Valid<Callb
             user_id: pending.user_id,
             issuer: pending.issuer,
             client_id: pending.client_id,
+            flows: pending.flows,
             id_token: input.id_token,
             identity,
             needs_claim: false,

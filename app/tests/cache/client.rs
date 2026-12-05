@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use crate::recorded::{Recorded, SERVER, cache_client, context, member, server};
 use app::cache::{
-    AdminClient, AdminProof, Error, JoinDecision, Limits, NewAccessPolicy, NewSignIn, NewTenant, PolicyGrant,
-    SessionToken,
+    AdminClient, AdminProof, ClientSecret, Error, Flow, FlowSet, FlowState, JoinDecision, Limits, NamedClients,
+    NewAccessPolicy, NewFlowClient, NewSignIn, NewTenant, PolicyGrant, SecretChange, SessionToken, TenantId,
 };
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
@@ -707,6 +707,7 @@ async fn the_operator_client_creates_a_tenant_with_its_token_and_never_prints_it
             client_id: ctx.wizard_client_id.clone(),
             id_token: "header.claims.signature-of-the-client-test".into(),
             required_claim: None,
+            clients: NamedClients::default(),
         },
     };
 
@@ -758,4 +759,105 @@ async fn the_operator_client_creates_a_tenant_with_its_token_and_never_prints_it
         assert!(!printed.contains("operatorsecretoftheclienttest"), "{printed}");
         assert!(!printed.contains("signature-of-the-client-test"), "{printed}");
     }
+}
+
+#[laravel::test]
+async fn login_config_resolves_each_flows_client_and_never_holds_its_secret(_app: Application) {
+    let recorded = Recorded::load("login_config_flows.200");
+    let body = recorded.body.clone().expect("a body");
+    let secret = body["clients"]["device"]["client_secret"].as_str().expect("a secret");
+    let tenant: TenantId = body["tenant"].as_str().expect("a tenant").parse().expect("a tenant id");
+    let _http = recorded.serve();
+
+    let config = cache_client().login_config(Some(&tenant)).await.expect("login-config");
+
+    assert_eq!(config.device_client_id(), body["clients"]["device"]["client_id"]);
+    assert_eq!(config.loopback_client_id(), body["clients"]["loopback"]["client_id"]);
+    let clients = config.clients.as_ref().expect("the flows");
+    assert_eq!(
+        (clients.device.state, clients.loopback.state),
+        (FlowState::Pending, FlowState::Pending)
+    );
+    assert!(secret.len() >= 20);
+    let held = format!("{config:?} {}", serde_json::to_string(&config).expect("JSON"));
+    assert!(
+        !held.contains(secret),
+        "the decoded login-config holds the secret: {held}"
+    );
+}
+
+#[laravel::test]
+async fn a_server_without_flow_clients_resolves_every_flow_to_the_client_id(_app: Application) {
+    let older = Recorded::load("login_config.200").with_body(|body| {
+        body.as_object_mut().expect("object").remove("clients");
+    });
+    let _http = older.serve();
+
+    let config = cache_client()
+        .login_config(Some(&context().tenant))
+        .await
+        .expect("login-config");
+
+    assert_eq!(config.clients, None);
+    assert_eq!(
+        (config.device_client_id(), config.loopback_client_id()),
+        (config.client_id.as_str(), config.client_id.as_str())
+    );
+}
+
+#[laravel::test]
+async fn a_flow_client_id_is_named_pending_or_taken_at_once_and_cleared(_app: Application) {
+    let client = cache_client();
+    let secret = "fake-client-secret-of-the-client-tests";
+    let named = NewFlowClient {
+        client_id: "native-client-id".to_owned(),
+        secret: SecretChange::Set(ClientSecret::new(secret)),
+    };
+    assert!(!format!("{named:?}").contains(secret), "Debug hides the secret");
+
+    let pending = Recorded::load("sign_in_client_set.202");
+    let until = pending.body.as_ref().expect("a body")["pending_until"]
+        .as_u64()
+        .expect("a time");
+    let http = pending.serve();
+    let set = client
+        .set_flow_client(&member(), Flow::Device, &named)
+        .await
+        .expect("pending");
+    assert_eq!(set, FlowSet::Pending { pending_until: until });
+    http.assert_sent(|request| {
+        pending.matches(request)
+            && request.has_header("authorization", "Bearer oxs_member_session_of_the_test")
+            && request.data() == json!({"client_id": "native-client-id", "client_secret": secret})
+    });
+    drop(http);
+
+    let _http = Recorded::load("sign_in_client_set.204").serve();
+    let set = client
+        .set_flow_client(&member(), Flow::Device, &named)
+        .await
+        .expect("done");
+    assert_eq!(set, FlowSet::Done);
+    drop(_http);
+
+    let held = Recorded::load("sign_in_client_set.409");
+    let _http = held.serve();
+    let refused = NewFlowClient {
+        client_id: "held".to_owned(),
+        secret: SecretChange::Keep,
+    };
+    let error = client
+        .set_flow_client(&member(), Flow::Loopback, &refused)
+        .await
+        .expect_err("held");
+    assert!(error.is_conflict("audience_held"), "{error:?}");
+    drop(_http);
+
+    let cleared = Recorded::load("sign_in_client_clear.204");
+    let http = cleared.serve();
+    client
+        .clear_flow_client(&member(), Flow::Loopback)
+        .await
+        .expect("cleared");
+    http.assert_sent(|request| cleared.matches(request));
 }

@@ -1,12 +1,16 @@
 // Reads the pins of an `.oxabl/cache.toml` the owner drops or pastes, to re-pin a vault from it.
-// Only the keys the file holds are read: `tenant`, `cache`, and `issuer` and `client_id` of `[login]`.
+// Only the keys the file holds are read: `tenant`, `cache`, and `issuer`, `loopback_client_id` and
+// `client_id` of `[login]`.
 import { CACHE_TOML_BYTES_MAX } from './limits';
 
 export interface RepoPins {
     readonly tenant: string;
     readonly cache: string;
     readonly issuer: string;
-    /** `null` when the file names none: the tenant's default audience. */
+    /**
+     * The client id join tokens carry: `loopback_client_id`, else `client_id`; `null` when the file
+     * names neither, which is the tenant's default audience.
+     */
     readonly clientId: string | null;
 }
 
@@ -52,5 +56,6 @@ export function readCacheToml(text: string): { ok: true; pins: RepoPins } | { ok
     if (issuer === undefined) {
         return { ok: false, problem: 'The file has no [login] issuer, so it pins no sign-in.' };
     }
-    return { ok: true, pins: { tenant, cache, issuer, clientId: login.get('client_id') ?? null } };
+    const clientId = login.get('loopback_client_id') ?? login.get('client_id') ?? null;
+    return { ok: true, pins: { tenant, cache, issuer, clientId } };
 }

@@ -10,6 +10,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
+use crate::hosted::Logs;
 use crate::recorded::{Recorded, SERVER, context};
 
 /// The app's operator token in these tests. Its secret part is long enough to mean a leak.
@@ -380,7 +381,13 @@ async fn an_organization_with_a_tenant_shows_its_sign_in_and_takes_no_new_pair(a
         .equals("wizard.tenant", ctx.tenant.as_str())
         .equals(
             "wizard.sign_in",
-            json!({"issuer": ctx.issuer, "client_id": ctx.client_id}),
+            json!({
+                "issuer": ctx.issuer,
+                "client_id": ctx.client_id,
+                "device": {"client_id": ctx.client_id, "own": false, "state": "active"},
+                "loopback": {"client_id": ctx.client_id, "own": false, "state": "active"},
+                "login_table": format!("[login]\nissuer = \"{}\"\nclient_id = \"{}\"\n", ctx.issuer, ctx.client_id),
+            }),
         );
     app.post(path(&provisioned, "/identity-provider/pair"))
         .acting_as(&world.owner)
@@ -744,7 +751,10 @@ async fn confirming_creates_the_tenant_with_the_public_id_and_the_proof(app: App
     );
     assert_eq!(
         rows[0].details,
-        json!({"issuer": ISSUER, "client_id": CLIENT_ID, "required_claim": null})
+        json!({
+            "issuer": ISSUER, "client_id": CLIENT_ID, "required_claim": null,
+            "device_client_id": null, "loopback_client_id": null,
+        })
     );
     let (shown, message) = said(&app, &world, &world.organization, &done).await;
     assert_eq!(
@@ -1160,4 +1170,289 @@ async fn a_read_that_fails_adopts_nothing(app: Application) {
         ]
     })
     .await;
+}
+
+/// The flows' own client ids of the two-id tests: a native client serves `login` and `join`.
+const NATIVE_CLIENT_ID: &str = "0a1b2c3d-native-client-of-the-tests";
+const LOOPBACK_CLIENT_ID: &str = "9f8e7d6c-loopback-client-of-the-tests";
+/// An installed-app secret typed in the confirm step. Long enough to mean a leak.
+const FLOW_SECRET: &str = "fake-flow-client-secret-of-the-wizard-tests";
+
+/// The hosted service, with the sessions in the database, so a test reads every session whole.
+fn hosted_with_stored_sessions() -> Application {
+    app::testing::configure()
+        .with_env("HOSTED", "true")
+        .with_env("OXABL_OPERATOR_TOKEN", OPERATOR_TOKEN)
+        .with_env("SESSION_DRIVER", "database")
+        .create()
+}
+
+/// Names the pair with the flows' own client ids, as the owner, after a recent confirmation.
+async fn pair_with_flows(app: &Application, world: &World, device: &str, loopback: &str) -> TestResponse {
+    app.post(path(&world.organization, "/identity-provider/pair"))
+        .acting_as(&world.owner)
+        .with_session(confirmed(&world.owner))
+        .form([
+            ("issuer", ISSUER),
+            ("client_id", CLIENT_ID),
+            ("device_client_id", device),
+            ("loopback_client_id", loopback),
+        ])
+        .await
+}
+
+/// The test sign-in of a pair with both flows' own ids came back: the proof waits.
+async fn proven_with_flows(app: &Application, world: &World) -> (TestResponse, String) {
+    let paired = pair_with_flows(app, world, NATIVE_CLIENT_ID, LOOPBACK_CLIENT_ID).await;
+    let (started, state, nonce) = start(app, world, &paired).await;
+    let token = wizard_token(&nonce, json!({}));
+    let back = app
+        .post(path(&world.organization, "/identity-provider/token"))
+        .acting_as(&world.owner)
+        .with_cookies_from(&started)
+        .json(json!({"state": state, "id_token": token}))
+        .await;
+    back.assert_ok();
+
+    (back, token)
+}
+
+/// How many stored sessions hold `text`, and how many there are.
+async fn sessions_holding(text: &str) -> (u64, u64) {
+    let holding = laravel::db::table("sessions")
+        .filter(laravel::db::col("payload").like(format!("%{text}%")))
+        .count()
+        .await
+        .expect("a count");
+    let all = laravel::db::table("sessions").count().await.expect("a count");
+
+    (holding, all)
+}
+
+#[laravel::test(app = hosted)]
+async fn the_pair_takes_the_flows_own_client_ids_checked_as_the_server_checks_them(app: Application) {
+    let world = World::new().await;
+    let http = tenants(500);
+
+    let paired = pair_with_flows(&app, &world, NATIVE_CLIENT_ID, NATIVE_CLIENT_ID).await;
+    paired
+        .assert_session_has("idp_wizard_sign_in.flows.device", NATIVE_CLIENT_ID)
+        .assert_session_has("idp_wizard_sign_in.flows.loopback", NATIVE_CLIENT_ID);
+    page(&app, &world, &paired)
+        .await
+        .assert_inertia()
+        .equals("wizard.step", "test")
+        .equals(
+            "wizard.flows",
+            json!({"device": NATIVE_CLIENT_ID, "loopback": NATIVE_CLIENT_ID}),
+        );
+
+    // An id equal to the client id, or left empty, is no own id: the server stores it so too.
+    let same = pair_with_flows(&app, &world, CLIENT_ID, "").await;
+    same.assert_session_has("idp_wizard_sign_in.flows", json!({"device": null, "loopback": null}));
+
+    let refused = pair_with_flows(&app, &world, "has a space", "oxabl-cache:t_x").await;
+    refused
+        .assert_invalid(&["device_client_id", "loopback_client_id"])
+        .assert_session_missing("idp_wizard_sign_in");
+    http.assert_nothing_sent();
+}
+
+#[laravel::test(app = hosted_with_stored_sessions)]
+async fn with_two_ids_the_tenant_is_made_with_admin_clients_and_the_secret_is_kept_nowhere(app: Application) {
+    let world = World::new().await;
+    let created = Recorded::load("tenant_create.201");
+    let exchange = Recorded::load("exchange.200");
+    let http = client::fake()
+        .with(&created.url(), created.response())
+        .with(&exchange.url(), exchange.response())
+        .prevent_stray_requests();
+    let (back, token) = proven_with_flows(&app, &world).await;
+    let preview = page(&app, &world, &back).await;
+    preview.assert_inertia().equals("wizard.step", "preview").equals(
+        "wizard.flows",
+        json!({"device": NATIVE_CLIENT_ID, "loopback": LOOPBACK_CLIENT_ID}),
+    );
+
+    let (logs, guard) = Logs::capture();
+    let done = confirm(
+        &app,
+        &world,
+        &preview,
+        json!({"device_client_secret": FLOW_SECRET, "loopback_client_secret": ""}),
+    )
+    .await;
+    let (shown, message) = said(&app, &world, &world.organization, &done).await;
+    drop(guard);
+
+    assert_eq!(
+        message,
+        "The tenant is created. You are its first administrator and signed in to its caches."
+    );
+    http.assert_sent(|request| {
+        create_tenant(request)
+            && request.data()
+                == json!({
+                    "name": world.organization.public_id,
+                    "admin": {
+                        "issuer": ISSUER, "client_id": CLIENT_ID, "id_token": token,
+                        "clients": {
+                            "device": {"client_id": NATIVE_CLIENT_ID, "client_secret": FLOW_SECRET},
+                            "loopback": {"client_id": LOOPBACK_CLIENT_ID},
+                        },
+                    },
+                })
+    });
+    let rows = audit_rows(&world.organization).await;
+    assert_eq!(
+        rows[0].details,
+        json!({
+            "issuer": ISSUER, "client_id": CLIENT_ID, "required_claim": null,
+            "device_client_id": NATIVE_CLIENT_ID, "loopback_client_id": LOOPBACK_CLIENT_ID,
+        })
+    );
+    assert!(FLOW_SECRET.len() >= 20);
+    for response in [&back, &preview, &done, &shown] {
+        response.assert_dont_see(FLOW_SECRET);
+    }
+    let (holding, all) = sessions_holding(FLOW_SECRET).await;
+    assert!(all >= 1, "the sessions are stored");
+    assert_eq!(holding, 0, "no session holds the secret");
+    let logged = logs.text();
+    assert!(!logged.contains(FLOW_SECRET), "the log holds the secret: {logged}");
+    assert!(
+        !format!("{:?}", rows[0]).contains(FLOW_SECRET),
+        "the audit row holds the secret"
+    );
+}
+
+#[laravel::test(app = hosted_with_stored_sessions)]
+async fn a_secret_the_server_would_refuse_is_never_sent_nor_kept(app: Application) {
+    let world = World::new().await;
+    let http = tenants(500);
+    let (back, _token) = proven_with_flows(&app, &world).await;
+    let bad = "fake flow secret with spaces of the tests";
+    let (logs, guard) = Logs::capture();
+
+    let refused = confirm(&app, &world, &back, json!({"device_client_secret": bad})).await;
+    let (_, message) = said(&app, &world, &world.organization, &refused).await;
+
+    assert_eq!(
+        message,
+        "A client secret is 1 to 256 printable ASCII characters, without spaces. Nothing was sent: type the secrets again."
+    );
+    refused.assert_dont_see(bad);
+    // A failed validation of an Inertia visit flashes the input as old input, never a secret.
+    let version = crate::pages::inertia_version(&app).await;
+    app.post(path(&world.organization, "/identity-provider/tenant"))
+        .acting_as(&world.owner)
+        .with_cookies_from(&refused)
+        .json(json!({"required_claim": "c".repeat(200), "device_client_secret": FLOW_SECRET}))
+        .header("x-inertia", "true")
+        .header("accept", "text/html, application/xhtml+xml")
+        .header("x-requested-with", "XMLHttpRequest")
+        .header("x-inertia-version", version)
+        .await
+        .assert_status(302)
+        .assert_session_has("_old_input.required_claim", "c".repeat(200));
+    drop(guard);
+    let logged = logs.text();
+    assert!(
+        !logged.contains(FLOW_SECRET) && !logged.contains(bad),
+        "the log holds a secret: {logged}"
+    );
+    let (holding, _) = sessions_holding(FLOW_SECRET).await;
+    assert_eq!(holding, 0, "no session holds the secret as old input");
+    let (holding, all) = sessions_holding("flow secret with spaces").await;
+    assert!(all >= 1, "the sessions are stored");
+    assert_eq!(holding, 0, "no session holds the secret");
+    let (kept, _) = sessions_holding(NATIVE_CLIENT_ID).await;
+    assert!(kept >= 1, "the proof with its flow ids waits in the session, readable");
+    http.assert_nothing_sent();
+}
+
+#[laravel::test(app = hosted_with_stored_sessions)]
+async fn a_secret_for_a_flow_without_its_own_client_id_is_refused_and_not_flashed(app: Application) {
+    let world = World::new().await;
+    let http = tenants(500);
+    let (back, _token) = proven(&app, &world, ISSUER, json!({})).await;
+
+    let refused = confirm(&app, &world, &back, json!({"loopback_client_secret": FLOW_SECRET})).await;
+    let (shown, message) = said(&app, &world, &world.organization, &refused).await;
+
+    assert_eq!(
+        message,
+        "A client secret belongs to a flow with its own client id, and this sign-in has none for that flow. Nothing \
+         was sent."
+    );
+    shown.assert_inertia().equals("wizard.step", "preview");
+    let (holding, _) = sessions_holding(FLOW_SECRET).await;
+    assert_eq!(holding, 0, "no session holds the secret");
+    http.assert_nothing_sent();
+}
+
+#[laravel::test(app = hosted)]
+async fn the_done_step_names_each_flow_and_its_login_table_has_a_flow_key_only_when_it_differs(app: Application) {
+    let world = World::new().await;
+    let flows = Recorded::load("login_config_flows.200");
+    let config = flows.body.clone().expect("a body");
+    let secret = config["clients"]["device"]["client_secret"]
+        .as_str()
+        .expect("the recording holds the device client's secret")
+        .to_owned();
+    let device = config["clients"]["device"]["client_id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let loopback = config["clients"]["loopback"]["client_id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let provisioned = new_organization("Provisioned Works", Some(&recorded_tenant())).await;
+    join(&provisioned, &world.owner, Role::Owner).await;
+    let _http = flows.serve();
+
+    let shown = app
+        .get(path(&provisioned, "/identity-provider"))
+        .acting_as(&world.owner)
+        .with_session(confirmed(&world.owner))
+        .await;
+
+    shown
+        .assert_ok()
+        .assert_inertia()
+        .equals("wizard.step", "done")
+        .equals(
+            "wizard.sign_in.device",
+            json!({"client_id": device, "own": true, "state": "pending"}),
+        )
+        .equals(
+            "wizard.sign_in.loopback",
+            json!({"client_id": loopback, "own": true, "state": "pending"}),
+        )
+        .equals(
+            "wizard.sign_in.login_table",
+            format!(
+                "[login]\nissuer = \"{ISSUER}\"\nclient_id = \"{CLIENT_ID}\"\ndevice_client_id = \"{device}\"\nloopback_client_id = \"{loopback}\"\n"
+            ),
+        );
+    assert!(secret.len() >= 20);
+    shown.assert_dont_see(&secret);
+
+    // A held id opens nothing, so the file leaves it out; a flow on the client id adds no key.
+    let held = flows.clone().with_body(|body| {
+        body["clients"]["device"]["state"] = json!("held");
+        body["clients"]["loopback"]["client_id"] = json!(CLIENT_ID);
+    });
+    let _http = held.serve();
+    app.get(path(&provisioned, "/identity-provider"))
+        .acting_as(&world.owner)
+        .with_session(confirmed(&world.owner))
+        .await
+        .assert_inertia()
+        .equals("wizard.sign_in.device.state", "held")
+        .equals(
+            "wizard.sign_in.login_table",
+            format!("[login]\nissuer = \"{ISSUER}\"\nclient_id = \"{CLIENT_ID}\"\n"),
+        );
 }

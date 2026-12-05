@@ -6,6 +6,7 @@
 //! the same bytes.
 
 pub mod api_token;
+pub mod audience;
 pub mod base32;
 pub mod bech32;
 pub mod commit_request;

@@ -9,33 +9,38 @@ mod error;
 mod pkce;
 mod proof;
 mod server_hint;
+mod target;
 
 use std::time::Duration;
 
+use oxabl_cache_crypto::SecretString;
 use oxabl_cache_format::TenantId;
 use reqwest::Client;
 use url::Url;
 
 use crate::api::http_client;
 use crate::auth::Exchange;
-use crate::auth::id_token::{Audiences, audience, string_claim};
+use crate::auth::id_token::{Audiences, string_claim};
 use crate::config::{Config, check_server, roots};
 use crate::state::StateDirs;
 
 pub use device::Challenge;
 pub use error::LoginError;
 pub use proof::ProofLogin;
-pub(crate) use server_hint::{ServerLogin, fetch as fetch_server_login};
+pub(crate) use server_hint::fetch as fetch_server_login;
+pub use target::{FlowState, SignInFlow, SignInNotice};
 
 /// A person's login against one issuer for one tenant.
 pub struct DeviceLogin {
     http: Client,
     issuer: Url,
     client_id: String,
+    secret: Option<SecretString>,
     audiences: Audiences,
     server: String,
     tenant: TenantId,
     state: StateDirs,
+    notices: Vec<SignInNotice>,
 }
 
 /// A session the cache server opened and the client stored.
@@ -46,13 +51,24 @@ pub struct LoginSession {
 }
 
 impl DeviceLogin {
-    /// A login for the tenant and server of `config`. The ID token the issuer returns must
-    /// carry the audience `oxabl-cache:<tenant>` or `client_id`, and the issuer must be
-    /// registered for the tenant on the server.
+    /// A login for the tenant and server of `config`, at `issuer` as `client_id`, with no
+    /// client secret. The ID token the issuer returns must carry the audience
+    /// `oxabl-cache:<tenant>` or `client_id`, and the issuer must be registered for the tenant
+    /// on the server.
     pub fn new(config: &Config, issuer: &str, client_id: &str) -> Result<Self, LoginError> {
         let issuer = Url::parse(issuer).map_err(|_| LoginError::Issuer("not a URL"))?;
         endpoint::check_endpoint(&issuer)
             .map_err(|_| LoginError::Issuer("the issuer URL must be https"))?;
+        Self::build(config, issuer, client_id, None, Vec::new())
+    }
+
+    fn build(
+        config: &Config,
+        issuer: Url,
+        client_id: &str,
+        secret: Option<SecretString>,
+        notices: Vec<SignInNotice>,
+    ) -> Result<Self, LoginError> {
         check_server(&config.server)?;
         if !endpoint::displayable(client_id) {
             return Err(LoginError::Config(crate::config::ConfigError::Invalid(
@@ -64,24 +80,44 @@ impl DeviceLogin {
             http: http_client(1, &roots).map_err(|e| LoginError::unreachable(&e))?,
             issuer,
             client_id: client_id.to_owned(),
-            audiences: Audiences::new(&config.pins.tenant, Some(client_id)),
+            secret,
+            audiences: Audiences::new(&config.pins.tenant, &[client_id.to_owned()]),
             server: config.server.as_str().trim_end_matches('/').to_owned(),
             tenant: config.pins.tenant,
             state: StateDirs::new(config.state_dir.as_deref()),
+            notices,
         })
     }
 
-    /// A login whose issuer and client id default to the `[login]` table of
-    /// `.oxabl/cache.toml`. Without a client id there, the server's `login-config` supplies
-    /// one when it names the same issuer, and else the client id is `oxabl-cache:<tenant>`.
-    /// The issuer never comes from the server: the committed file is the root of trust.
+    /// A device login whose issuer and client id default to the `[login]` table of
+    /// `.oxabl/cache.toml`. The client id is `client_id`, else the file's
+    /// `device_client_id`, else its `client_id`, else the device client the server's
+    /// `login-config` names for the same issuer, else `oxabl-cache:<tenant>`. The issuer never
+    /// comes from the server: the committed file is the root of trust. The client secret is
+    /// the one `login-config` hands out for the same issuer and client id, if any.
     pub async fn for_repo(
         config: &Config,
         issuer: Option<&str>,
         client_id: Option<&str>,
     ) -> Result<Self, LoginError> {
-        let (issuer, client_id) = sign_in_target(config, issuer, client_id).await?;
-        Self::new(config, &issuer, &client_id)
+        let target = target::resolve(config, SignInFlow::Device, issuer, client_id).await?;
+        Self::build(
+            config,
+            target.issuer,
+            &target.client_id,
+            target.secret,
+            target.notices,
+        )
+    }
+
+    /// The client id this login signs in as.
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
+    /// What the server says about this sign-in that the person should know.
+    pub fn notices(&self) -> &[SignInNotice] {
+        &self.notices
     }
 
     /// Asks the issuer for a device code to show the person.
@@ -98,7 +134,9 @@ impl DeviceLogin {
 
     /// Waits for the approval, exchanges the ID token and stores the session.
     pub async fn finish(&self, challenge: &Challenge) -> Result<LoginSession, LoginError> {
-        let id_token = device::await_id_token(&self.http, challenge, &self.client_id).await?;
+        let id_token =
+            device::await_id_token(&self.http, challenge, &self.client_id, self.secret.as_ref())
+                .await?;
         self.audiences
             .check(&id_token)
             .map_err(LoginError::IdToken)?;
@@ -114,45 +152,6 @@ impl DeviceLogin {
             expires_at: opened.expires_at,
         })
     }
-}
-
-/// The issuer and client id a sign-in uses: the arguments, else the `[login]` table of
-/// `.oxabl/cache.toml`; the client id then the one `login-config` names for that same issuer,
-/// else `oxabl-cache:<tenant>`.
-async fn sign_in_target(
-    config: &Config,
-    issuer: Option<&str>,
-    client_id: Option<&str>,
-) -> Result<(String, String), LoginError> {
-    let pinned = config.pins.login.as_ref();
-    let issuer = match (issuer, pinned) {
-        (Some(issuer), _) => issuer.to_owned(),
-        (None, Some(login)) => login.issuer.as_str().trim_end_matches('/').to_owned(),
-        (None, None) => {
-            return Err(LoginError::Config(crate::config::ConfigError::Invalid(
-                "no issuer: pass --issuer or add [login] issuer to .oxabl/cache.toml",
-            )));
-        }
-    };
-    let known = client_id
-        .map(str::to_owned)
-        .or_else(|| pinned.and_then(|login| login.client_id.clone()));
-    if let Some(client_id) = known {
-        return Ok((issuer, client_id));
-    }
-    let hint = fetch_with_roots(config).await;
-    let client_id = hint
-        .filter(|server| {
-            server.is_for(&issuer) && oxabl_cache_crypto::vault::client_id_valid(&server.client_id)
-        })
-        .map_or_else(|| audience(&config.pins.tenant), |server| server.client_id);
-    Ok((issuer, client_id))
-}
-
-async fn fetch_with_roots(config: &Config) -> Option<ServerLogin> {
-    let roots = roots::load(config.ca_file.as_deref()).ok()?;
-    let http = http_client(1, &roots).ok()?;
-    fetch_server_login(&http, config.server.as_str(), &config.pins.tenant).await
 }
 
 /// A join request the server filed, and the session the same sign-in opened.
@@ -171,16 +170,30 @@ struct Filed {
 
 /// Signs the person in through their browser with a `nonce` that binds `descriptor` (the
 /// device's public member descriptor) to this cache, stores the session the sign-in opens,
-/// and files a join request for the device. `open` shows the person the sign-in page.
+/// and files a join request for the device. The client id is the loopback flow's, chosen as
+/// [`DeviceLogin::for_repo`] chooses the device flow's, with `loopback_client_id` as the
+/// file's key. `notify` hears the notices before the sign-in starts; `open` shows the person
+/// the sign-in page.
 pub async fn join(
     config: &Config,
     descriptor: &str,
     issuer: Option<&str>,
     client_id: Option<&str>,
+    notify: &dyn Fn(&SignInNotice),
     open: &dyn Fn(&str),
 ) -> Result<JoinFiled, LoginError> {
-    let (issuer, client_id) = sign_in_target(config, issuer, client_id).await?;
-    let login = DeviceLogin::new(config, &issuer, &client_id)?;
+    let target = target::resolve(config, SignInFlow::Loopback, issuer, client_id).await?;
+    for notice in &target.notices {
+        notify(notice);
+    }
+    let client_id = target.client_id.clone();
+    let login = DeviceLogin::build(
+        config,
+        target.issuer,
+        &target.client_id,
+        target.secret,
+        target.notices,
+    )?;
     let endpoints = discovery::discover(&login.http, &login.issuer).await?;
     let nonce = crate::owner::join_nonce(&config.pins.cache, descriptor);
     let id_token = browser::sign_in(
@@ -189,6 +202,7 @@ pub async fn join(
             authorization: &endpoints.authorization?,
             token: &endpoints.token,
             client_id: &client_id,
+            secret: login.secret.as_ref(),
             nonce: &nonce,
         },
         open,

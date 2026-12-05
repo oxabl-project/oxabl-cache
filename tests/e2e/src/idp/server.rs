@@ -2,6 +2,7 @@
 //! key rotation and redirects, plus a decoy that only counts connections.
 
 use super::ca::TestCa;
+use super::clients::{Client, ClientGrants, ClientRequest, Person};
 use super::code::{CodeGrant, CodeLogin};
 use super::device::{Device, DeviceGrant};
 use super::keys::SigningKey;
@@ -34,6 +35,7 @@ struct IssuerState {
     stall_jwks: bool,
     device: Option<DeviceGrant>,
     code: Option<CodeGrant>,
+    clients: Option<ClientGrants>,
     claimed_issuer: Option<String>,
 }
 
@@ -86,12 +88,37 @@ fn route(state: &State, host: &str, method: &str, path: &str, body: &str) -> Ans
                     json!(format!("https://{host}{prefix}/device"));
                 document["token_endpoint"] = json!(format!("https://{host}{prefix}/token"));
             }
-            if issuer.code.is_some() {
+            if issuer.code.is_some() || issuer.clients.is_some() {
                 document["authorization_endpoint"] =
                     json!(format!("https://{host}{prefix}/authorize"));
                 document["token_endpoint"] = json!(format!("https://{host}{prefix}/token"));
             }
+            if issuer.clients.is_some() {
+                document["device_authorization_endpoint"] =
+                    json!(format!("https://{host}{prefix}/device"));
+            }
             return Answer::Bytes(respond("200 OK", "", &document.to_string()));
+        }
+        if let Some(grants) = issuer.clients.as_mut() {
+            let base = format!("https://{host}{prefix}");
+            if let ("GET", Some(query)) =
+                (method, path.strip_prefix(&format!("{prefix}/authorize?")))
+            {
+                return Answer::Bytes(match grants.authorize(query) {
+                    Some(location) => {
+                        respond("302 Found", &format!("Location: {location}\r\n"), "")
+                    }
+                    None => respond("400 Bad Request", "", "{}"),
+                });
+            }
+            let answer = match method {
+                "POST" if path == format!("{prefix}/device") => Some(grants.device(&base, body)),
+                "POST" if path == format!("{prefix}/token") => Some(grants.token(&base, body)),
+                _ => None,
+            };
+            if let Some((status, document)) = answer {
+                return Answer::Bytes(respond(status, "", &document.to_string()));
+            }
         }
         if let (Some(grant), "GET", Some(query)) = (
             issuer.code.as_mut(),
@@ -270,6 +297,23 @@ impl Idp {
     pub fn code(&self, prefix: &str, login: CodeLogin) {
         let mut issuers = self.state.issuers.lock().expect("issuers");
         issuers.entry(prefix.to_owned()).or_default().code = Some(CodeGrant::new(login));
+    }
+
+    /// Makes the issuer at `prefix` serve both grants for `clients`, signing `person` in.
+    pub fn clients(&self, prefix: &str, person: Person, clients: Vec<Client>) {
+        let mut issuers = self.state.issuers.lock().expect("issuers");
+        issuers.entry(prefix.to_owned()).or_default().clients =
+            Some(ClientGrants::new(person, clients));
+    }
+
+    /// The requests the clients of the issuer at `prefix` made, in order.
+    pub fn client_requests(&self, prefix: &str) -> Vec<ClientRequest> {
+        let issuers = self.state.issuers.lock().expect("issuers");
+        issuers
+            .get(prefix)
+            .and_then(|issuer| issuer.clients.as_ref())
+            .map(|grants| grants.requests.clone())
+            .unwrap_or_default()
     }
 
     /// The query strings of the authorization requests the issuer at `prefix` received.

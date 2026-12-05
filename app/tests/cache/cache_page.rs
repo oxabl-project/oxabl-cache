@@ -325,9 +325,13 @@ async fn the_cache_toml_carries_a_client_id_that_is_not_the_default(app: Applica
     let mut rest = tenant_answers();
     for recorded in &mut rest {
         if recorded.path.starts_with("/v1/auth/login-config") {
-            *recorded = recorded
-                .clone()
-                .with_body(|body| body["client_id"] = serde_json::json!("0b5a1e9c-guid-client"));
+            // A sign-in with no flow ids: the server resolves every flow to its client id.
+            *recorded = recorded.clone().with_body(|body| {
+                body["client_id"] = serde_json::json!("0b5a1e9c-guid-client");
+                for flow in ["browser", "device", "loopback"] {
+                    body["clients"][flow]["client_id"] = serde_json::json!("0b5a1e9c-guid-client");
+                }
+            });
         }
     }
     let _http = serving(me_as(true, false), rest);
@@ -502,4 +506,51 @@ async fn no_id_token_reaches_the_page(app: Application) {
         .assert_dont_see("recorded.id-token.placeholder")
         .assert_dont_see("id_token")
         .assert_dont_see(TOKEN);
+}
+
+#[laravel::test]
+async fn an_owner_vault_pins_the_loopback_client_id_and_the_file_names_each_flows_own_id(app: Application) {
+    let flows = Recorded::load("login_config_flows.200").body.expect("a body");
+    let secret = flows["clients"]["device"]["client_secret"]
+        .as_str()
+        .expect("the recording holds the device client's secret")
+        .to_owned();
+    let (browser, device, loopback) = (
+        flows["client_id"].as_str().expect("an id").to_owned(),
+        flows["clients"]["device"]["client_id"]
+            .as_str()
+            .expect("an id")
+            .to_owned(),
+        flows["clients"]["loopback"]["client_id"]
+            .as_str()
+            .expect("an id")
+            .to_owned(),
+    );
+    let mut rest = tenant_answers();
+    rest.extend(owner_answers());
+    for recorded in &mut rest {
+        if recorded.path.starts_with("/v1/auth/login-config") {
+            *recorded = recorded.clone().with_body(|body| {
+                body["client_id"] = flows["client_id"].clone();
+                body["clients"] = flows["clients"].clone();
+            });
+        }
+    }
+    let _http = serving(me_as(true, true), rest);
+
+    let page = app.get(address()).with_session(member_session(TOKEN)).await;
+
+    page.assert_ok()
+        .assert_inertia()
+        .equals(
+            "sign_in.value",
+            serde_json::json!({"issuer": context().issuer, "client_id": loopback}),
+        )
+        .satisfies("cache_toml.value.text", |text: String| {
+            text.ends_with(&format!(
+                "client_id = \"{browser}\"\ndevice_client_id = \"{device}\"\nloopback_client_id = \"{loopback}\"\n"
+            ))
+        });
+    assert!(secret.len() >= 20);
+    page.assert_dont_see(&secret);
 }

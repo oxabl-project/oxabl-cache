@@ -32,6 +32,27 @@ fn now() -> i64 {
     laravel::now().timestamp().as_second()
 }
 
+/// The device and loopback flows' own client ids the owner named with the pair, each `None` when
+/// the flow uses `client_id`. They hold no secret: the confirm step takes the secrets and keeps them
+/// nowhere.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlowIds {
+    pub device: Option<String>,
+    pub loopback: Option<String>,
+}
+
+impl FlowIds {
+    /// The flow ids that differ from `client_id`; the server stores the same id as no own id.
+    pub fn new(client_id: &str, device: Option<&str>, loopback: Option<&str>) -> Self {
+        let own = |id: Option<&str>| id.filter(|id| !id.is_empty() && *id != client_id).map(str::to_owned);
+
+        Self {
+            device: own(device),
+            loopback: own(loopback),
+        }
+    }
+}
+
 /// The wizard's test sign-in in progress.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WizardPending {
@@ -39,6 +60,8 @@ pub struct WizardPending {
     pub user_id: i64,
     pub issuer: String,
     pub client_id: String,
+    #[serde(default)]
+    pub flows: FlowIds,
     pub state: String,
     pub nonce: String,
     /// The origin of the token endpoint the browser read in the issuer's discovery document;
@@ -49,12 +72,13 @@ pub struct WizardPending {
 }
 
 impl WizardPending {
-    pub fn new(organization: &str, user_id: i64, issuer: String, client_id: String) -> Self {
+    pub fn new(organization: &str, user_id: i64, issuer: String, client_id: String, flows: FlowIds) -> Self {
         Self {
             organization: organization.to_owned(),
             user_id,
             issuer,
             client_id,
+            flows,
             state: laravel::str::random(crate::http::handlers::sign_in::RANDOM_CHARS),
             nonce: laravel::str::random(crate::http::handlers::sign_in::RANDOM_CHARS),
             token_endpoint_origin: None,
@@ -103,6 +127,8 @@ pub struct WizardProof {
     pub user_id: i64,
     pub issuer: String,
     pub client_id: String,
+    #[serde(default)]
+    pub flows: FlowIds,
     pub id_token: String,
     pub identity: Identity,
     /// The server asked for a required claim, though the app did not know the issuer as shared.
@@ -119,6 +145,7 @@ impl std::fmt::Debug for WizardProof {
             .field("organization", &self.organization)
             .field("issuer", &self.issuer)
             .field("client_id", &self.client_id)
+            .field("flows", &self.flows)
             .field("identity", &self.identity)
             .finish_non_exhaustive()
     }

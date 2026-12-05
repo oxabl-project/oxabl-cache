@@ -13,6 +13,7 @@ mod dispute;
 mod events;
 mod exchange;
 mod first_admin;
+mod flow_clients;
 mod join;
 mod logs;
 mod policies;

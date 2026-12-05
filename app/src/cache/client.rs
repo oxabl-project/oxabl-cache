@@ -10,10 +10,10 @@ use serde_json::json;
 use super::error::{Error, Refusal};
 use super::ids::{CacheId, JoinRequestId, OwnerKey, SessionToken, TenantId};
 use super::owner::{JoinBatch, JoinDecision, ROSTER_BYTES_MAX, Roster, StoredVault, VaultWritten, etag_version};
-use super::protocol::{CacheInfo, LoginConfig, Me, NewSession};
+use super::protocol::{CacheInfo, Flow, LoginConfig, Me, NewSession};
 use super::tenant::{
-    AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, NewSignIn, PrincipalGrant, SavedPolicy, SignInIssuer,
-    User, WorkloadPolicy,
+    AccessPolicy, AdminCache, ApiToken, FlowSet, Issuer, NewAccessPolicy, NewFlowClient, NewSignIn, PrincipalGrant,
+    SavedPolicy, SignInIssuer, User, WorkloadPolicy,
 };
 use crate::config::mode::{OperatorToken, ServerUrl};
 
@@ -163,6 +163,42 @@ impl CacheClient {
     pub async fn clear_sign_in(&self, token: &SessionToken) -> Result<(), Error> {
         self.empty(self.request(Method::DELETE, "/v1/tenant/sign-in", Some(token)))
             .await
+    }
+
+    /// Names the device or loopback flow's own client id without a proof: it waits for the naming
+    /// admin's first sign-in with it (202), or the server takes it at once (204) when the tenant
+    /// holds it already or only the secret changed. 409 `audience_held` when another tenant holds
+    /// or reserved it.
+    pub async fn set_flow_client(
+        &self,
+        token: &SessionToken,
+        flow: Flow,
+        client: &NewFlowClient,
+    ) -> Result<FlowSet, Error> {
+        #[derive(serde::Deserialize)]
+        struct Pending {
+            pending_until: u64,
+        }
+
+        let path = format!("/v1/tenant/sign-in/clients/{}", flow.as_str());
+        let request = self.request(Method::PUT, &path, Some(token)).json(client);
+        let answer = self.send(request, self.limits.response_bytes).await?;
+        if answer.status != 202 {
+            return Ok(FlowSet::Done);
+        }
+        let pending: Pending = decode_json(&answer.body)?;
+
+        Ok(FlowSet::Pending {
+            pending_until: pending.pending_until,
+        })
+    }
+
+    /// Clears the flow's own client id: the flow uses the sign-in's again, and the server keeps the
+    /// id reserved for the tenant for 14 days.
+    pub async fn clear_flow_client(&self, token: &SessionToken, flow: Flow) -> Result<(), Error> {
+        let path = format!("/v1/tenant/sign-in/clients/{}", flow.as_str());
+
+        self.empty(self.request(Method::DELETE, &path, Some(token))).await
     }
 
     pub async fn access_policies(&self, token: &SessionToken) -> Result<Vec<AccessPolicy>, Error> {

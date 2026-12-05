@@ -1,6 +1,6 @@
 //! Exchanging a verified identity token for a session.
 
-use crate::domain::oidc::{AccessPolicy, WorkloadPolicy};
+use crate::domain::oidc::{AccessPolicy, Issuer, WorkloadPolicy};
 use crate::domain::scope::{Grant, Scope, ScopeSet};
 use crate::domain::tenant::TenantStatus;
 use crate::engine::Engine;
@@ -36,14 +36,36 @@ where
 {
     /// Verifies an identity token for a tenant and opens a session: a workload
     /// session when trust policies match, a user session when the token's issuer and
-    /// subject name a registered user. A token without its issuer's required claim, and
-    /// anything else, is `Unauthenticated`.
+    /// subject name a registered user. A token for a pending flow client id first completes
+    /// it, when it proves it (`complete_flow_client`). A token without its issuer's
+    /// required claim, and anything else, is `Unauthenticated`; a token for a pending flow
+    /// client id that completes nothing may be `Forbidden`, which callers answer alike.
     pub async fn exchange_identity<V: IdentityVerifier>(
         &self,
         verifier: &V,
         tenant: TenantId,
         id_token: &str,
     ) -> Result<Exchanged> {
+        let issuers = self.exchange_issuers(tenant).await?;
+        let identity = match verifier.verify(&issuers, id_token).await {
+            Err(Error::Unauthenticated) => {
+                if !self
+                    .complete_flow_client(verifier, tenant, id_token)
+                    .await?
+                {
+                    return Err(Error::Unauthenticated);
+                }
+                let issuers = self.exchange_issuers(tenant).await?;
+                let identity = verifier.verify(&issuers, id_token).await?;
+                return self.open_exchanged(tenant, issuers, identity).await;
+            }
+            other => other?,
+        };
+        self.open_exchanged(tenant, issuers, identity).await
+    }
+
+    /// The issuers of an active tenant; `Unauthenticated` when it has none or is unknown.
+    async fn exchange_issuers(&self, tenant: TenantId) -> Result<Vec<Issuer>> {
         let (status, issuers) = self
             .meta
             .read(move |tx| {
@@ -60,7 +82,16 @@ where
         if issuers.is_empty() {
             return Err(Error::Unauthenticated);
         }
-        let identity = verifier.verify(&issuers, id_token).await?;
+        Ok(issuers)
+    }
+
+    /// Opens the session a verified identity earns.
+    async fn open_exchanged(
+        &self,
+        tenant: TenantId,
+        issuers: Vec<Issuer>,
+        identity: VerifiedIdentity,
+    ) -> Result<Exchanged> {
         let issuer = issuers
             .iter()
             .find(|issuer| issuer.url == identity.issuer)

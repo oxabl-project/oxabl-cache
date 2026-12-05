@@ -48,6 +48,8 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_errors(|errors, _| {
             errors.dont_report::<SignInRequired>().dont_report::<SessionRefused>();
+            // A flow client's secret goes to the cache server only: never old input in the session.
+            errors.dont_flash(crate::http::handlers::sign_in_clients::SECRET_FIELDS);
             errors.render(|error: &SignInRequired, request, _status| Some(error.render(request)));
             errors.render(|_: &SessionRefused, request, _status| Some(drop_refused_session(request).render(request)));
             errors.render(|error: &cache::Error, request, _status| render_cache_error(error, request));

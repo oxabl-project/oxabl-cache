@@ -171,6 +171,11 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
                 .put(tenant::sign_in::put_sign_in::<B>)
                 .delete(tenant::sign_in::delete_sign_in::<B>),
         )
+        .route(
+            "/v1/tenant/sign-in/clients/{flow}",
+            put(tenant::sign_in::put_flow_client::<B>)
+                .delete(tenant::sign_in::delete_flow_client::<B>),
+        )
         .route("/v1/tenant/usage", get(tenant::usage::get::<B>));
     if let Some(public) = &app.public_admin {
         routes = routes.merge(admin_routes::<B>());

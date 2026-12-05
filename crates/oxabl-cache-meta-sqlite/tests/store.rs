@@ -2,7 +2,7 @@
 
 use oxabl_cache_core::Error;
 use oxabl_cache_core::domain::cache::Cache;
-use oxabl_cache_core::domain::oidc::{ClaimCondition, SignIn};
+use oxabl_cache_core::domain::oidc::{ClaimCondition, ClientSecret, FlowClient, FlowState, SignIn};
 use oxabl_cache_core::domain::pack::{Pack, PackState};
 use oxabl_cache_core::domain::segment::{Segment, SegmentKind};
 use oxabl_cache_core::domain::tenant::{Tenant, TenantStatus};
@@ -287,10 +287,7 @@ async fn an_upgrade_stores_the_default_audience_of_every_issuer_and_sign_in() {
     );
     assert_eq!(
         sign_in,
-        Some(SignIn {
-            issuer: issuer.to_owned(),
-            client_id: default
-        }),
+        Some(SignIn::new(issuer.to_owned(), default)),
         "the sign-in's client id is the audience it required before"
     );
 }
@@ -426,4 +423,146 @@ async fn an_upgrade_leaves_every_issuer_without_a_required_claim_and_one_round_t
         .await
         .expect("clear");
     assert_eq!(cleared.expect("issuer").required_claim, None);
+}
+
+/// The schema of the release before flow client ids.
+const BEFORE_SIGN_IN_CLIENTS: [&str; 5] = [
+    include_str!("../schema/0008_audiences.sql"),
+    include_str!("../schema/0009_operator_scopes.sql"),
+    include_str!("../schema/0010_admin_invites.sql"),
+    include_str!("../schema/0011_event_outbox.sql"),
+    include_str!("../schema/0012_webhooks.sql"),
+];
+
+#[tokio::test]
+async fn a_version_12_sign_in_upgrades_unchanged_and_its_flow_clients_round_trip() {
+    let dir = Scratch::new();
+    let raw = rusqlite::Connection::open(dir.db()).expect("raw");
+    raw.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+    )
+    .expect("migrations table");
+    for (index, sql) in BEFORE_AUDIENCES
+        .iter()
+        .chain(BEFORE_SIGN_IN_CLIENTS.iter())
+        .enumerate()
+    {
+        raw.execute_batch(sql).expect("old schema");
+        raw.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
+            [index as i64 + 1],
+        )
+        .expect("old version");
+    }
+    let tenant = TenantId::random();
+    let issuer = "https://sso.example.com/realms/dev";
+    let id = tenant.as_bytes().as_slice();
+    let default = format!("oxabl-cache:{tenant}");
+    raw.execute(
+        "INSERT INTO tenants (tenant_id, name, status, rate, burst, created_at)
+         VALUES (?1, 'acme', 0, 50, 200, 1)",
+        [id],
+    )
+    .expect("tenant");
+    raw.execute(
+        "INSERT INTO oidc_issuers (tenant_id, issuer, shape, created_at) VALUES (?1, ?2, 2, 1)",
+        rusqlite::params![id, issuer],
+    )
+    .expect("issuer");
+    for audience in [default.as_str(), "0oa-dashboard"] {
+        raw.execute(
+            "INSERT INTO oidc_audiences (tenant_id, issuer, audience) VALUES (?1, ?2, ?3)",
+            rusqlite::params![id, issuer, audience],
+        )
+        .expect("audience");
+    }
+    raw.execute(
+        "INSERT INTO tenant_sign_in (tenant_id, issuer, client_id) VALUES (?1, ?2, '0oa-dashboard')",
+        rusqlite::params![id, issuer],
+    )
+    .expect("sign-in");
+    drop(raw);
+
+    let store = SqliteStore::open(&dir.db()).expect("upgrade");
+    let (found, sign_in) = store
+        .read(move |tx| Ok((tx.issuer(&tenant, issuer)?, tx.sign_in(&tenant)?)))
+        .await
+        .expect("read");
+    assert_eq!(
+        sign_in,
+        Some(SignIn::new(issuer.to_owned(), "0oa-dashboard".to_owned())),
+        "the sign-in is the same, and every flow uses its client id"
+    );
+    assert_eq!(
+        found.expect("the issuer survives").audiences,
+        vec!["0oa-dashboard".to_owned(), default],
+        "the issuer accepts the same audiences, so the same tokens sign in"
+    );
+
+    let secret = "fake-device-client-secret-for-tests";
+    let mut wanted = SignIn::new(issuer.to_owned(), "0oa-dashboard".to_owned());
+    wanted.device = Some(FlowClient {
+        client_id: "0oa-cli".to_owned(),
+        secret: Some(ClientSecret::new(secret.to_owned())),
+        state: FlowState::Pending {
+            subject: "admin-person".to_owned(),
+            until: 86_401,
+        },
+        set_at: 1,
+    });
+    wanted.loopback = Some(FlowClient {
+        client_id: "0oa-desktop".to_owned(),
+        secret: None,
+        state: FlowState::Held {
+            subject: "admin-person".to_owned(),
+        },
+        set_at: 2,
+    });
+    assert!(
+        !format!("{wanted:?}").contains(secret),
+        "Debug output never holds a client secret"
+    );
+    let stored = wanted.clone();
+    let read = store
+        .transact(move |tx| {
+            tx.set_sign_in(&tenant, Some(&stored))?;
+            tx.sign_in(&tenant)
+        })
+        .await
+        .expect("set");
+    assert_eq!(read.as_ref(), Some(&wanted), "both flows round-trip");
+
+    let mut fewer = wanted.clone();
+    fewer.device = None;
+    fewer.loopback.as_mut().expect("loopback").state = FlowState::Active;
+    let stored = fewer.clone();
+    let read = store
+        .transact(move |tx| {
+            tx.set_sign_in(&tenant, Some(&stored))?;
+            tx.sign_in(&tenant)
+        })
+        .await
+        .expect("replace");
+    assert_eq!(
+        read,
+        Some(fewer),
+        "the stored flows become exactly the given ones"
+    );
+
+    let gone = store
+        .transact(move |tx| {
+            tx.delete_issuer(&tenant, issuer)?;
+            tx.sign_in(&tenant)
+        })
+        .await
+        .expect("delete the issuer");
+    assert_eq!(gone, None);
+    let rows: i64 = rusqlite::Connection::open(dir.db())
+        .expect("raw")
+        .query_row("SELECT count(*) FROM sign_in_clients", [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(
+        rows, 0,
+        "deleting the sign-in issuer deletes its flow clients"
+    );
 }

@@ -49,7 +49,7 @@ fn new_paths() -> Vec<String> {
 
 /// The member's cache pages, at the root self-hosted and under an organization in the hosted
 /// service.
-const MEMBER_PATHS: [&str; 15] = [
+const MEMBER_PATHS: [&str; 16] = [
     "/sign-in",
     "/sign-in/start",
     "/sign-in/callback",
@@ -65,6 +65,7 @@ const MEMBER_PATHS: [&str; 15] = [
     "/settings/sign-in/proof",
     "/settings/sign-in/proof/token",
     "/settings/sign-in/access-policies/a-policy",
+    "/settings/sign-in/clients/device",
 ];
 
 #[laravel::test(app = self_hosted)]

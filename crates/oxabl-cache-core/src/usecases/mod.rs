@@ -18,6 +18,7 @@ mod entry_removal;
 mod event_outbox;
 mod event_thresholds;
 mod events;
+mod flow_client_proof;
 mod gc_compaction;
 mod gc_eviction;
 mod gc_leadership;
@@ -78,6 +79,7 @@ pub use cache_create::CacheSpec;
 pub use cache_info::{CacheInfo, Limits};
 pub use dictionary_get::LocatedDictionary;
 pub use entry_removal::Removal;
+pub use flow_client_proof::{HELD_ELSEWHERE, OTHER_SUBJECT};
 pub use gc_compaction::CompactionReport;
 pub use gc_mark::MarkReport;
 pub use join::{JOIN_KEEP_SECS, JOIN_NONCE_DOMAIN, JOIN_PAGE, MAX_PENDING_JOINS, join_nonce};
@@ -95,7 +97,10 @@ pub use pack_verify::VerifyOutcome;
 pub use purge::PurgeScope;
 pub use report::ReportOutcome;
 pub use required_claim::{RequiredClaim, RequiredClaimChange};
-pub use sign_in::{SignInConfig, SignInSpec};
+pub use sign_in::{
+    FlowClientSpec, FlowConfig, FlowOutcome, NamedClient, NamedClients, SecretChange, SignInConfig,
+    SignInSpec,
+};
 pub use sign_in_proof::MAX_PROOF_AGE_SECS;
 pub use tenant_bootstrap::AdminProof;
 pub use tenant_create::TenantSpec;

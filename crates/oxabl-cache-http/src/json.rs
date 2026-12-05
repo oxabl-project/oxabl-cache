@@ -5,9 +5,9 @@ use crate::error::ApiError;
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
-use oxabl_cache_core::domain::oidc::Issuer;
+use oxabl_cache_core::domain::oidc::{ClientSecret, Issuer};
 use oxabl_cache_core::domain::scope::{Scope, ScopeSet};
-use oxabl_cache_core::usecases::{RequiredClaim, RequiredClaimChange};
+use oxabl_cache_core::usecases::{NamedClient, NamedClients, RequiredClaim, RequiredClaimChange};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -79,6 +79,40 @@ impl From<RequiredClaimBody> for RequiredClaim {
         Self {
             claim: body.claim,
             value: body.value,
+        }
+    }
+}
+
+/// `clients` in a request body: the device and loopback flows' client ids, each with an
+/// optional secret.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NamedClientsBody {
+    device: Option<NamedClientBody>,
+    loopback: Option<NamedClientBody>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedClientBody {
+    client_id: String,
+    client_secret: Option<String>,
+}
+
+impl From<NamedClientBody> for NamedClient {
+    fn from(body: NamedClientBody) -> Self {
+        Self {
+            client_id: body.client_id,
+            secret: body.client_secret.map(ClientSecret::new),
+        }
+    }
+}
+
+impl From<NamedClientsBody> for NamedClients {
+    fn from(body: NamedClientsBody) -> Self {
+        Self {
+            device: body.device.map(Into::into),
+            loopback: body.loopback.map(Into::into),
         }
     }
 }
