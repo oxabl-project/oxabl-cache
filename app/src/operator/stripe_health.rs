@@ -257,10 +257,18 @@ pub fn portal_checks(portal: &Result<Option<PortalConfiguration>, StripeError>, 
         State::Ok,
         "The customer portal allows plan changes.",
     )];
+    let Some(offered) = &portal.prices else {
+        checks.push(Check::new(
+            "portal_prices",
+            State::Unknown,
+            "Stripe did not return the portal's products, so the prices it offers are not known.",
+        ));
+        return checks;
+    };
     let missing: Vec<&str> = prices
         .iter()
         .copied()
-        .filter(|price| !portal.prices.iter().any(|offered| offered == price))
+        .filter(|price| !offered.iter().any(|offered| offered == price))
         .collect();
     checks.push(match missing.is_empty() {
         true => Check::new("portal_prices", State::Ok, "The portal offers every paid plan's price."),

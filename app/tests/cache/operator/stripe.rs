@@ -54,16 +54,42 @@ fn json_response(status: u16, body: &Value) -> client::FakeResponse {
 /// Stripe's refusal of a restricted key without the permission; its message names the key, as
 /// Stripe's does, and the app must not repeat it.
 fn no_permission() -> client::FakeResponse {
-    json_response(
+    let (status, body) = no_permission_answer();
+    json_response(status, &body)
+}
+
+fn no_permission_answer() -> (u16, Value) {
+    (
         403,
-        &json!({"error": {"type": "invalid_request_error",
+        json!({"error": {"type": "invalid_request_error",
             "message": format!("The provided key '{STRIPE_KEY}' does not have the required permissions for this endpoint.")}}),
     )
 }
 
+/// Whether the request asks Stripe to expand the portal's products.
+fn expands_products(request: &Request) -> bool {
+    let url = request.url().replace("%5B", "[").replace("%5D", "]");
+    url.contains("expand[]=data.features.subscription_update.products")
+}
+
+/// The portal's answer as Stripe gives it: a configuration's `products` are in it only when the
+/// request expands them.
+fn portal_answer(status: u16, body: &Value, request: &Request) -> client::FakeResponse {
+    let mut body = body.clone();
+    if !expands_products(request) {
+        for configuration in body["data"].as_array_mut().into_iter().flatten() {
+            if let Some(update) = configuration["features"]["subscription_update"].as_object_mut() {
+                update.remove("products");
+            }
+        }
+    }
+    json_response(status, &body)
+}
+
 /// The cache server's health, and Stripe: the endpoints (with the account's `default` version on
-/// a request that names none) and the portal's configuration.
-fn world(endpoints: client::FakeResponse, portal: client::FakeResponse, default: &'static str) -> HttpFake {
+/// a request that names none) and the portal's configuration (with its products on a request that
+/// expands them).
+fn world(endpoints: client::FakeResponse, portal: (u16, Value), default: &'static str) -> HttpFake {
     let listed = endpoints.clone();
     let stripe_endpoints = move |request: &Request| -> FakeHandler {
         match request.header("stripe-version") {
@@ -71,20 +97,22 @@ fn world(endpoints: client::FakeResponse, portal: client::FakeResponse, default:
             None => listed.clone().header("stripe-version", default).into(),
         }
     };
+    let (status, portal) = portal;
+    let stripe_portal = move |request: &Request| -> FakeHandler { portal_answer(status, &portal, request).into() };
     client::fake()
         .with(
             &format!("{SERVER}/admin/v1/health"),
             Recorded::load("health.200").response(),
         )
         .with(&format!("{STRIPE}/v1/webhook_endpoints*"), stripe_endpoints)
-        .with(&format!("{STRIPE}/v1/billing_portal/configurations*"), portal)
+        .with(&format!("{STRIPE}/v1/billing_portal/configurations*"), stripe_portal)
         .prevent_stray_requests()
 }
 
-fn good_portal() -> client::FakeResponse {
-    json_response(
+fn good_portal() -> (u16, Value) {
+    (
         200,
-        &list(vec![portal(true, &["price_small", "price_team", "price_business"])]),
+        list(vec![portal(true, &["price_small", "price_team", "price_business"])]),
     )
 }
 
@@ -241,7 +269,7 @@ async fn an_endpoint_at_another_address_is_a_problem_that_names_it(app: Applicat
 #[laravel::test(app = billed_console)]
 async fn a_key_without_a_read_permission_names_it_and_the_page_still_works(app: Application) {
     let (logs, _guard) = Logs::capture();
-    let _http = world(no_permission(), no_permission(), PINNED);
+    let _http = world(no_permission(), no_permission_answer(), PINNED);
 
     let (found, text) = checks(&app).await;
 
@@ -263,7 +291,7 @@ async fn a_key_without_a_read_permission_names_it_and_the_page_still_works(app: 
 async fn a_portal_without_plan_changes_is_a_problem(app: Application) {
     let _http = world(
         json_response(200, &list(vec![endpoint(HOOK, Some(PINNED), &SIX)])),
-        json_response(200, &list(vec![portal(false, &[])])),
+        (200, list(vec![portal(false, &[])])),
         PINNED,
     );
     let (found, _) = checks(&app).await;
@@ -275,7 +303,7 @@ async fn a_portal_without_plan_changes_is_a_problem(app: Application) {
 async fn a_portal_without_a_plans_price_is_a_problem(app: Application) {
     let _http = world(
         json_response(200, &list(vec![endpoint(HOOK, Some(PINNED), &SIX)])),
-        json_response(200, &list(vec![portal(true, &["price_small"])])),
+        (200, list(vec![portal(true, &["price_small"])])),
         PINNED,
     );
     let (found, _) = checks(&app).await;
@@ -286,9 +314,30 @@ async fn a_portal_without_a_plans_price_is_a_problem(app: Application) {
     );
 }
 
+#[laravel::test(app = billed_console)]
+async fn a_portal_whose_products_stripe_leaves_out_is_unknown_not_empty(app: Application) {
+    let mut configuration = portal(true, &[]);
+    configuration["features"]["subscription_update"]
+        .as_object_mut()
+        .expect("subscription_update")
+        .remove("products");
+    let _http = world(
+        json_response(200, &list(vec![endpoint(HOOK, Some(PINNED), &SIX)])),
+        (200, list(vec![configuration])),
+        PINNED,
+    );
+    let (found, _) = checks(&app).await;
+    assert_eq!(found["portal"]["state"], "ok");
+    assert_eq!(found["portal_prices"]["state"], "unknown", "{}", found["portal_prices"]);
+    assert_eq!(
+        found["portal_prices"]["message"],
+        "Stripe did not return the portal's products, so the prices it offers are not known."
+    );
+}
+
 #[laravel::test(app = hosted_console)]
 async fn without_billing_the_panel_reads_nothing_at_stripe(app: Application) {
-    let http = world(no_permission(), no_permission(), PINNED);
+    let http = world(no_permission(), no_permission_answer(), PINNED);
     let user = operator("op@example.test").await;
 
     app.get("/console/health")
