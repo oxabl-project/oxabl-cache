@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-format-v0.3.0...oxabl-cache-format-v0.4.0) (2026-12-05)
+
+
+### Features
+
+* **oidc:** accept an ID token with several audiences when azp names the client ([4fd091a](https://github.com/oxabl-project/oxabl-cache/commit/4fd091a7ef4f929041a753dc45bcedd9b4cdd8d4))
+* several client ids per tenant sign-in, for any OpenID Connect provider ([3d5178f](https://github.com/oxabl-project/oxabl-cache/commit/3d5178f81b073607ac91a6eacc6a50c68b0a6308))
+
 ## [0.3.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-format-v0.2.0...oxabl-cache-format-v0.3.0) (2026-11-11)
 
 
