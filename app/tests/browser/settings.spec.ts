@@ -172,6 +172,10 @@ test('a tenant admin names a client for the CLI, which waits for a sign-in, and 
     const flows = page.getByRole('region', { name: 'Clients of the CLI' });
     const device = flows.getByRole('group', { name: 'CLI sign-in client (device grant)' });
     await expect(device.locator('[data-flow-state=active]')).toBeVisible();
+    await expect(flows, 'how a pending id is proven').toContainText(
+        'oxabl-cache tenant sign-in client set --flow device|loopback --client-id <id>',
+    );
+    await expect(flows).toContainText('within 24 hours proves it');
 
     await device.getByRole('textbox', { name: 'Id of the device client' }).fill(clientId);
     await device.getByLabel('Client secret, optional').fill(secret);

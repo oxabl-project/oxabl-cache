@@ -28,7 +28,10 @@ policyTest(
             'no pair for Google',
         ).toHaveCount(0);
         await page.getByLabel('Identity provider', { exact: true }).selectOption('zitadel');
-        await expect(page.locator('[data-state=zitadel-audience]')).toContainText('one audience');
+        const zitadel = page.locator('[data-provider=zitadel]');
+        await expect(zitadel).toContainText('create one application of type Native');
+        await expect(zitadel.locator('pre')).toContainText("api.v1.claims.setClaim('groups', keys);");
+        await expect(zitadel.locator('[data-state=zitadel-audience]'), 'no "not usable" notice').toHaveCount(0);
         await page.getByLabel('Identity provider', { exact: true }).selectOption('keycloak');
 
         // Step 2: a refused issuer, then the pair.

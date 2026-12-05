@@ -50,7 +50,10 @@ export default function FlowClientsPanel({ pair }: { pair: SignInPair }) {
             <p>
                 Some identity providers allow the device grant (<code>oxabl-cache login</code>) or the loopback redirect
                 (<code>oxabl-cache join</code>) only on another kind of client. Name that client here. The browser
-                cannot prove it, so it waits until your own first sign-in with it, within 24 hours.
+                cannot prove it, so a new id is pending: your first <code>oxabl-cache login</code> (device) or{' '}
+                <code>oxabl-cache join</code> (loopback) within 24 hours proves it, and only a sign-in of yours does. To
+                prove it at once, run{' '}
+                <code>oxabl-cache tenant sign-in client set --flow device|loopback --client-id &lt;id&gt;</code>.
             </p>
             {FLOWS.map(({ flow, title, command }) => (
                 <FlowClient
