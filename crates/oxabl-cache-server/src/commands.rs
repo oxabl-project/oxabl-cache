@@ -1,8 +1,10 @@
 //! The subcommands other than `serve`.
 
 use crate::cli::NewOperatorToken;
-use crate::config::{Config, Metadata, SecretSource, parse_duration};
-use crate::{keys, wiring};
+use crate::config::{
+    Config, Metadata, SecretSource, StoreConfig, Transport, parse_duration, signing_secret,
+};
+use crate::{keys, meta, tls, wiring};
 use oxabl_cache_core::domain::operator::OperatorScopes;
 use oxabl_cache_core::ids::CacheId;
 use oxabl_cache_core::ports::{MetadataStore, ObjectStore};
@@ -136,6 +138,51 @@ pub(crate) fn backup(config: &Config, to: &Path) -> Result<(), String> {
     };
     oxabl_cache_meta_sqlite::backup(path, to).map_err(|error| error.to_string())?;
     println!("{}", json!({"backup": to.display().to_string()}));
+    Ok(())
+}
+
+/// Reads the secrets `serve` reads at start and checks their form, without opening the
+/// database or the store, then prints one JSON line that names no secret, endpoint or bucket.
+pub(crate) fn check_config(config: &Config) -> Result<(), String> {
+    let listen = config
+        .listen
+        .ok_or("server.listen is not set and neither is PORT: name the address to serve on")?;
+    if let Transport::Tls { cert, key } = &config.transport {
+        tls::acceptor(cert, key)?;
+    }
+    meta::postgres_options(&config.metadata)?;
+    if let (StoreConfig::Fs { .. }, Some(source)) = (&config.store, &config.url_key) {
+        keys::read_url_keys(source)?;
+    }
+    if let Some(source) = &config.claim_key {
+        keys::read_claim_key(source)?;
+    }
+    if let Some(notify) = &config.notify {
+        signing_secret(&notify.secret)?;
+    }
+    println!(
+        "{}",
+        json!({
+            "listen": listen.to_string(),
+            "public_url": config.public_url,
+            "tls": matches!(config.transport, Transport::Tls { .. }),
+            "admin_on_public": config.public_admin.is_some(),
+            "metrics_on_public": config
+                .public_admin
+                .as_ref()
+                .is_some_and(|public| public.metrics_token.is_some()),
+            "metadata": match config.metadata {
+                Metadata::Sqlite(_) => "sqlite",
+                Metadata::Postgres { .. } => "postgres",
+            },
+            "store": match config.store {
+                StoreConfig::Fs { .. } => "fs",
+                StoreConfig::S3(_) => "s3",
+            },
+            "claim_key": config.claim_key.is_some(),
+            "notify": config.notify.is_some(),
+        })
+    );
     Ok(())
 }
 

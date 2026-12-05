@@ -35,7 +35,8 @@ impl Owner {
     pub async fn open(config: Config) -> Result<Owner, OwnerError> {
         let roots = crate::config::roots::load(config.ca_file.as_deref())
             .map_err(|_| OwnerError::Invalid("the CA file does not parse"))?;
-        let http = crate::api::http_client(1, &roots).map_err(|_| OwnerError::Unreachable)?;
+        let http = crate::api::http_client(1, &roots, &config.program)
+            .map_err(|_| OwnerError::Unreachable)?;
         let cache = Cache::open(config).await?;
         let inner = &cache.inner;
         let owns = inner.view().role(&inner.identity) == Some(Role::Owner);

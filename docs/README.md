@@ -21,6 +21,7 @@ Start with the path for your role. Each one ends with a working cache and a chec
 | [hosting/deploy-kubernetes.md](hosting/deploy-kubernetes.md) | The Helm chart, on Postgres and an S3-compatible bucket, or one node on a volume. |
 | [hosting/deploy-hosted.md](hosting/deploy-hosted.md) | The hosted service on Cloudflare R2 and Hetzner Cloud, built with OpenTofu. |
 | [hosting/deploy-fly.md](hosting/deploy-fly.md) | One Fly.io machine, with SQLite on a volume and packs in Cloudflare R2. |
+| [hosting/deploy-cloud.md](hosting/deploy-cloud.md) | The hosted service on Laravel Cloud: the server and the app as two applications, their databases, the bucket, secrets, domains, Stripe, the bootstrap and the restore drill. |
 | [../desktop/README.md](../desktop/README.md) | The desktop app: cache size, speed and hit rate, and joining a cache without a command line. |
 
 ## Design

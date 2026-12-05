@@ -3,7 +3,7 @@ use serde_json::json;
 use url::Url;
 
 use crate::cli::InitArgs;
-use crate::context::Context;
+use crate::context::{Context, PROGRAM};
 use crate::failure::Failure;
 use crate::output::print_json;
 use crate::secrets;
@@ -22,6 +22,7 @@ pub async fn run(context: &Context, args: InitArgs) -> Result<(), Failure> {
         .map_err(|_| Failure::refused("unlocking the identity failed"))?
         .map_err(Failure::refused)?;
     let mut request = InitRequest::new(server, &args.tenant, &args.cache, &args.label, identity)
+        .with_program(PROGRAM)
         .with_credentials(context.credentials()?);
     for client_id in [
         &args.client_id,

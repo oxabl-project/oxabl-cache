@@ -6,6 +6,8 @@ mod administration;
 mod backup;
 #[path = "../single_node/bootstrap.rs"]
 mod bootstrap;
+#[path = "../single_node/cloud_config.rs"]
+mod cloud_config;
 #[path = "../single_node/commit_retry.rs"]
 mod commit_retry;
 #[path = "../single_node/config_rules.rs"]

@@ -12,6 +12,8 @@ subcommands:
                            create the schema if needed, store a scoped operator token and
                            print it once
   scrub [--cache c_...]    re-verify the packs of one cache, or of every cache
+  check-config             check the configuration and its secrets as serve reads them, without
+                           opening the database or the store; print a summary without secrets
   check-store              print the capabilities of the configured object store
   backup --to FILE         write a consistent copy of the SQLite metadata database (online)
   migrate --from SOURCE.toml --to TARGET.toml
@@ -27,6 +29,7 @@ pub(crate) enum Command {
     Keygen,
     OperatorToken(NewOperatorToken),
     Scrub { cache: Option<String> },
+    CheckConfig,
     CheckStore,
     Backup { to: PathBuf },
     Migrate(Migration),
@@ -108,6 +111,7 @@ pub(crate) fn parse(args: Vec<String>) -> Result<Invocation, String> {
                 }),
             });
         }
+        Some("check-config") => Command::CheckConfig,
         Some("check-store") => Command::CheckStore,
         Some("backup") => {
             let mut to = None;

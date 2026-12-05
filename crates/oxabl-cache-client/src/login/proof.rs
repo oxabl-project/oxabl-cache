@@ -33,7 +33,8 @@ impl ProofLogin {
         }
         let roots = roots::load(target.ca_file())?;
         Ok(Self {
-            http: http_client(1, &roots).map_err(|e| LoginError::unreachable(&e))?,
+            http: http_client(1, &roots, target.program())
+                .map_err(|e| LoginError::unreachable(&e))?,
             issuer,
             client_id: client_id.to_owned(),
             secret: None,

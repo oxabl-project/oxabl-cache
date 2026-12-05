@@ -4,6 +4,7 @@ mod credentials;
 mod environment;
 mod error;
 mod owner_key;
+mod program;
 mod repo_file;
 pub(crate) mod roots;
 mod server;
@@ -22,6 +23,7 @@ use crate::mode::Mode;
 pub use credentials::{Credentials, IdentitySource};
 pub use error::ConfigError;
 pub(crate) use owner_key::{owner_key_text, parse_owner_key};
+pub(crate) use program::Program;
 pub(crate) use server::check_server;
 
 use environment::Environment;
@@ -67,6 +69,7 @@ pub struct Config {
     pub(crate) passphrase: Option<PassphraseProvider>,
     pub(crate) state_dir: Option<PathBuf>,
     pub(crate) ca_file: Option<PathBuf>,
+    pub(crate) program: Program,
     pub(crate) connections: usize,
     pub(crate) zstd_level: i32,
     pub(crate) max_plain_bytes: u64,
@@ -102,6 +105,7 @@ impl Config {
             passphrase: None,
             state_dir: None,
             ca_file: None,
+            program: Program::default(),
             connections: DEFAULT_CONNECTIONS,
             zstd_level: oxabl_cache_crypto::DEFAULT_ZSTD_LEVEL,
             max_plain_bytes: DEFAULT_PLAINTEXT_BYTES,
@@ -189,6 +193,14 @@ impl Config {
     /// identity provider behind a private CA.
     pub fn with_ca_file(mut self, path: PathBuf) -> Config {
         self.ca_file = Some(path);
+        self
+    }
+
+    /// The name of the calling program in the `User-Agent` of every request, which reads
+    /// `oxabl-cache/<version> (<program>; +<home page>)`. Only letters, digits, `.`, `_` and `-`
+    /// are kept, up to 32; the default is `client`.
+    pub fn with_program(mut self, program: &str) -> Config {
+        self.program = Program::new(program);
         self
     }
 

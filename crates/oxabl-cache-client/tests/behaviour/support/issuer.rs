@@ -38,6 +38,7 @@ pub fn jwt_with(aud: serde_json::Value, azp: serde_json::Value) -> String {
 pub struct Asked {
     pub audience: Option<String>,
     pub authorization: Option<String>,
+    pub user_agent: Option<String>,
     pub query: String,
 }
 
@@ -75,6 +76,11 @@ impl Issuer {
                                 authorization: request
                                     .headers()
                                     .get("authorization")
+                                    .and_then(|v| v.to_str().ok())
+                                    .map(str::to_owned),
+                                user_agent: request
+                                    .headers()
+                                    .get("user-agent")
                                     .and_then(|v| v.to_str().ok())
                                     .map(str::to_owned),
                                 query,

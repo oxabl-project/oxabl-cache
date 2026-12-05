@@ -24,7 +24,8 @@ pub(super) async fn open(config: Config) -> Result<Cache, OpenError> {
             .map_err(|_| OpenError::Identity("identity loading failed"))??;
 
     let roots = crate::config::roots::load(config.ca_file.as_deref())?;
-    let http = http_client(config.connections, &roots).map_err(|_| OpenError::Unreachable)?;
+    let http = http_client(config.connections, &roots, &config.program)
+        .map_err(|_| OpenError::Unreachable)?;
     let state = StateDirs::new(config.state_dir.as_deref());
     let server = config.server.as_str().trim_end_matches('/').to_owned();
     let auth = Authenticator::establish(

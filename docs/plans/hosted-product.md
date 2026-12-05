@@ -265,7 +265,7 @@ Both parts run on Laravel Cloud, as two applications from the same repository. F
 | Part | Cloud application | Notes |
 | --- | --- | --- |
 | Cache server | root directory `/` (the workspace; the probe deploy showed Cloud accepts it), build `cargo build --release --locked -p oxabl-cache-server`, start `oxabl-cache-server --config deploy/cloud/server.toml serve` | Flex 1 GiB on aarch64 (Graviton), one replica always on (no scale to zero: garbage collection runs in-process, and the heartbeat keeps the database awake), `admin_on_public`, secrets through `*_env`, Cloud's Serverless Postgres by its direct `DATABASE_URL` (a `*.pg.laravel.cloud` host, no parameters), a Cloud bucket (R2; Cloud injects the `AWS_*` set, with the checksum settings at `when_required`; endpoint, bucket and region through `OXABL_CACHED_STORE_*`), the server on `[::]:$PORT` (the startup probe passes), health checks on `GET /v1/health`. The start command runs through a shell, so it may read the injected variables (`$PORT`, `$AWS_BUCKET`). `init` is never a deploy command: the claim key is made once and stored as a Cloud secret, and the first operator token is rotated once the app holds a scoped one. The config file without secrets is committed under `deploy/cloud/`; `OXABL_CACHED_*` overrides the rest. Bytes go between clients and R2 directly, so the server's own traffic is small JSON. |
-| App | root directory `app/` | Flex 1 GiB on aarch64, scheduler on, the database queue (or a managed queue with the `sqs` feature), its own Serverless Postgres, Resend for mail. A platform that runs images takes the multi-arch app image. |
+| App | root directory `app/`, build `sh ../deploy/cloud/build-app.sh` (Cloud's Rust image has no pnpm and no `wasm-bindgen-cli`), deploy command `oxabl-cache-app migrate --force`, start `oxabl-cache-app` | Flex 1 GiB on aarch64, scheduler on, the database queue with one queue worker (or a managed queue with the `sqs` feature), its own Serverless Postgres, Resend for mail. A platform that runs images takes the multi-arch app image. |
 
 What Cloud does not give, and what replaces it:
 
@@ -281,7 +281,22 @@ Cloud's edge is Cloudflare with a managed WAF. The app and the CLI send a descri
 
 **Fallback: the server on Fly.io.** If a deploy finds a blocker (for example an edge limit that breaks a protocol route; the probe found a direct database string), the server runs on Fly as it does today (`deploy/fly/`), and only the app is on Cloud. Fly maps secrets to files, so D3 is then not needed for it; `admin_on_public` still is, because the app reaches Fly over the internet. Today's Fly shape is one machine with SQLite on a volume; a second machine needs Postgres.
 
-**Cost, one region, prototype** (Cloud rates from its pricing page; check against the live page before milestone 7): plan 5 to 20 USD; server compute about 13 USD (Flex 1 GiB always on); app compute 0 to 13 USD (scale to zero allowed); two Cloud Serverless Postgres databases, billed by Cloud with the applications and not as a separate Neon account, about 18 USD each when always on (Neon's rate, to check against Cloud's database pricing; the server's never sleeps; the app's may); bucket storage 0.02 USD per GB-month and operations, no egress fee. About 55-85 USD a month, mostly fixed. provider-analysis.md puts the variable cost of R2 near 0.20 USD per tenant-month at 500 tenants.
+**Cost, one region, prototype.** Laravel Cloud's rates, read on 2026-12-05 (effective 2026-11-30): Starter 5 USD a month with 5 USD of usage credit (one replica, 10 custom domains, logs kept 1 day); Growth 20 USD a month (logs kept 7 days, basic WAF, autoscaling; Cloud's pricing page gives every paid plan the same 5 USD credit); Flex 1 GiB 12 USD a month always on; Serverless Postgres 0.106 USD per CU-hour, 0.50 USD per GB-month of storage and 0.25 USD per GB-month of restore history, not offered in Canada (US East is the nearest, so the whole service runs in `us-east-1`); bucket 0.02 USD per GB-month, 0.005 USD per thousand Class A and 0.0005 USD per thousand Class B operations, no egress fee; bandwidth beyond each instance's allowance 0.10 USD per GB. The shape is deploy-cloud.md's: both applications on Flex 1 GiB, one replica each, always on (the app's queue worker must run); both databases at their 0.25 CU minimum and always on (the server's never suspends, and the app's worker keeps its own awake), with about 1 GB of data and 1 GB of restore history each; 10 tenants at provider-analysis.md's base case (5 GB stored, packed: 490 Class A and 21,800 Class B operations a month each); the server's own traffic is small JSON, inside the allowance.
+
+| Item | Arithmetic | USD a month |
+| --- | --- | --- |
+| Server compute | Flex 1 GiB | 12.00 |
+| App compute | Flex 1 GiB | 12.00 |
+| Server database compute | 0.25 CU × 730 h × 0.106 | 19.35 |
+| App database compute | 0.25 CU × 730 h × 0.106 | 19.35 |
+| Database storage | 2 × 1 GB × 0.50 | 1.00 |
+| Restore history | 2 × 1 GB × 0.25 | 0.50 |
+| Bucket storage | 50 GB × 0.02 | 1.00 |
+| Bucket operations | 4,900 A × 0.005 / 1,000 + 218,000 B × 0.0005 / 1,000 | 0.13 |
+| Bandwidth | inside the allowance | 0.00 |
+| **Usage** | | **65.32** |
+
+On Starter: 5.00 + 65.32 − 5.00 credit = **65.32 USD a month**. On Growth: 20.00 + 65.32 − 5.00 credit = **80.32 USD a month**. Production takes Growth, because a day of logs is too short to look into an incident. About 63 USD of it is fixed (compute and database minimums); each further 100 tenants at the base case add about 11.34 USD (500 GB stored 10.00, operations 1.34). Scale to zero on the app (allowed, but it delays queued mail and billing jobs) would save at most its 12 USD and part of its database's 19.35.
 
 ## Security changes
 
@@ -358,7 +373,7 @@ Milestones 1 and 3 can run at the same time, except that milestone 1's approvals
 
 What costs us money on this stack (provider-analysis.md, section 3):
 
-- **Fixed:** the two Cloud applications, the two databases and the plan: about 55-85 USD a month for the prototype, rising in steps with replicas and database size.
+- **Fixed:** the two Cloud applications, the two databases and the plan: about 65 USD a month on Starter and 80 USD on Growth for the prototype ([Hosting](#hosting-the-hosted-service)), rising in steps with replicas and database size.
 - **Stored bytes:** 0.02 USD per GB-month on a Cloud bucket. The largest variable cost.
 - **Operations:** writes 5 USD and reads 0.50 USD per million. With packed segments this is cents per tenant.
 - **Egress: free** on R2. A tenant that reads a lot costs reads, not bytes.
