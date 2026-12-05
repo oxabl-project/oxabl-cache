@@ -53,6 +53,7 @@ pub fn member_session(token: &str) -> Value {
         "tenant": context().tenant,
         "tenant_in_address": context().tenant,
         "expires_at": laravel::now().timestamp().as_second() + 3600,
+        "signed_in_at": laravel::now().timestamp().as_second(),
     }})
 }
 

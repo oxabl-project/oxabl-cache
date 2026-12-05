@@ -106,5 +106,10 @@ pub async fn store(
         expires_at,
     )?;
 
-    Ok(Json(json!({ "location": place.path("/caches") })).into_response())
+    let location = match place {
+        Place::Root => Member::take_return_to(&session, place.path("/caches")),
+        Place::Organization(_) => place.path("/caches"),
+    };
+
+    Ok(Json(json!({ "location": location })).into_response())
 }

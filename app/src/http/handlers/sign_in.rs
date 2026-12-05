@@ -46,7 +46,7 @@ pub async fn show(
     }
     let reason = query
         .reason
-        .filter(|reason| matches!(reason.as_str(), "expired" | "signedout"));
+        .filter(|reason| matches!(reason.as_str(), "expired" | "signedout" | "reauthenticate"));
     let tenant = match &place {
         Place::Organization(org) => match &org.tenant {
             Some(tenant) => Some(tenant.clone()),
