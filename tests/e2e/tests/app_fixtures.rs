@@ -20,14 +20,22 @@ use oxabl_cache_e2e::idp::server::Idp;
 use oxabl_cache_e2e::idp::tokens;
 use oxabl_cache_e2e::netns;
 use oxabl_cache_e2e::random;
+use oxabl_cache_e2e::receiver::Receiver;
 use oxabl_cache_e2e::workdir::TestDir;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
 const OUTPUT: &str = "OXABL_APP_FIXTURES_DIR";
 const PUBLIC: &str = "10.99.0.10";
+/// The address of the hosted app's event hook, which the full-stack server's `[notify]` names.
+const APP_HOOK: &str = "10.99.0.20";
+/// The `[notify]` secret of the full-stack server, which the app holds as `CACHE_EVENTS_SECRET`.
+const NOTIFY_SECRET: &str = "full-stack-notify-secret-7c1e9a3b5d0f2468ace1";
+/// How long the event sink may take to post an event: the GC leader posts every 5 s.
+const DELIVERY: Duration = Duration::from_secs(45);
 const ISSUER: &str = "https://idp.test/people";
 const STAFF_ISSUER: &str = "https://idp.test/staff";
 /// The client id of the tenant's registration at the issuer, shaped as many providers make them.
@@ -39,9 +47,10 @@ const WIZARD_CLIENT_ID: &str = "3b9e1f7a-0c2d-4e8f-9a1b-5c6d7e8f9a0b";
 /// Organizations' public ids, the names of the tenants the hosted service creates.
 const ORGANIZATION: &str = "o_0123456789abcdefghjkmnpqrs";
 const OTHER_ORGANIZATION: &str = "o_srqpnmkjhgfedcba9876543210";
-/// The scopes of the hosted app's operator token: tenant creation with `admin`, and reading the
-/// tenants to find the one an earlier request made.
-const APP_OPERATOR_SCOPES: [&str; 2] = ["tenants:read", "tenants:write"];
+/// The scopes of the hosted app's operator token: tenant creation with `admin`, reading the tenants
+/// to find the one an earlier request made, suspending and deleting a deleted organization's
+/// tenant, and the daily usage read.
+const APP_OPERATOR_SCOPES: [&str; 4] = ["tenants:read", "tenants:write", "tenants:delete", "usage"];
 const DESCRIPTOR: &str = "oxabl-cache-member-1qwertyuiopasdfghjklzxcvbnm0123456789";
 const BINARY: &str = "application/vnd.oxabl-cache.v1";
 /// Stands for a session secret in a recording, so no file holds a credential.
@@ -85,9 +94,22 @@ impl Recorder {
         path: &str,
         body: Body,
     ) -> (Answer, Value) {
+        self.send_to(&self.server.public, token, method, path, body)
+            .await
+    }
+
+    /// Sends one call to `listener` and returns the answer with its recording.
+    async fn send_to(
+        &self,
+        listener: &str,
+        token: Option<&str>,
+        method: &str,
+        path: &str,
+        body: Body,
+    ) -> (Answer, Value) {
         let mut request = self.http.request(
             reqwest::Method::from_bytes(method.as_bytes()).expect("method"),
-            format!("http://{}{path}", self.server.public),
+            format!("http://{listener}{path}"),
         );
         if let Some(token) = token {
             request = request.bearer_auth(token);
@@ -142,13 +164,33 @@ impl Recorder {
         body: Body,
     ) -> Answer {
         let (answer, fixture) = self.send(token, method, path, body).await;
+        self.write(status, name, answer, &fixture)
+    }
+
+    /// Records one call on the operator listener with the unscoped operator token, for an answer
+    /// the app's scoped token gets only later, such as a delete after the 30-day hold.
+    async fn expect_unscoped(&self, status: u16, name: &str, method: &str, path: &str) -> Answer {
+        let (answer, fixture) = self
+            .send_to(
+                &self.server.admin,
+                Some(&self.server.operator),
+                method,
+                path,
+                Body::None,
+            )
+            .await;
+        self.write(status, name, answer, &fixture)
+    }
+
+    /// Checks the answer's status and writes its recording to `<name>.json`.
+    fn write(&self, status: u16, name: &str, answer: Answer, fixture: &Value) -> Answer {
         assert_eq!(
             answer.status,
             status,
             "{name}: {}",
             String::from_utf8_lossy(&answer.body)
         );
-        let text = serde_json::to_string_pretty(&fixture).expect("fixture") + "\n";
+        let text = serde_json::to_string_pretty(fixture).expect("fixture") + "\n";
         std::fs::write(self.output.join(format!("{name}.json")), text).expect("write fixture");
         answer
     }
@@ -289,11 +331,37 @@ fn first_roster(cache: &str, owner: &SigningKey) -> Vec<u8> {
     bytes
 }
 
+/// `YYYY-MM` of a Unix time in UTC, the month the server's usage route takes.
+fn month_of(unix_seconds: u64) -> String {
+    // Days to a civil date, after Howard Hinnant's `civil_from_days`.
+    let days = (unix_seconds / 86_400) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}")
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-async fn start(output: PathBuf, ca_dir: &Path) -> (Recorder, FakeDns, Idp) {
+/// The world: a fake DNS, the identity provider, a server with a tenant and the app's operator
+/// tokens. With `sink`, the server's `[notify]` section names an HTTPS receiver on [`APP_HOOK`],
+/// which stands at the app's address and keeps each request as the server sent it.
+async fn start(
+    output: PathBuf,
+    ca_dir: &Path,
+    sink: bool,
+) -> (Recorder, FakeDns, Idp, Option<Receiver>) {
     let ca = TestCa::new();
     let ca_file = ca_dir.join("ca.pem");
     std::fs::write(&ca_file, ca.pem()).expect("ca file");
@@ -305,13 +373,32 @@ async fn start(output: PathBuf, ca_dir: &Path) -> (Recorder, FakeDns, Idp) {
         &["idp.test"],
     )
     .await;
+    let receiver = sink.then(|| {
+        Receiver::start(
+            format!("{APP_HOOK}:443").parse().expect("addr"),
+            &ca,
+            &[APP_HOOK],
+        )
+    });
+    let notify = if sink {
+        let secret_file = ca_dir.join("notify.secret");
+        std::fs::write(&secret_file, format!("{NOTIFY_SECRET}\n")).expect("secret file");
+        format!(
+            "\n[notify]\nurl = \"https://{APP_HOOK}/hooks/cache\"\nsecret_file = \"{}\"\n\
+             allowed_private_ranges = [\"{APP_HOOK}/32\"]\nextra_ca_file = \"{}\"\n",
+            secret_file.display(),
+            ca_file.display()
+        )
+    } else {
+        String::new()
+    };
     // The second issuer is shared, so tenant creation on it needs a required claim. The hosted
     // app calls the operator API on the public listener, as it does in production.
     let server = CacheServer::start_with(
         Metadata::Sqlite,
         &format!(
             "allowed_private_ranges = [\"{PUBLIC}/32\"]\ndns_servers = [\"{}\"]\nextra_ca_file = \"{}\"\n\
-             shared_issuers = [\"{STAFF_ISSUER}\"]\n",
+             shared_issuers = [\"{STAFF_ISSUER}\"]\n{notify}",
             dns.addr,
             ca_file.display()
         ),
@@ -359,6 +446,7 @@ async fn start(output: PathBuf, ca_dir: &Path) -> (Recorder, FakeDns, Idp) {
         },
         dns,
         idp,
+        receiver,
     )
 }
 
@@ -378,7 +466,7 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         .expect("a clock after 1970")
         .as_secs();
     let ca_dir = TestDir::new("ca").expect("ca dir");
-    let (r, _dns, idp) = start(output, ca_dir.path()).await;
+    let (r, _dns, idp, _) = start(output, ca_dir.path(), false).await;
     let tenant = r.tenant.id.clone();
     let cache = r.tenant.cache.clone();
     let signing = Arc::new(SigningKey::generate(Alg::Es256, "people-1"));
@@ -640,9 +728,11 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         Body::None,
     )
     .await;
+    // Deleting an organization suspends its tenant; the scoped token's delete waits 30 days.
     let status = format!("{tenants}/{wizard_tenant}");
-    r.setup(
+    r.expect(
         200,
+        "tenant_suspend.200",
         r.app_operator(),
         "PATCH",
         &status,
@@ -658,12 +748,83 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         Body::None,
     )
     .await;
-    r.setup(
+    r.expect(
         200,
+        "tenant_suspended.200",
+        r.app_operator(),
+        "GET",
+        &status,
+        Body::None,
+    )
+    .await;
+    r.expect(
+        409,
+        "tenant_delete_hold.409",
+        r.app_operator(),
+        "DELETE",
+        &status,
+        Body::None,
+    )
+    .await;
+    // Billing resumes a tenant it suspended, and sets the limits of the organization's plan (after
+    // the read of the active tenant, whose recording has no limits).
+    r.expect(
+        200,
+        "tenant_resume.200",
         r.app_operator(),
         "PATCH",
         &status,
         Body::Json(json!({"status": "active"})),
+    )
+    .await;
+    r.expect(
+        200,
+        "tenant_active.200",
+        r.app_operator(),
+        "GET",
+        &status,
+        Body::None,
+    )
+    .await;
+    r.expect(
+        200,
+        "tenant_quota.200",
+        r.app_operator(),
+        "PUT",
+        &format!("{status}/quota"),
+        Body::Json(json!({
+            "hard_bytes": 53_687_091_200_u64,
+            "egress_bytes": 536_870_912_000_u64,
+            "rate": 50,
+            "burst": 100,
+        })),
+    )
+    .await;
+    // A tenant past the hold is deleted (202), and is gone afterwards (404).
+    let doomed = r
+        .server
+        .operator("POST", tenants, Some(&json!({"name": "doomed"})))
+        .await;
+    assert_eq!(doomed.status, 201, "the doomed tenant: {}", doomed.body);
+    let doomed = format!("{tenants}/{}", doomed.json()["id"].as_str().expect("an id"));
+    r.expect_unscoped(202, "tenant_delete.202", "DELETE", &doomed)
+        .await;
+    r.expect(
+        404,
+        "tenant_delete.404",
+        r.app_operator(),
+        "DELETE",
+        &doomed,
+        Body::None,
+    )
+    .await;
+    r.expect(
+        404,
+        "tenant.404",
+        r.app_operator(),
+        "GET",
+        &doomed,
+        Body::None,
     )
     .await;
     let held = tenant_body(
@@ -959,6 +1120,37 @@ async fn record_the_answers_the_app_client_is_tested_with() {
     r.expect(401, "me.401", Some(&alice), "GET", "/v1/me", Body::None)
         .await;
 
+    // The hosted service's daily usage read, after a call the server counts as a request.
+    let sample = format!("/v1/caches/{cache}/sample?namespace=trusted&n=1");
+    r.setup(200, cache_admin, "GET", &sample, Body::None).await;
+    let usage = format!("/admin/v1/usage?month={}", month_of(recorded_at));
+    let read = r
+        .expect(
+            200,
+            "usage.200",
+            r.app_operator(),
+            "GET",
+            &usage,
+            Body::None,
+        )
+        .await;
+    assert!(
+        read.json()["usage"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["tenant"] == tenant.as_str())),
+        "the usage names the tenant: {}",
+        String::from_utf8_lossy(&read.body)
+    );
+    r.expect(
+        403,
+        "usage.403",
+        r.unread_operator(),
+        "GET",
+        &usage,
+        Body::None,
+    )
+    .await;
+
     let context = json!({
         "tenant": tenant, "cache": cache, "issuer": ISSUER, "client_id": CLIENT_ID, "join_request": id,
         "organization": ORGANIZATION, "wizard_client_id": WIZARD_CLIENT_ID,
@@ -983,11 +1175,12 @@ async fn run_the_apps_client_against_a_real_server() {
     let report = std::env::var_os(FULL_STACK_REPORT)
         .map(PathBuf::from)
         .expect("OXABL_APP_FULL_STACK_REPORT names the file for the app test's output");
-    if !netns::enter(&[PUBLIC]) {
+    if !netns::enter(&[PUBLIC, APP_HOOK]) {
         return;
     }
     let work = TestDir::new("full-stack").expect("work dir");
-    let (r, _dns, idp) = start(work.path().to_path_buf(), work.path()).await;
+    let (r, _dns, idp, receiver) = start(work.path().to_path_buf(), work.path(), true).await;
+    let receiver = receiver.expect("the app's hook");
     let tenant = r.tenant.id.clone();
     let cache = r.tenant.cache.clone();
     let signing = Arc::new(SigningKey::generate(Alg::Es256, "people-1"));
@@ -1086,10 +1279,41 @@ async fn run_the_apps_client_against_a_real_server() {
         Body::Json(grant),
     )
     .await;
-    let filed = json!({"descriptor": DESCRIPTOR, "id_token": id_token(&signing, &r.tenant, "bob", Some(&join_nonce(&cache)))});
+    let join_id_token = id_token(&signing, &r.tenant, "bob", Some(&join_nonce(&cache)));
+    let filed = json!({"descriptor": DESCRIPTOR, "id_token": join_id_token});
     let joins = format!("/v1/caches/{cache}/join-requests");
     let filed = r
         .setup(201, Some(&bob), "POST", &joins, Body::Json(filed))
+        .await;
+    let request = filed.json()["id"].clone();
+    // The event sink posts the join request to the app's address; the app's test gets that
+    // request whole, and checks the signature with the secret.
+    let carries_the_request = |receiver: &Receiver| {
+        receiver.deliveries().into_iter().find(|delivery| {
+            delivery.events().iter().any(|event| {
+                event["kind"] == "join_request.created" && event["data"]["request"] == request
+            })
+        })
+    };
+    assert!(
+        receiver
+            .settle(DELIVERY, |receiver| carries_the_request(receiver).is_some())
+            .await,
+        "the server posts the join request to the app's hook"
+    );
+    let delivery = carries_the_request(&receiver).expect("the delivery");
+    assert!(
+        delivery.signed_by(NOTIFY_SECRET),
+        "the server signs the batch"
+    );
+    let event_delivery = json!({
+        "timestamp": delivery.header("oxabl-cache-timestamp").expect("a timestamp"),
+        "signature": delivery.header("oxabl-cache-signature").expect("a signature"),
+        "body": String::from_utf8(delivery.body.clone()).expect("a UTF-8 body"),
+    });
+    // A call the server counts as a request, so the tenant has usage to read.
+    let sample = format!("/v1/caches/{cache}/sample?namespace=trusted&n=1");
+    r.setup(200, Some(&owner_token), "GET", &sample, Body::None)
         .await;
 
     let context = json!({
@@ -1110,6 +1334,10 @@ async fn run_the_apps_client_against_a_real_server() {
         "organization": ORGANIZATION,
         "wizard_client_id": WIZARD_CLIENT_ID,
         "wizard_proof": proof(&signing, WIZARD_CLIENT_ID),
+        "notify_secret": NOTIFY_SECRET,
+        "event_delivery": event_delivery,
+        "join_descriptor": DESCRIPTOR,
+        "join_id_token": join_id_token,
     });
     let context_file = work.path().join("context.json");
     std::fs::write(&context_file, context.to_string()).expect("write the context");
@@ -1120,6 +1348,7 @@ async fn run_the_apps_client_against_a_real_server() {
             "--ignored",
             "--exact",
             "the_apps_calls_work_against_a_real_server",
+            "the_servers_events_become_notices",
         ])
         // The namespace holds no database server; the app's tests then use SQLite in memory.
         .env_remove("DB_CONNECTION")
@@ -1136,5 +1365,22 @@ async fn run_the_apps_client_against_a_real_server() {
         output.status.success(),
         "the app's full-stack test failed:\n{text}"
     );
+    // The log mailer wrote each notice to the app's log; the log names no secret.
+    assert!(
+        text.contains("Someone asked to join cache"),
+        "the notices are in the app's log:\n{text}"
+    );
+    let id_token_signature = join_id_token.rsplit('.').next().expect("a signature");
+    for (what, secret) in [
+        ("the notify secret", NOTIFY_SECRET),
+        ("the join request's ID token", id_token_signature),
+        ("the descriptor", DESCRIPTOR),
+    ] {
+        assert!(secret.len() >= 20, "{what} is long enough to mean a leak");
+        assert!(
+            !text.contains(secret),
+            "{what} is in the app's log:\n{text}"
+        );
+    }
     std::fs::write(report, text).expect("write the report");
 }

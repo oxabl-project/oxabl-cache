@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from '@playwright/test';
 import { startApp, type RunningApp } from './app';
 import { startGitHub, type FakeGitHub } from './github';
+import { PLANS, startStripe, type FakeStripe } from './stripe';
 import { startWorld, type World } from './world';
 
 const POLICY_MESSAGE = /content security policy|trusted ?type|trustedscript|refused to|violat/i;
@@ -68,12 +69,16 @@ interface WorkerFixtures {
     world: World;
     app: RunningApp;
     github: FakeGitHub;
-    /** The hosted service, with its accounts, and GitHub as its one provider. */
+    stripe: FakeStripe;
+    /** The hosted service, with its accounts, GitHub as its one provider, and billing against the fake Stripe. */
     hostedApp: RunningApp;
 }
 
 const GITHUB_CLIENT_ID = 'browser-github-client';
 const GITHUB_CLIENT_SECRET = 'browser-github-secret';
+/** Stripe's secret key and the webhook's signing secret in the browser tests: no page or log line may carry either. */
+export const STRIPE_SECRET_KEY = 'sk_test_fake-browser-suite-key-no-page-carries';
+export const STRIPE_WEBHOOK_SECRET = 'whsec_fake-browser-suite-signing-secret';
 
 interface TestFixtures {
     /**
@@ -108,8 +113,16 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         },
         { scope: 'worker' },
     ],
+    stripe: [
+        async ({ browserName: _browser }, use) => {
+            const stripe = await startStripe();
+            await use(stripe);
+            await stripe.stop();
+        },
+        { scope: 'worker' },
+    ],
     hostedApp: [
-        async ({ world, github }, use) => {
+        async ({ world, github, stripe }, use) => {
             const app = await startApp(world.server, {
                 hosted: true,
                 env: {
@@ -117,6 +130,10 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
                     GITHUB_URL: github.url,
                     GITHUB_CLIENT_ID,
                     GITHUB_CLIENT_SECRET,
+                    STRIPE_SECRET_KEY,
+                    STRIPE_WEBHOOK_SECRET,
+                    STRIPE_API_BASE: stripe.url,
+                    BILLING_PLANS: PLANS,
                 },
             });
             await use(app);

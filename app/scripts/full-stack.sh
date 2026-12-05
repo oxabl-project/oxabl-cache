@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs the app's typed client against a real oxabl-cache-server, with the fake identity provider
-# of tests/e2e and no browser: tests/full_stack.rs makes every call the app makes in milestone 1.
-# The e2e harness (tests/e2e/tests/app_fixtures.rs) starts the server, the provider and a tenant in
-# a network namespace, and runs the app's test binary against them.
+# of tests/e2e and no browser: tests/full_stack.rs makes every call the app makes in milestone 1,
+# and hands the hook a batch the server's event sink signed. The e2e harness
+# (tests/e2e/tests/app_fixtures.rs) starts the server, the provider, a tenant and the receiver at
+# the app's hook address in a network namespace, and runs the app's two tests against them.
 #
 # Run inside `nix develop`; it needs unprivileged user namespaces, as the e2e OIDC tests do.
 set -euo pipefail
@@ -33,7 +34,7 @@ OXABL_APP_FULL_STACK_BIN="$binary" OXABL_APP_FULL_STACK_REPORT="$report" \
     run_the_apps_client_against_a_real_server
 
 # The e2e test returns at once when it is not set up; only the app's own result counts.
-if ! grep -q 'test result: ok. 1 passed; 0 failed' "$report" 2>/dev/null; then
+if ! grep -q 'test result: ok. 2 passed; 0 failed' "$report" 2>/dev/null; then
     echo "full-stack: the app's test did not report a pass" >&2
     exit 1
 fi

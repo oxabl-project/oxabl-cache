@@ -4,7 +4,7 @@
 //
 // Compares two directories of recordings of the cache server (tests/fixtures/server/) by shape:
 // the calls, their statuses and headers, and for a JSON body the members and their types, at every
-// depth. Ids, times, tokens and every other value are ignored, except the `code` and `reason` of an
+// depth. Ids, months, times, tokens and every other value are ignored, except the `code` and `reason` of an
 // error: the app branches on them. Exits 1, naming each call and member that differs, when a fresh
 // recording no longer matches the committed one that the app's tests replay.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -131,8 +131,11 @@ function load(directory: string, file: string): Json {
     return JSON.parse(readFileSync(path.join(directory, file), 'utf8')) as Json;
 }
 
+/** The month of a usage read, which is the month the recording ran. */
+const MONTH = /\bmonth=\d{4}-\d{2}\b/gu;
+
 function template(address: string): string {
-    return address.replace(ID, '<id>');
+    return address.replace(ID, '<id>').replace(MONTH, 'month=<month>');
 }
 
 function binaryPrefix(encoded: string): string {

@@ -11,11 +11,11 @@ mod owner;
 mod protocol;
 mod tenant;
 
-pub use admin::{AdminClient, AdminProof, ClaimCondition, CreatedTenant, NewTenant, Provisioning};
+pub use admin::{AdminClient, AdminProof, ClaimCondition, CreatedTenant, NewTenant, Provisioning, UsageRow};
 pub use cache_toml::{CacheToml, Login};
 pub use client::{CacheClient, Limits};
 pub use error::{Error, Refusal};
-pub use ids::{CacheId, InvalidId, JoinRequestId, OwnerKey, SessionToken, TenantId};
+pub use ids::{CacheId, EventId, InvalidId, JoinRequestId, OwnerKey, SessionToken, TenantId};
 pub use owner::{
     JOIN_LIST_BYTES_MAX, JoinBatch, JoinDecision, JoinRequest, ROSTER_BYTES_MAX, Roster, StoredVault, VAULT_BYTES_MAX,
     VaultWritten,

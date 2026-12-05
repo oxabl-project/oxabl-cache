@@ -1,0 +1,19 @@
+{
+  "body": {
+    "burst": 200,
+    "created_at": 1796395138,
+    "egress_bytes": null,
+    "hard_bytes": null,
+    "id": "t_6hxpyx43bqrp51qqmg5sgs2qn7",
+    "name": "o_0123456789abcdefghjkmnpqrs",
+    "rate": 50,
+    "status": "suspended",
+    "suspended_at": 1796395138
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/admin/v1/tenants/t_6hxpyx43bqrp51qqmg5sgs2qn7",
+  "status": 200
+}

@@ -18,8 +18,63 @@ pub struct Organization {
     pub public_id: String,
     pub name: String,
     pub tenant_id: Option<String>,
+    #[default]
+    pub status: OrganizationStatus,
+    /// While `deleting` with a tenant: when the teardown sweep may delete the tenant, the server's
+    /// `suspended_at` plus 31 days.
+    pub delete_after: Option<Timestamp>,
+    /// The plan's name in the configuration; `None` is the default plan.
+    pub plan: Option<String>,
+    pub stripe_customer_id: Option<String>,
+    pub stripe_subscription_id: Option<String>,
+    /// The subscription's one item, which a plan change in the portal names.
+    pub stripe_subscription_item_id: Option<String>,
+    /// Stripe's status of the subscription, such as `active` or `canceled`.
+    pub subscription_status: Option<String>,
+    /// The `created` time of the Stripe event whose subscription state is kept: an older event
+    /// for the same subscription changes nothing.
+    pub subscription_changed_at: Option<Timestamp>,
+    /// The end of the period paid for.
+    pub paid_until: Option<Timestamp>,
+    /// The newest `invoice.paid` and `invoice.payment_failed` the app applied.
+    pub paid_at: Option<Timestamp>,
+    pub payment_failed_at: Option<Timestamp>,
+    /// While a payment is due: the end of the 7 days of grace.
+    pub grace_ends_at: Option<Timestamp>,
+    /// When the app suspended the tenant for billing (the server's `suspended_at`).
+    pub billing_suspended_at: Option<Timestamp>,
+    /// The limits the app last set on the tenant, as JSON; `None` when unknown.
+    pub tenant_limits: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// Whether an organization is in use, deleting or lapsed. Deleting: its owner asked to delete
+/// it, its tenant is suspended, and its pages offer only the account pages until the teardown
+/// sweep removes it. Lapsed: its subscription ended, its tenant is suspended, and the sweep
+/// removes it at `delete_after` unless a new subscription starts first; all its pages stay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum OrganizationStatus {
+    #[default]
+    Active,
+    Deleting,
+    Lapsed,
+}
+
+impl OrganizationStatus {
+    /// The statuses the teardown sweep deletes at `delete_after`.
+    pub const DOOMED: [Self; 2] = [Self::Deleting, Self::Lapsed];
+}
+
+/// What is kept of a deleted organization, outside it: its audit rows go with it. No name and no
+/// person, only the ids the cache server and the app's logs know.
+#[model]
+pub struct DeletedOrganization {
+    pub id: i64,
+    pub public_id: String,
+    pub tenant_id: Option<String>,
+    pub deleted_at: Timestamp,
 }
 
 impl Organization {
@@ -49,6 +104,14 @@ impl Organization {
     /// The organization's pages: `/orgs/{public_id}`.
     pub fn path(&self) -> String {
         format!("/orgs/{}", self.public_id)
+    }
+
+    pub fn is_deleting(&self) -> bool {
+        self.status == OrganizationStatus::Deleting
+    }
+
+    pub fn is_lapsed(&self) -> bool {
+        self.status == OrganizationStatus::Lapsed
     }
 }
 
@@ -95,7 +158,9 @@ impl Authorizable for Membership {}
 /// - An owner may do everything, roles and owners included.
 /// - An admin manages members and invitations, except owners and the owner role.
 /// - Only an owner sets up the identity provider, which creates the organization's tenant.
-/// - Billing will reach the billing pages; a member sees the organization.
+/// - Owners, admins and billing read the usage; owners and billing manage billing; a member
+///   sees the organization.
+/// - Only an owner deletes the organization.
 ///
 /// The organization keeps at least one owner; the handlers hold that rule, since it counts rows.
 pub struct OrganizationPolicy;
@@ -147,6 +212,21 @@ impl OrganizationPolicy {
     /// The identity provider wizard, which creates the organization's tenant: owners only.
     pub fn set_up_sign_in(actor: &Membership) -> bool {
         actor.role == Role::Owner
+    }
+
+    /// This month's usage of the organization's tenant.
+    pub fn read_usage(actor: &Membership) -> bool {
+        matches!(actor.role, Role::Owner | Role::Admin | Role::Billing)
+    }
+
+    /// Deleting the organization, with its tenant: owners only.
+    pub fn delete(actor: &Membership) -> bool {
+        actor.role == Role::Owner
+    }
+
+    /// The billing page: its plan, its subscription and Stripe's portal.
+    pub fn manage_billing(actor: &Membership) -> bool {
+        matches!(actor.role, Role::Owner | Role::Billing)
     }
 }
 

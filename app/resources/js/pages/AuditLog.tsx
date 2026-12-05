@@ -29,11 +29,23 @@ const ACTIONS: Readonly<Record<string, string>> = {
     'member.left': 'Left',
     'tenant.created': 'Created the tenant',
     'tenant.adopted': 'Linked the tenant an earlier attempt made',
+    'organization.deleting': 'Deleted the organization',
+    'organization.deletion_stopped': 'Stopped the deletion of',
+    'organization.lapsed': 'The subscription ended; the teardown is set for',
+    'billing.checkout_started': 'Opened Stripe Checkout for',
+    'billing.portal_opened': 'Opened the Stripe portal for',
+    'billing.subscription_changed': 'Stripe changed the subscription of',
+    'billing.subscription_canceled': 'Cancelled the subscription of',
+    'billing.payment_failed': 'A payment failed for',
+    'billing.payment_recovered': 'A payment succeeded for',
+    'billing.quota_set': "Set the plan's limits on the tenant of",
+    'billing.suspended': 'Suspended for billing:',
+    'billing.resumed': 'Resumed after billing:',
 };
 
 function detailsText(details: Record<string, unknown>): string {
     const parts: string[] = [];
-    for (const name of ['role', 'from', 'to'] as const) {
+    for (const name of ['role', 'from', 'to', 'plan', 'status', 'reason'] as const) {
         const value = details[name];
         if (typeof value === 'string') {
             parts.push(`${name} ${value}`);

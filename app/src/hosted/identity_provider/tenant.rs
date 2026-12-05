@@ -11,6 +11,7 @@ use super::{WIZARD_PATH, WIZARD_PENDING, WIZARD_PROOF, WizardPending, WizardProo
 use crate::cache::{
     AdminClient, AdminProof, CacheClient, ClaimCondition, CreatedTenant, Error, NewTenant, Provisioning,
 };
+use crate::config::billing::Billing;
 use crate::hosted::organizations::Current;
 use crate::http::handlers::sign_in_settings::Notice;
 use crate::http::member::{Member, OrgPlace, Place};
@@ -114,8 +115,14 @@ pub async fn store(
             }
         },
     };
+    // The organization's plan's limits; without plans configured, the server's defaults.
+    let limits = laravel::config()
+        .section::<Billing>()
+        .plan_of(organization.plan.as_deref())
+        .map(|plan| plan.limits);
     let request = NewTenant {
         name: organization.public_id.clone(),
+        limits,
         admin: AdminProof {
             issuer: proof.issuer.clone(),
             client_id: proof.client_id.clone(),
@@ -166,12 +173,14 @@ pub async fn store(
         "client_id": request.admin.client_id,
         "required_claim": request.admin.required_claim.as_ref().map(|condition| &condition.claim),
     });
+    let set_limits = request.limits.as_ref().map(serde_json::to_string).transpose()?;
     record(
         organization,
         current.membership.user_id,
         &created.id.to_string(),
         AuditAction::TenantCreated,
         details,
+        set_limits,
     )
     .await?;
     super::forget(&session);
@@ -198,6 +207,7 @@ async fn adopt(
                 &tenant.id.to_string(),
                 AuditAction::TenantAdopted,
                 json!({}),
+                None,
             )
             .await?;
             back(current, Notice::ok(ADOPTED))
@@ -248,12 +258,15 @@ async fn record(
     tenant: &str,
     action: AuditAction,
     details: serde_json::Value,
+    limits: Option<String>,
 ) -> laravel::Result<()> {
     let stored = db::transaction(async |_| {
         let stored = update!(Organization::query()
             .filter(Organization::id.eq(organization.id))
             .filter(Organization::tenant_id.is_null()) {
             tenant_id: Some(tenant.to_owned()),
+            // The limits the tenant was made with; `None` (unknown) makes billing set them.
+            tenant_limits: limits.clone(),
             updated_at: laravel::now(),
         })
         .await?;

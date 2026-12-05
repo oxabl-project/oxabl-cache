@@ -79,6 +79,15 @@ void test('shape comparison: match when only values differ', () => {
     assert.deepEqual(problemsWith({ body: other }), []);
 });
 
+void test('shape comparison: a usage read in another month is the same route', () => {
+    const read = (month: string) => recordings({ usage: { path: `/admin/v1/usage?month=${month}`, body: {} } });
+    assert.deepEqual(compareDirectories(read('2026-12'), read('2027-01')), []);
+    assert.deepEqual(
+        compareDirectories(read('2026-12'), recordings({ usage: { path: '/admin/v1/usage', body: {} } })),
+        ['usage.json: route was /admin/v1/usage?month=<month>, now /admin/v1/usage'],
+    );
+});
+
 void test('shape comparison: name a member that was renamed', () => {
     const renamed = { ...ME, tenant_admin: undefined, is_admin: false };
     assert.deepEqual(problemsWith({ body: renamed }), [

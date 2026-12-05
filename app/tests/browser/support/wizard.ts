@@ -39,3 +39,12 @@ export async function testSignIn(page: Page, world: World, clientId: string, sub
     await page.getByRole('button', { name: 'Sign in with the identity provider' }).click();
     await expect(page.locator('[data-state=preview]')).toBeVisible();
 }
+
+/** A new account with a new organization whose tenant the wizard created. Returns the organization's id. */
+export async function organizationWithTenant(page: Page, app: RunningApp, world: World): Promise<string> {
+    const id = await openWizard(page, app);
+    await testSignIn(page, world, await namePair(page, world), `owner-${randomUUID()}`);
+    await page.getByRole('button', { name: 'Create the tenant' }).click();
+    await expect(page.locator('[data-state=done]')).toBeVisible();
+    return id;
+}

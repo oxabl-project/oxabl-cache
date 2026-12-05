@@ -2535,6 +2535,7 @@ name = "oxabl-cache-app"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "hmac",
  "laravel-rust",
  "mimalloc",
  "serde",
@@ -2544,6 +2545,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

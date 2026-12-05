@@ -7,12 +7,17 @@
 //! this test covers the client's calls and its decoders with real values.
 
 use app::cache::{
-    AdminClient, AdminProof, CacheClient, CacheId, Error, JoinDecision, Limits, NewAccessPolicy, NewSignIn, NewTenant,
-    OwnerKey, PolicyGrant, SessionToken, TenantId,
+    AdminClient, AdminProof, CacheClient, CacheId, CreatedTenant, Error, JoinDecision, Limits, NewAccessPolicy,
+    NewSignIn, NewTenant, OwnerKey, PolicyGrant, SessionToken, TenantId,
 };
+use app::config::billing::PlanLimits;
 use app::config::mode::{OperatorToken, ServerUrl};
+use app::hosted::{teardown, usage};
+use app::models::{CacheEvent, Membership, Notice, Organization, Role, User};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use laravel::db::{self, col};
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde::Deserialize;
 
@@ -35,13 +40,41 @@ struct Context {
     /// The request bob filed, which the owner decides.
     join_request: String,
     join_label: String,
-    /// The hosted app's operator token, scoped to tenant creation and reading.
+    /// The hosted app's operator token, with the scopes the hosted service needs.
     app_operator_token: String,
     /// An organization's public id, the name of the tenant the wizard creates.
     organization: String,
     wizard_client_id: String,
     /// A fresh ID token of the issuer for the wizard's client id.
     wizard_proof: String,
+    /// The server's `[notify]` secret, which the hosted app holds as `CACHE_EVENTS_SECRET`.
+    notify_secret: String,
+    /// The request of the server's event sink that carried the join request bob filed.
+    event_delivery: Delivery,
+    /// What bob filed with the join request, which no notice may carry.
+    join_descriptor: String,
+    join_id_token: String,
+}
+
+/// One request of the event sink, as the server sent it.
+#[derive(Deserialize)]
+struct Delivery {
+    timestamp: String,
+    signature: String,
+    body: String,
+}
+
+/// The hosted app, holding the server's `[notify]` secret, with the database queue as a deployment
+/// has it, so a queued job waits for a worker.
+fn hosted_with_the_servers_secret() -> Application {
+    app::testing::configure()
+        .with_env("HOSTED", "true")
+        .with_env("CACHE_EVENTS_SECRET", context().notify_secret)
+        .with_env("QUEUE_CONNECTION", "database")
+        .with_env("MAIL_MAILER", "log")
+        .with_env("LOG_CHANNEL", "stderr")
+        .with_env("LOG_LEVEL", "debug")
+        .create()
 }
 
 fn context() -> Context {
@@ -285,7 +318,8 @@ async fn the_apps_calls_work_against_a_real_server(_app: Application) {
         Error::Unauthenticated
     );
 
-    provisioning_creates_a_tenant_whose_proof_also_signs_in(&ctx, &server, &client).await;
+    let created = provisioning_creates_a_tenant_whose_proof_also_signs_in(&ctx, &server, &client).await;
+    usage_is_read_and_a_suspended_tenant_is_held(&ctx, &server, &created).await;
 }
 
 /// The hosted wizard's last step: the tenant is created with the proof on the public listener,
@@ -295,11 +329,19 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
     ctx: &Context,
     server: &ServerUrl,
     client: &CacheClient,
-) {
+) -> CreatedTenant {
     let operator: OperatorToken = ctx.app_operator_token.parse().expect("a token");
     let admin = AdminClient::new(server, operator, Limits::default());
+    // The organization's plan's limits, as billing gives them.
+    let plan = PlanLimits {
+        hard_bytes: 5 * 1024 * 1024 * 1024,
+        egress_bytes: 50 * 1024 * 1024 * 1024,
+        rate: 30,
+        burst: 60,
+    };
     let request = NewTenant {
         name: ctx.organization.clone(),
+        limits: Some(plan),
         admin: AdminProof {
             issuer: ctx.issuer.clone(),
             client_id: ctx.wizard_client_id.clone(),
@@ -312,6 +354,11 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
     assert_eq!(
         (created.name.as_str(), created.status.as_str()),
         (ctx.organization.as_str(), "active")
+    );
+    assert_eq!(
+        (created.hard_bytes, created.egress_bytes, created.rate, created.burst),
+        (Some(plan.hard_bytes), Some(plan.egress_bytes), plan.rate, plan.burst),
+        "the tenant is made with the plan's limits"
     );
     let again = admin.create_tenant(&request).await.expect("the identical request");
     assert_eq!(again, created, "the retry answers the same tenant");
@@ -335,4 +382,165 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
         (config.issuer.as_str(), config.client_id.as_str()),
         (ctx.issuer.as_str(), ctx.wizard_client_id.as_str())
     );
+
+    created
+}
+
+/// The hosted service's daily usage read, and deleting an organization: its tenant is suspended,
+/// and the app's scoped token may not delete it before 30 days of suspension by the server's clock.
+/// Then billing's calls: a resume and new limits.
+async fn usage_is_read_and_a_suspended_tenant_is_held(ctx: &Context, server: &ServerUrl, created: &CreatedTenant) {
+    let operator: OperatorToken = ctx.app_operator_token.parse().expect("a token");
+    let admin = AdminClient::new(server, operator, Limits::default());
+
+    let month = usage::month_of(usage::today());
+    let rows = admin.usage(&month).await.expect("the month's usage");
+    let requests: u64 = rows
+        .iter()
+        .filter(|row| row.tenant == ctx.tenant && row.metric == "requests")
+        .map(|row| row.value)
+        .sum();
+    assert!(requests >= 1, "the tenant's requests are counted: {rows:?}");
+
+    assert_eq!(created.suspended_at, None, "an active tenant has no suspension time");
+    let suspended = admin.suspend_tenant(&created.id).await.expect("suspended");
+    let suspended_at = suspended.suspended_at.expect("the server stamps the suspension");
+    assert_eq!(suspended.status, "suspended");
+    let again = admin.suspend_tenant(&created.id).await.expect("suspended again");
+    assert_eq!(
+        again.suspended_at,
+        Some(suspended_at),
+        "a repeated suspension keeps the time"
+    );
+    let held = admin.delete_tenant(&created.id).await.expect_err("held for 30 days");
+    assert!(held.is_conflict("delete_hold"), "{held:?}");
+    let read = admin.tenant(&created.id).await.expect("the tenant");
+    assert_eq!(
+        (read.status.as_str(), read.suspended_at),
+        ("suspended", Some(suspended_at))
+    );
+    assert!(
+        teardown::delete_after(suspended_at).expect("a time").as_second() >= suspended_at + 31 * 86_400,
+        "the sweep waits past the server's hold"
+    );
+
+    // Billing: a payment after a suspension resumes the tenant, and a plan change sets its limits.
+    let resumed = admin.resume_tenant(&created.id).await.expect("resumed");
+    assert_eq!((resumed.status.as_str(), resumed.suspended_at), ("active", None));
+    let business = PlanLimits {
+        hard_bytes: 500 * 1024 * 1024 * 1024,
+        egress_bytes: 5000 * 1024 * 1024 * 1024,
+        rate: 200,
+        burst: 400,
+    };
+    let set = admin
+        .set_quota(&created.id, &business)
+        .await
+        .expect("the plan's limits");
+    assert_eq!(
+        (set.hard_bytes, set.egress_bytes, set.rate, set.burst),
+        (
+            Some(business.hard_bytes),
+            Some(business.egress_bytes),
+            business.rate,
+            business.burst
+        )
+    );
+    let unknown: TenantId = "t_00000000000000000000000000".parse().expect("an id");
+    assert!(admin.tenant(&unknown).await.expect_err("no such tenant").is_not_found());
+}
+
+/// The server's event sink posted the batch with bob's join request to the app's address; the
+/// harness hands that request to the hook as it came: its body, timestamp and signature. The event
+/// is stored, a job is queued, and the worker queues one mail for each owner and admin of the
+/// organization whose tenant it is, which the log mailer writes. The harness checks that log for
+/// the secret, the ID token and the descriptor.
+#[laravel::test(app = hosted_with_the_servers_secret)]
+#[ignore = "needs a real server: run app/scripts/full-stack.sh"]
+async fn the_servers_events_become_notices(app: Application) {
+    // The app's log on standard error, as a deployment writes it: the harness reads it.
+    let _log = app.init_logging().expect("the app's log");
+    let ctx = context();
+    let organization = create!(Organization {
+        public_id: Organization::new_public_id(),
+        name: "Full Stack Works",
+    })
+    .await
+    .expect("an organization");
+    let mut organization = organization;
+    update!(organization {
+        tenant_id: Some(ctx.tenant.to_string())
+    })
+    .await
+    .expect("the tenant");
+    let mut people = Vec::new();
+    for (email, role) in [
+        ("owner@example.test", Role::Owner),
+        ("admin@example.test", Role::Admin),
+        ("member@example.test", Role::Member),
+    ] {
+        let user = create!(User::factory() { email: email }).await.expect("an account");
+        create!(Membership {
+            organization_id: organization.id,
+            user_id: user.id,
+            role: role
+        })
+        .await
+        .expect("a membership");
+        people.push(user);
+    }
+    let delivery = &ctx.event_delivery;
+
+    app.post("/hooks/cache")
+        .header("content-type", "application/json")
+        .header("oxabl-cache-timestamp", &delivery.timestamp)
+        .header("oxabl-cache-signature", &delivery.signature)
+        .body(delivery.body.clone())
+        .await
+        .assert_ok();
+
+    let event = CacheEvent::first_where(CacheEvent::kind.eq("join_request.created"))
+        .await
+        .expect("a query")
+        .expect("the join request's event");
+    assert_eq!(event.tenant_id, ctx.tenant.to_string());
+    assert_eq!(event.organization_id, Some(organization.id));
+    let data: serde_json::Value = serde_json::from_str(&event.data).expect("the event's data");
+    assert_eq!(data["request"], ctx.join_request.as_str());
+    let queued = |name: &'static str| async move {
+        db::table("jobs")
+            .filter(col("payload").like(format!("%{name}%")))
+            .count()
+            .await
+            .expect("a count")
+    };
+    assert_eq!(
+        queued("notices.send").await,
+        1,
+        "one job for the event, waiting for a worker"
+    );
+
+    app.command("queue:work --max-jobs=1").await.assert_successful();
+    assert_eq!(queued("notices.send").await, 0);
+    let jobs = db::table("jobs").count().await.expect("a count");
+    assert!(jobs >= 2, "a queued mail for the owner and one for the admin: {jobs}");
+    let mailed: Vec<i64> = Notice::query()
+        .filter(Notice::cache_event_id.eq(event.id))
+        .order_by(Notice::user_id.asc())
+        .pluck(Notice::user_id)
+        .await
+        .expect("the notices");
+    assert_eq!(
+        mailed,
+        [people[0].id, people[1].id],
+        "the owner and the admin, not the member"
+    );
+
+    app.command("queue:work --stop-when-empty").await.assert_successful();
+    assert_eq!(db::table("jobs").count().await.expect("a count"), 0);
+    assert_eq!(db::table("failed_jobs").count().await.expect("a count"), 0);
+    let id_token_signature = ctx.join_id_token.rsplit('.').next().expect("a signature");
+    assert!(id_token_signature.len() >= 20 && ctx.join_descriptor.len() >= 20);
+    // The harness reads the log this test writes for these and for the subject.
+    println!("notices-full-stack: mailed {}", mailed.len());
 }

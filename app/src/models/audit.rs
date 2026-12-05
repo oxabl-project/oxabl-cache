@@ -28,6 +28,18 @@ pub enum AuditAction {
     MemberLeft,
     TenantCreated,
     TenantAdopted,
+    DeletionRequested,
+    DeletionStopped,
+    CheckoutStarted,
+    PortalOpened,
+    SubscriptionChanged,
+    SubscriptionCanceled,
+    PaymentFailed,
+    PaymentRecovered,
+    QuotaSet,
+    BillingSuspended,
+    BillingResumed,
+    Lapsed,
 }
 
 impl AuditAction {
@@ -43,6 +55,18 @@ impl AuditAction {
             Self::MemberLeft => "member.left",
             Self::TenantCreated => "tenant.created",
             Self::TenantAdopted => "tenant.adopted",
+            Self::DeletionRequested => "organization.deleting",
+            Self::DeletionStopped => "organization.deletion_stopped",
+            Self::CheckoutStarted => "billing.checkout_started",
+            Self::PortalOpened => "billing.portal_opened",
+            Self::SubscriptionChanged => "billing.subscription_changed",
+            Self::SubscriptionCanceled => "billing.subscription_canceled",
+            Self::PaymentFailed => "billing.payment_failed",
+            Self::PaymentRecovered => "billing.payment_recovered",
+            Self::QuotaSet => "billing.quota_set",
+            Self::BillingSuspended => "billing.suspended",
+            Self::BillingResumed => "billing.resumed",
+            Self::Lapsed => "organization.lapsed",
         }
     }
 }

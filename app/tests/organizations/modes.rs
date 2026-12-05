@@ -15,6 +15,7 @@ fn new_paths() -> Vec<String> {
         "/orgs/create",
         "/invitation",
         "/invitations/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "/hooks/stripe",
     ]
     .map(str::to_owned)
     .to_vec();
@@ -26,6 +27,11 @@ fn new_paths() -> Vec<String> {
         "/invitations/1",
         "/invitations/1/resend",
         "/audit-log",
+        "/notices",
+        "/deletion",
+        "/billing",
+        "/billing/plan",
+        "/billing/portal",
         "/identity-provider",
         "/identity-provider/pair",
         "/identity-provider/start",
