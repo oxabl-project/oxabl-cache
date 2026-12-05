@@ -340,6 +340,12 @@ Subcommands:
   orphans, which the orphan scan removes.
 - `scrub [--cache c_…]` prints one JSON line per cache.
 - `check-store` runs the S3 probe and prints the capabilities.
+- `check-config` loads the configuration with the environment overlay, reads every secret
+  `serve` reads at start (from its file or variable) and checks its form, and refuses what
+  `serve` would refuse, without opening the database or the store. It prints one JSON line:
+  the listen address, `public_url`, and the kinds of metadata and store, never a secret, an
+  endpoint or a bucket. A refusal names the key or the variable. Run it where the server
+  will run, with its environment, before a deploy (hosting/deploy-cloud.md).
 
 ## Backup and restore
 

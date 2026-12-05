@@ -63,6 +63,7 @@ async fn main() -> ExitCode {
         Command::Init => commands::init(&config).await,
         Command::OperatorToken(wanted) => commands::create_operator_token(&config, &wanted).await,
         Command::Scrub { cache } => commands::scrub(&config, cache.as_deref()).await,
+        Command::CheckConfig => commands::check_config(&config),
         Command::CheckStore => commands::check_store(&config).await,
         Command::Backup { to } => commands::backup(&config, &to),
         Command::Migrate(_) | Command::Help | Command::Keygen => Ok(()),
