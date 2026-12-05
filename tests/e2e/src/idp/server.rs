@@ -25,6 +25,7 @@ pub struct Seen {
     pub sni: Option<String>,
     pub host: String,
     pub path: String,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Default)]
@@ -199,6 +200,11 @@ async fn serve(state: Arc<State>, acceptor: TlsAcceptor, listener: TcpListener) 
                 })
                 .unwrap_or("")
                 .to_owned();
+            let user_agent = text.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("user-agent")
+                    .then(|| value.trim().to_owned())
+            });
             let length: usize = text
                 .lines()
                 .find_map(|line| {
@@ -220,6 +226,7 @@ async fn serve(state: Arc<State>, acceptor: TlsAcceptor, listener: TcpListener) 
                 sni,
                 host: host.clone(),
                 path: path.clone(),
+                user_agent,
             });
             match route(&state, &host, &method, &path, &body) {
                 Answer::Bytes(bytes) => {

@@ -51,7 +51,7 @@ pub async fn list_join_requests(
 ) -> Result<Vec<JoinRequestInfo>, OwnerError> {
     check_server(&config.server).map_err(|e| OwnerError::Open(e.into()))?;
     let roots = roots::load(config.ca_file.as_deref()).map_err(|e| OwnerError::Open(e.into()))?;
-    let http = http_client(1, &roots).map_err(|_| OwnerError::Unreachable)?;
+    let http = http_client(1, &roots, &config.program).map_err(|_| OwnerError::Unreachable)?;
     let server = config.server.as_str().trim_end_matches('/').to_owned();
     let dirs = StateDirs::new(config.state_dir.as_deref());
     let auth = Authenticator::establish(

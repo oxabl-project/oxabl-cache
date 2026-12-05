@@ -10,6 +10,9 @@ use crate::cli::{Cli, ModeArg};
 use crate::failure::Failure;
 use crate::secrets;
 
+/// The program name in the `User-Agent` of every request.
+pub const PROGRAM: &str = "cli";
+
 /// The flags every command shares.
 pub struct Context {
     repo: Option<PathBuf>,
@@ -136,6 +139,7 @@ impl Context {
         };
         let mut config = Config::from_repo(&self.repo_root()?)
             .map_err(Failure::usage)?
+            .with_program(PROGRAM)
             .with_credentials(self.credentials()?)
             .with_identity(source);
         if let Some(path) = protected {
@@ -168,7 +172,9 @@ impl Context {
 
     /// Like [`Context::config`] without an identity: for commands that only log in or out.
     pub fn session_config(&self) -> Result<Config, Failure> {
-        let mut config = Config::from_repo(&self.repo_root()?).map_err(Failure::usage)?;
+        let mut config = Config::from_repo(&self.repo_root()?)
+            .map_err(Failure::usage)?
+            .with_program(PROGRAM);
         if let Some(dir) = &self.state_dir {
             config = config.with_state_dir(dir.clone());
         }

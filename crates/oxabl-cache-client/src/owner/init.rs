@@ -10,7 +10,7 @@ use super::error::OwnerError;
 use super::members::check_label;
 use crate::api::{Api, http_client};
 use crate::auth::Authenticator;
-use crate::config::{ConfigError, Credentials, check_server, owner_key_text, roots};
+use crate::config::{ConfigError, Credentials, Program, check_server, owner_key_text, roots};
 use crate::error::OpenError;
 use crate::progress::Progress;
 use crate::state::StateDirs;
@@ -27,6 +27,7 @@ pub struct InitRequest {
     client_ids: Vec<String>,
     state_dir: Option<PathBuf>,
     ca_file: Option<PathBuf>,
+    program: Program,
 }
 
 impl InitRequest {
@@ -42,6 +43,7 @@ impl InitRequest {
             client_ids: Vec::new(),
             state_dir: None,
             ca_file: None,
+            program: Program::default(),
         }
     }
 
@@ -67,6 +69,12 @@ impl InitRequest {
 
     pub fn with_ca_file(mut self, path: PathBuf) -> Self {
         self.ca_file = Some(path);
+        self
+    }
+
+    /// The name of the calling program in the `User-Agent`, as [`Config::with_program`].
+    pub fn with_program(mut self, program: &str) -> Self {
+        self.program = Program::new(program);
         self
     }
 }
@@ -95,7 +103,7 @@ pub async fn init(request: InitRequest) -> Result<InitReport, OwnerError> {
     let cache = CacheId::from_text(&request.cache).map_err(|_| invalid("cache"))?;
     check_label(&request.label)?;
     let roots = roots::load(request.ca_file.as_deref()).map_err(|e| OwnerError::Open(e.into()))?;
-    let http = http_client(32, &roots).map_err(|_| OwnerError::Unreachable)?;
+    let http = http_client(32, &roots, &request.program).map_err(|_| OwnerError::Unreachable)?;
     let state = StateDirs::new(request.state_dir.as_deref());
     let server = request.server.as_str().trim_end_matches('/').to_owned();
     let auth = Authenticator::establish(

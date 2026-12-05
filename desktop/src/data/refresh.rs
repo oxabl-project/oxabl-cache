@@ -14,6 +14,9 @@ use super::worker::{Context, Event};
 const RECENT: usize = 30;
 const SPEED_SAMPLE: usize = 8;
 
+/// The program name in the `User-Agent` of every request.
+pub(crate) const PROGRAM: &str = "desktop";
+
 pub(crate) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -25,6 +28,7 @@ pub(crate) fn now() -> u64 {
 pub(crate) fn config_of(context: &Context, invite: &Invite) -> Config {
     let mut config = invite
         .config()
+        .with_program(PROGRAM)
         .with_state_dir(context.paths.state_dir.clone())
         .with_credentials(credentials::credentials_of(context, invite));
     if let Some(ca) = &context.paths.ca_file {

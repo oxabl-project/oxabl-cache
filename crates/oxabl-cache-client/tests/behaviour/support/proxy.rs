@@ -27,6 +27,7 @@ pub struct Seen {
     pub method: String,
     pub path: String,
     pub authorization: Option<String>,
+    pub user_agent: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -304,6 +305,11 @@ async fn handle(state: Arc<State>, request: Request<Incoming>) -> Result<Reply, 
         authorization: parts
             .headers
             .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned),
+        user_agent: parts
+            .headers
+            .get("user-agent")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned),
         body: body.clone(),

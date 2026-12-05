@@ -23,6 +23,7 @@ use serde::Deserialize;
 use tracing::trace;
 
 use crate::auth::Authenticator;
+use crate::config::Program;
 use crate::progress::Progress;
 use crate::stats::Counters;
 
@@ -46,14 +47,16 @@ pub(crate) struct Api {
     counters: Arc<Counters>,
 }
 
-/// An HTTP client for the server and the object store: TLS 1.3, no redirects, no total timeout
-/// so that a slow transfer that keeps moving is never cut off. `roots` are added to the
-/// system roots.
+/// An HTTP client for the server, the identity provider and the object store: TLS 1.3, no
+/// redirects, no total timeout so that a slow transfer that keeps moving is never cut off, and
+/// the `User-Agent` of `program` on every request. `roots` are added to the system roots.
 pub(crate) fn http_client(
     connections: usize,
     roots: &[reqwest::Certificate],
+    program: &Program,
 ) -> Result<Client, reqwest::Error> {
     let mut builder = Client::builder()
+        .user_agent(program.user_agent())
         .tls_version_min(reqwest::tls::Version::TLS_1_3)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)

@@ -22,7 +22,7 @@ use url::Url;
 
 use crate::api::http_client;
 use crate::auth::Authenticator;
-use crate::config::{Config, ConfigError, Credentials, check_server, roots};
+use crate::config::{Config, ConfigError, Credentials, Program, check_server, roots};
 use crate::error::OpenError;
 use crate::me::Me;
 use crate::state::StateDirs;
@@ -123,6 +123,7 @@ pub struct TenantTarget {
     credentials: Credentials,
     state_dir: Option<PathBuf>,
     ca_file: Option<PathBuf>,
+    program: Program,
 }
 
 impl TenantTarget {
@@ -138,6 +139,7 @@ impl TenantTarget {
             credentials: Credentials::Auto,
             state_dir: None,
             ca_file: None,
+            program: Program::default(),
         })
     }
 
@@ -151,6 +153,7 @@ impl TenantTarget {
             credentials: config.credentials.clone(),
             state_dir: config.state_dir.clone(),
             ca_file: config.ca_file.clone(),
+            program: config.program.clone(),
         }
     }
 
@@ -178,6 +181,12 @@ impl TenantTarget {
         self
     }
 
+    /// The name of the calling program in the `User-Agent`, as [`Config::with_program`].
+    pub fn with_program(mut self, program: &str) -> Self {
+        self.program = Program::new(program);
+        self
+    }
+
     pub fn server(&self) -> &Url {
         &self.server
     }
@@ -185,6 +194,10 @@ impl TenantTarget {
     /// The tenant id, `t_…`.
     pub fn tenant(&self) -> String {
         self.tenant.to_text()
+    }
+
+    pub(crate) fn program(&self) -> &Program {
+        &self.program
     }
 
     pub(crate) fn ca_file(&self) -> Option<&std::path::Path> {
@@ -289,7 +302,7 @@ impl Wire {
     async fn establish(target: &TenantTarget) -> Result<Self, TenantError> {
         check_server(&target.server)?;
         let roots = roots::load(target.ca_file.as_deref())?;
-        let http = http_client(1, &roots).map_err(|_| TenantError::Unreachable)?;
+        let http = http_client(1, &roots, &target.program).map_err(|_| TenantError::Unreachable)?;
         let server = target.server.as_str().trim_end_matches('/').to_owned();
         let state = StateDirs::new(target.state_dir.as_deref());
         let auth = Authenticator::establish(
