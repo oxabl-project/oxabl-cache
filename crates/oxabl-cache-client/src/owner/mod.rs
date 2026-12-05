@@ -60,18 +60,21 @@ impl Owner {
         self.cache.inner.pins.cache.to_text()
     }
 
-    /// The issuer and client id of the `[login]` table of `.oxabl/cache.toml`, the client id
-    /// defaulting to `oxabl-cache:<tenant>`. `missing` is the refusal when there is no table.
-    pub(crate) fn pinned_sign_in(
+    /// The issuer and the loopback client id of the `[login]` table of `.oxabl/cache.toml`:
+    /// the client id that join tokens carry. It is `loopback_client_id`, else `client_id`, else
+    /// `oxabl-cache:<tenant>`. `missing` is the refusal when there is no table.
+    pub(crate) fn pinned_join_sign_in(
         &self,
         missing: &'static str,
     ) -> Result<(String, String), OwnerError> {
         let pins = &self.cache.inner.pins;
         let login = pins.login.as_ref().ok_or(OwnerError::Invalid(missing))?;
         let client_id = login
-            .client_id
-            .clone()
-            .unwrap_or_else(|| oxabl_cache_crypto::vault::default_client_id(&pins.tenant));
+            .flow_client_id(crate::login::SignInFlow::Loopback)
+            .map_or_else(
+                || oxabl_cache_crypto::vault::default_client_id(&pins.tenant),
+                str::to_owned,
+            );
         Ok((
             login.issuer.as_str().trim_end_matches('/').to_owned(),
             client_id,

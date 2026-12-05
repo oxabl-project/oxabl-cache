@@ -8,6 +8,7 @@ use url::Url;
 
 use super::error::ConfigError;
 use super::owner_key::parse_owner_key;
+use crate::login::SignInFlow;
 
 const KEYS: [&str; 6] = [
     "server",
@@ -29,11 +30,44 @@ pub(crate) struct RepoFile {
     pub login: Option<LoginPins>,
 }
 
-/// Where people of this repository sign in: the `[login]` table.
+/// Where people of this repository sign in: the `[login]` table. `client_id` serves every
+/// flow without a key of its own; `device_client_id` serves `login` and `loopback_client_id`
+/// serves `join` and the owner's check of join tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoginPins {
     pub issuer: Url,
     pub client_id: Option<String>,
+    pub device_client_id: Option<String>,
+    pub loopback_client_id: Option<String>,
+}
+
+impl LoginPins {
+    /// The id the file pins for `flow`: its own key, else `client_id`.
+    pub fn flow_client_id(&self, flow: SignInFlow) -> Option<&str> {
+        let own = match flow {
+            SignInFlow::Device => self.device_client_id.as_deref(),
+            SignInFlow::Loopback => self.loopback_client_id.as_deref(),
+        };
+        own.or(self.client_id.as_deref())
+    }
+
+    /// Every client id the file pins, each once.
+    pub fn client_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for id in [
+            &self.client_id,
+            &self.device_client_id,
+            &self.loopback_client_id,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
 }
 
 #[derive(Deserialize)]
@@ -41,7 +75,11 @@ pub(crate) struct LoginPins {
 struct RawLogin {
     issuer: String,
     client_id: Option<String>,
+    device_client_id: Option<String>,
+    loopback_client_id: Option<String>,
 }
+
+const SECRET_REFUSED: &str = "the client secret comes from the server; remove it from cache.toml";
 
 #[derive(Deserialize)]
 struct Raw {
@@ -101,6 +139,13 @@ impl RepoFile {
         if let Some(key) = table.keys().find(|k| !KEYS.contains(&k.as_str())) {
             return Err(ConfigError::UnknownKey(key.clone()));
         }
+        if table
+            .get("login")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|login| login.contains_key("client_secret"))
+        {
+            return Err(ConfigError::Invalid(SECRET_REFUSED));
+        }
         let raw: Raw = table
             .try_into()
             .map_err(|e: toml::de::Error| ConfigError::Parse(e.message().to_owned()))?;
@@ -121,17 +166,24 @@ impl RepoFile {
             login: raw
                 .login
                 .map(|login| {
-                    if login
-                        .client_id
-                        .as_deref()
-                        .is_some_and(|id| !oxabl_cache_crypto::vault::client_id_valid(id))
-                    {
-                        return Err(ConfigError::Invalid("login.client_id"));
+                    for (id, key) in [
+                        (&login.client_id, "login.client_id"),
+                        (&login.device_client_id, "login.device_client_id"),
+                        (&login.loopback_client_id, "login.loopback_client_id"),
+                    ] {
+                        if id
+                            .as_deref()
+                            .is_some_and(|id| !oxabl_cache_crypto::vault::client_id_valid(id))
+                        {
+                            return Err(ConfigError::Invalid(key));
+                        }
                     }
                     Ok::<_, ConfigError>(LoginPins {
                         issuer: Url::parse(&login.issuer)
                             .map_err(|_| ConfigError::Invalid("login.issuer"))?,
                         client_id: login.client_id,
+                        device_client_id: login.device_client_id,
+                        loopback_client_id: login.loopback_client_id,
                     })
                 })
                 .transpose()?,

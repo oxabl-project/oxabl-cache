@@ -12,18 +12,19 @@ pub(crate) fn audience(tenant: &TenantId) -> String {
 }
 
 /// The audiences an ID token may carry: the tenant's default, which workload issuers mint for,
-/// and the client id the repository pins for people's sign-ins.
+/// and the client ids of people's sign-ins: the one of the flow being checked, or every one the
+/// repository pins for a token that came from elsewhere.
 #[derive(Debug, Clone)]
 pub(crate) struct Audiences {
     workload: String,
-    client_id: Option<String>,
+    client_ids: Vec<String>,
 }
 
 impl Audiences {
-    pub fn new(tenant: &TenantId, client_id: Option<&str>) -> Self {
+    pub fn new(tenant: &TenantId, client_ids: &[String]) -> Self {
         Self {
             workload: audience(tenant),
-            client_id: client_id.map(str::to_owned),
+            client_ids: client_ids.to_vec(),
         }
     }
 
@@ -34,7 +35,8 @@ impl Audiences {
 
     /// Refuses a token minted for any other audience.
     pub fn check(&self, token: &SecretString) -> Result<(), IdTokenError> {
-        let accepted = std::iter::once(self.workload.as_str()).chain(self.client_id.as_deref());
+        let accepted = std::iter::once(self.workload.as_str())
+            .chain(self.client_ids.iter().map(String::as_str));
         check_audience(token, &accepted.collect::<Vec<_>>())
     }
 }

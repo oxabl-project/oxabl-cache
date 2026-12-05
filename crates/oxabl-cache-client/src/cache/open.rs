@@ -32,11 +32,7 @@ pub(super) async fn open(config: Config) -> Result<Cache, OpenError> {
         &http,
         &server,
         config.pins.tenant,
-        config
-            .pins
-            .login
-            .as_ref()
-            .and_then(|l| l.client_id.as_deref()),
+        &config.pins.client_ids(),
         &state,
     )
     .await?;

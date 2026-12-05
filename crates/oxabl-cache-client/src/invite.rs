@@ -11,6 +11,7 @@ use url::Url;
 use crate::config::{
     Config, ConfigError, DEFAULT_CONNECTIONS, Pins, check_server, owner_key_text, parse_owner_key,
 };
+use crate::login::SignInFlow;
 use crate::mode::Mode;
 
 const PREFIX: &str = "oxc-invite:";
@@ -37,11 +38,14 @@ pub struct Invite {
     name: String,
 }
 
-/// Where the invited sign in: an OIDC issuer and its public client.
+/// Where the invited sign in: an OIDC issuer and its public client, and the clients of the
+/// device and loopback flows when they differ from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SignIn {
     issuer: Url,
     client_id: String,
+    device_client_id: Option<String>,
+    loopback_client_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -58,6 +62,10 @@ struct Wire {
     issuer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device_client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loopback_client_id: Option<String>,
 }
 
 fn displayable(text: &str, limit: usize) -> bool {
@@ -87,6 +95,23 @@ impl Invite {
         Ok(invite)
     }
 
+    /// The same invitation with own client ids for the device flow (`login`) and the loopback
+    /// flow (`join`). An id equal to the sign-in's client id is no own id, so an invite whose
+    /// flows share one id stays readable by older apps.
+    pub fn with_flow_clients(
+        mut self,
+        device: Option<&str>,
+        loopback: Option<&str>,
+    ) -> Result<Invite, ConfigError> {
+        let sign_in = self.sign_in.as_mut().ok_or(ConfigError::Invalid(
+            "flow client ids need an issuer and a client id",
+        ))?;
+        sign_in.device_client_id = own(device, &sign_in.client_id);
+        sign_in.loopback_client_id = own(loopback, &sign_in.client_id);
+        self.check()?;
+        Ok(self)
+    }
+
     fn check(&self) -> Result<(), ConfigError> {
         check_server(&self.server)?;
         if let Some(sign_in) = &self.sign_in {
@@ -95,6 +120,14 @@ impl Invite {
             }
             if !displayable(&sign_in.client_id, 256) {
                 return Err(ConfigError::Invalid("client id"));
+            }
+            for (id, what) in [
+                (&sign_in.device_client_id, "device client id"),
+                (&sign_in.loopback_client_id, "loopback client id"),
+            ] {
+                if id.as_deref().is_some_and(|id| !displayable(id, 256)) {
+                    return Err(ConfigError::Invalid(what));
+                }
             }
         }
         if !displayable(&self.name, MAX_NAME) {
@@ -142,8 +175,19 @@ impl Invite {
                 .collect::<Result<_, _>>()?,
             min_roster_version: wire.min_roster_version,
             sign_in: match (wire.issuer, wire.client_id) {
-                (Some(issuer), Some(client_id)) => Some(SignIn::new(&issuer, client_id)?),
-                (None, None) => None,
+                (Some(issuer), Some(client_id)) => {
+                    let mut sign_in = SignIn::new(&issuer, client_id)?;
+                    sign_in.device_client_id =
+                        own(wire.device_client_id.as_deref(), &sign_in.client_id);
+                    sign_in.loopback_client_id =
+                        own(wire.loopback_client_id.as_deref(), &sign_in.client_id);
+                    Some(sign_in)
+                }
+                (None, None)
+                    if wire.device_client_id.is_none() && wire.loopback_client_id.is_none() =>
+                {
+                    None
+                }
                 _ => return Err(ConfigError::Invalid("the invite is damaged")),
             },
             name: wire.name,
@@ -164,6 +208,14 @@ impl Invite {
             min_roster_version: self.min_roster_version,
             issuer: self.sign_in.as_ref().map(|s| s.issuer.to_string()),
             client_id: self.sign_in.as_ref().map(|s| s.client_id.clone()),
+            device_client_id: self
+                .sign_in
+                .as_ref()
+                .and_then(|s| s.device_client_id.clone()),
+            loopback_client_id: self
+                .sign_in
+                .as_ref()
+                .and_then(|s| s.loopback_client_id.clone()),
         };
         let mut bytes = serde_json::to_vec(&wire).expect("an invite serialises");
         let check = check_bytes(&bytes);
@@ -182,6 +234,8 @@ impl Invite {
                 login: self.sign_in.as_ref().map(|s| crate::config::LoginPins {
                     issuer: s.issuer.clone(),
                     client_id: Some(s.client_id.clone()),
+                    device_client_id: s.device_client_id.clone(),
+                    loopback_client_id: s.loopback_client_id.clone(),
                 }),
             },
             server: self.server.clone(),
@@ -205,11 +259,20 @@ impl Invite {
             .map(|key| format!("\"{}\"", owner_key_text(key)))
             .collect();
         let login = self.sign_in.as_ref().map_or_else(String::new, |s| {
-            format!(
+            let mut table = format!(
                 "\n[login]\nissuer = \"{}\"\nclient_id = \"{}\"\n",
                 s.issuer.as_str().trim_end_matches('/'),
                 s.client_id
-            )
+            );
+            for (key, id) in [
+                ("device_client_id", &s.device_client_id),
+                ("loopback_client_id", &s.loopback_client_id),
+            ] {
+                if let Some(id) = id {
+                    table.push_str(&format!("{key} = \"{id}\"\n"));
+                }
+            }
+            table
         });
         format!(
             "server = \"{}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [{}]\nmin_roster_version = {}\n{login}",
@@ -243,6 +306,23 @@ impl Invite {
             .as_ref()
             .map(|s| (s.issuer.as_str(), s.client_id.as_str()))
     }
+
+    /// The client id a flow signs in with: its own, else the sign-in's; `None` when members
+    /// bring a token.
+    pub fn flow_client_id(&self, flow: SignInFlow) -> Option<&str> {
+        self.sign_in.as_ref().map(|s| {
+            let own = match flow {
+                SignInFlow::Device => s.device_client_id.as_deref(),
+                SignInFlow::Loopback => s.loopback_client_id.as_deref(),
+            };
+            own.unwrap_or(&s.client_id)
+        })
+    }
+}
+
+/// `id` as a flow's own client id: `None` when it is the sign-in's.
+fn own(id: Option<&str>, client_id: &str) -> Option<String> {
+    id.filter(|id| *id != client_id).map(str::to_owned)
 }
 
 impl SignIn {
@@ -250,6 +330,8 @@ impl SignIn {
         Ok(SignIn {
             issuer: Url::parse(issuer).map_err(|_| ConfigError::Invalid("issuer"))?,
             client_id,
+            device_client_id: None,
+            loopback_client_id: None,
         })
     }
 }

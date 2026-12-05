@@ -179,3 +179,6 @@ which proves that the tenant owns the registration, and `--id-token-file` takes 
 (at most 10 minutes old; the file's mode is 0600). `tenant sign-in show` (with the name of the required claim, if any) and `tenant sign-in clear` read and
 remove the pair. The provider needs a public client for the device grant. An owner can then put the issuer and the client id
 in the invite: `oxabl-cache invite --name <codebase> --issuer <url> --client-id <id>`.
+A provider that needs a client per kind of app (Auth0, Google) gets one for the device grant of `login` and one for the browser sign-in of `join`:
+`oxabl-cache tenant sign-in client set --flow device --client-id <id>` and `--flow loopback` name them (client.md, "Administering the tenant"),
+and `invite` takes them as `--device-client-id` and `--loopback-client-id`.

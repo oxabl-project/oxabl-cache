@@ -53,7 +53,7 @@ fn device_identity(context: &Context, path: &Path) -> Result<(Identity, bool), F
 
 /// Shows the sign-in page: the `BROWSER` program when set, else `xdg-open`, and always the
 /// address on stderr.
-fn open_page(url: &str) {
+pub fn open_page(url: &str) {
     eprintln!("Sign in at: {url}");
     let program = std::env::var("BROWSER")
         .ok()
@@ -79,6 +79,7 @@ pub async fn run(context: &Context, args: JoinArgs) -> Result<(), Failure> {
         &descriptor,
         args.issuer.as_deref(),
         args.client_id.as_deref(),
+        &|notice| eprintln!("note: {notice}"),
         &open_page,
     )
     .await

@@ -24,7 +24,7 @@ pub struct InitRequest {
     label: String,
     identity: Identity,
     credentials: Credentials,
-    client_id: Option<String>,
+    client_ids: Vec<String>,
     state_dir: Option<PathBuf>,
     ca_file: Option<PathBuf>,
 }
@@ -39,16 +39,19 @@ impl InitRequest {
             label: label.to_owned(),
             identity,
             credentials: Credentials::Auto,
-            client_id: None,
+            client_ids: Vec::new(),
             state_dir: None,
             ca_file: None,
         }
     }
 
-    /// The client id of the person's sign-in, when the credential is an ID token minted for it
-    /// rather than for `oxabl-cache:<tenant>`.
+    /// A client id of the person's sign-in, when the credential is an ID token minted for it
+    /// rather than for `oxabl-cache:<tenant>`. Each call adds one: the sign-in's, the device
+    /// flow's or the loopback flow's.
     pub fn with_client_id(mut self, client_id: &str) -> Self {
-        self.client_id = Some(client_id.to_owned());
+        if !self.client_ids.iter().any(|id| id == client_id) {
+            self.client_ids.push(client_id.to_owned());
+        }
         self
     }
 
@@ -100,7 +103,7 @@ pub async fn init(request: InitRequest) -> Result<InitReport, OwnerError> {
         &http,
         &server,
         tenant,
-        request.client_id.as_deref(),
+        &request.client_ids,
         &state,
     )
     .await

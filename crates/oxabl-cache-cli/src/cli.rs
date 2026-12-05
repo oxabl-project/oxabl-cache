@@ -105,7 +105,8 @@ pub enum Command {
     /// Ask to join this cache: sign in through the browser and file a request for this device.
     Join(JoinArgs),
     /// Verify pending join requests and add the devices a rule admits; needs an owner identity.
-    /// A request must carry the audience `[login] client_id` pins (default `oxabl-cache:<tenant>`).
+    /// A request must carry the loopback client id `[login]` pins: `loopback_client_id`, else
+    /// `client_id`, else `oxabl-cache:<tenant>`.
     Approve(ApproveArgs),
     /// Log in with a device code and store a session.
     Login(LoginArgs),
@@ -163,6 +164,12 @@ pub struct InitArgs {
     /// The client id the owner's ID token was minted for, when it is not `oxabl-cache:<tenant>`.
     #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
     pub client_id: Option<String>,
+    /// The device flow's own client id, which the owner's ID token may also carry.
+    #[arg(long, value_name = "ID")]
+    pub device_client_id: Option<String>,
+    /// The loopback flow's own client id, which the owner's ID token may also carry.
+    #[arg(long, value_name = "ID")]
+    pub loopback_client_id: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -271,8 +278,8 @@ pub enum OwnerCommand {
     },
     /// Keep this owner identity in an owner vault on the server, under a new passphrase that is
     /// shown once, so the dashboard can approve joins with it. The vault pins the `[login]`
-    /// issuer and client id of `.oxabl/cache.toml`; run it again after the client id changes
-    /// there, to re-pin.
+    /// issuer and loopback client id of `.oxabl/cache.toml` (`loopback_client_id`, else
+    /// `client_id`); run it again after that id changes there, to re-pin.
     Vault,
 }
 
@@ -282,8 +289,8 @@ pub struct JoinArgs {
     #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER")]
     pub issuer: Option<String>,
     /// The client id at the issuer, which the ID token's audience must match; default:
-    /// `[login] client_id`, else the one the server names for the issuer, else
-    /// `oxabl-cache:<tenant>`.
+    /// `[login] loopback_client_id`, else `[login] client_id`, else the loopback client the
+    /// server names for the issuer, else `oxabl-cache:<tenant>`.
     #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
     pub client_id: Option<String>,
 }
@@ -311,9 +318,15 @@ pub struct InviteArgs {
     /// people join with an access token instead.
     #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER", requires = "client_id")]
     pub issuer: Option<String>,
-    /// The public client id of the device login.
+    /// The public client id people sign in as.
     #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID", requires = "issuer")]
     pub client_id: Option<String>,
+    /// The device flow's own client id, when the issuer needs one for the device login.
+    #[arg(long, value_name = "ID", requires = "issuer")]
+    pub device_client_id: Option<String>,
+    /// The loopback flow's own client id, when the issuer needs one for the browser join.
+    #[arg(long, value_name = "ID", requires = "issuer")]
+    pub loopback_client_id: Option<String>,
 }
 
 #[derive(Args)]
@@ -322,8 +335,8 @@ pub struct LoginArgs {
     #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER")]
     pub issuer: Option<String>,
     /// The client id registered with the issuer for the device grant; default:
-    /// `[login] client_id` of `.oxabl/cache.toml`, else the one the server names for the issuer,
-    /// else `oxabl-cache:<tenant>`.
+    /// `[login] device_client_id` of `.oxabl/cache.toml`, else `[login] client_id`, else the
+    /// device client the server names for the issuer, else `oxabl-cache:<tenant>`.
     #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
     pub client_id: Option<String>,
 }
@@ -403,7 +416,7 @@ pub enum TenantCommand {
     /// The issuers whose ID tokens the tenant accepts.
     #[command(subcommand)]
     Issuer(IssuerCommand),
-    /// The issuer and client id the tenant's people sign in with.
+    /// The issuer and client ids the tenant's people sign in with.
     #[command(subcommand)]
     SignIn(SignInCommand),
     /// Which claim value signs a person in, and what they get.
@@ -451,13 +464,62 @@ pub enum IssuerCommand {
 
 #[derive(Subcommand)]
 pub enum SignInCommand {
-    /// Show the sign-in issuer and client id, or that there is none.
+    /// Show the sign-in issuer and client id, and the client of each flow, or that there is
+    /// none.
     Show,
     /// Set the sign-in pair. It needs a fresh ID token for the pair as proof: by default the
     /// command signs you in at the issuer with a device code and uses that token.
     Set(SignInSetArgs),
     /// Clear the sign-in and release its client id.
     Clear,
+    /// The own client id of the device flow (`login`) or the loopback flow (`join`), for an
+    /// issuer that needs one client per kind of app.
+    #[command(subcommand)]
+    Client(SignInClientCommand),
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum FlowArg {
+    /// The device login, `oxabl-cache login`.
+    Device,
+    /// The browser sign-in with a loopback redirect, `oxabl-cache join`.
+    Loopback,
+}
+
+#[derive(Subcommand)]
+pub enum SignInClientCommand {
+    /// Set a flow's own client id. By default the command proves it at once with a sign-in as
+    /// that client (a device code for `device`, the browser for `loopback`), which also tests
+    /// the secret.
+    Set(SignInClientSetArgs),
+    /// Remove a flow's own client id: the flow uses the sign-in's client id again, and the old
+    /// one stays reserved for this tenant for 14 days.
+    Clear {
+        #[arg(long, value_enum)]
+        flow: FlowArg,
+    },
+}
+
+#[derive(Args)]
+pub struct SignInClientSetArgs {
+    #[arg(long, value_enum)]
+    pub flow: FlowArg,
+    /// The client id of the flow's registration at the sign-in issuer.
+    #[arg(long)]
+    pub client_id: String,
+    /// A file holding the client's secret, for an installed-app client whose issuer documents
+    /// the secret as not confidential. The server hands it to anyone who reads the tenant's
+    /// sign-in settings. Never a web client's secret.
+    #[arg(long, value_name = "PATH", conflicts_with = "no_client_secret")]
+    pub client_secret_file: Option<PathBuf>,
+    /// Remove the flow's client secret. Without this and `--client-secret-file`, a secret stays
+    /// while the client id stays.
+    #[arg(long)]
+    pub no_client_secret: bool,
+    /// Name the client id without a sign-in: it waits, pending, for your first `login`
+    /// (device) or `join` (loopback) within 24 hours. Neither the id nor the secret is tested.
+    #[arg(long)]
+    pub pending: bool,
 }
 
 #[derive(Args)]

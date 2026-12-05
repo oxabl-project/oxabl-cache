@@ -54,7 +54,7 @@ pub async fn run(context: &Context, command: OwnerCommand) -> Result<(), Failure
                     stored.version
                 );
                 println!(
-                    "It pins the sign-in issuer {} and the client id {}.",
+                    "It pins the sign-in issuer {} and the loopback client id {}.",
                     stored.issuer, stored.client_id
                 );
                 println!();
