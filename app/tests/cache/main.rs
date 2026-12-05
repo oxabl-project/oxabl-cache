@@ -8,6 +8,7 @@ mod caches_page;
 mod client;
 mod hosted;
 mod identity_provider;
+mod operator;
 mod org_sessions;
 mod owner_routes;
 mod pages;

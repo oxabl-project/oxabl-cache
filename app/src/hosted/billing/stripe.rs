@@ -1,5 +1,7 @@
 //! The calls the app makes to Stripe's API, with the framework's HTTP client: a customer for each
-//! organization, a Checkout session, a customer portal session, and cancelling a subscription.
+//! organization, a Checkout session, a customer portal session, and cancelling a subscription; and
+//! for the operator console's Stripe panel, reads of the webhook endpoints, the account's default
+//! API version and the customer portal's configuration.
 //!
 //! Each create carries an `Idempotency-Key`, and a call that got no answer (no connection, a
 //! timeout, a 5xx) is sent once more with the same key, so Stripe makes the object once. The
@@ -76,6 +78,54 @@ struct Created {
 #[derive(Deserialize)]
 struct Redirect {
     url: String,
+}
+
+/// A webhook endpoint as `GET /v1/webhook_endpoints` lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WebhookEndpoint {
+    pub id: String,
+    pub url: String,
+    /// `None` when the endpoint was made without one: it then sends the account's default.
+    pub api_version: Option<String>,
+    pub enabled_events: Vec<String>,
+    /// `enabled` or `disabled`.
+    pub status: String,
+}
+
+/// The customer portal's default configuration: whether it allows plan changes, and the prices
+/// it offers for them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortalConfiguration {
+    pub plan_changes: bool,
+    pub prices: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct List<T> {
+    data: Vec<T>,
+}
+
+#[derive(Deserialize)]
+struct PortalWire {
+    features: PortalFeatures,
+}
+
+#[derive(Deserialize)]
+struct PortalFeatures {
+    subscription_update: SubscriptionUpdate,
+}
+
+#[derive(Deserialize)]
+struct SubscriptionUpdate {
+    enabled: bool,
+    #[serde(default)]
+    products: Option<Vec<PortalProduct>>,
+}
+
+#[derive(Deserialize)]
+struct PortalProduct {
+    #[serde(default)]
+    prices: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -215,6 +265,61 @@ impl Stripe {
             StripeError::Refused { status: 404, .. } => Ok(()),
             other => Err(other),
         })
+    }
+
+    /// The account's webhook endpoints (`GET /v1/webhook_endpoints`, at most 100).
+    pub async fn webhook_endpoints(&self) -> Result<Vec<WebhookEndpoint>, StripeError> {
+        let request = self
+            .request(Method::GET, "/v1/webhook_endpoints")
+            .query([("limit", "100")]);
+        let body = answer(request.send().await)?;
+        let list: List<WebhookEndpoint> = serde_json::from_slice(&body).map_err(|_| StripeError::Malformed)?;
+
+        Ok(list.data)
+    }
+
+    /// The account's default API version: the `Stripe-Version` Stripe answers to a request that
+    /// names none. This is the one call without the pinned version; it reads one endpoint and only
+    /// keeps the header.
+    pub async fn default_api_version(&self) -> Result<Option<String>, StripeError> {
+        let request = self
+            .http
+            .request(Method::GET, format!("{}/v1/webhook_endpoints", self.base))
+            .accept_json()
+            .token(self.key.expose())
+            .query([("limit", "1")]);
+        let response = request.send().await;
+        let version = response
+            .as_ref()
+            .ok()
+            .and_then(|response| response.header("stripe-version"))
+            .map(str::to_owned);
+        answer(response)?;
+
+        Ok(version)
+    }
+
+    /// The customer portal's default configuration
+    /// (`GET /v1/billing_portal/configurations?is_default=true`); `None` when the account has none.
+    pub async fn portal_configuration(&self) -> Result<Option<PortalConfiguration>, StripeError> {
+        let request = self
+            .request(Method::GET, "/v1/billing_portal/configurations")
+            .query([("is_default", "true"), ("limit", "1")]);
+        let body = answer(request.send().await)?;
+        let list: List<PortalWire> = serde_json::from_slice(&body).map_err(|_| StripeError::Malformed)?;
+
+        Ok(list.data.into_iter().next().map(|portal| {
+            let update = portal.features.subscription_update;
+            PortalConfiguration {
+                plan_changes: update.enabled,
+                prices: update
+                    .products
+                    .unwrap_or_default()
+                    .into_iter()
+                    .flat_map(|product| product.prices)
+                    .collect(),
+            }
+        }))
     }
 
     async fn create<T: DeserializeOwned>(

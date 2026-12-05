@@ -72,6 +72,8 @@ interface WorkerFixtures {
     stripe: FakeStripe;
     /** The hosted service, with its accounts, GitHub as its one provider, and billing against the fake Stripe. */
     hostedApp: RunningApp;
+    /** A self-hosted install with the operator console on, for the world tenant's administrators. */
+    consoleApp: RunningApp;
 }
 
 const GITHUB_CLIENT_ID = 'browser-github-client';
@@ -134,6 +136,21 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
                     STRIPE_WEBHOOK_SECRET,
                     STRIPE_API_BASE: stripe.url,
                     BILLING_PLANS: PLANS,
+                    OPERATOR_CONSOLE: 'true',
+                },
+            });
+            await use(app);
+            await app.stop();
+        },
+        { scope: 'worker' },
+    ],
+    consoleApp: [
+        async ({ world }, use) => {
+            const app = await startApp(world.server, {
+                env: {
+                    OPERATOR_CONSOLE: 'true',
+                    OPERATOR_TENANT: world.tenant,
+                    OXABL_OPERATOR_TOKEN: world.appOperatorToken,
                 },
             });
             await use(app);

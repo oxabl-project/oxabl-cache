@@ -1,5 +1,6 @@
 mod billing;
 mod inspire;
+mod operator;
 mod teardown;
 mod usage;
 

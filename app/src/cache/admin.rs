@@ -1,7 +1,8 @@
 //! The operator side of the cache server's API (`/admin/v1`), with the app's scoped operator
 //! token (`OXABL_OPERATOR_TOKEN`). The hosted service uses it to create an organization's tenant,
 //! to read the tenants' usage, to suspend and delete the tenant of an organization it deletes, and
-//! for billing: to set a tenant's limits, and to suspend and resume it.
+//! for billing: to set a tenant's limits, and to suspend and resume it. The operator console reads
+//! the tenants, their usage and the server's health, and suspends, resumes and sets limits.
 
 use std::fmt;
 
@@ -139,12 +140,47 @@ impl CreatedTenant {
     }
 }
 
+/// The limits a tenant gets from `PUT /admin/v1/tenants/{t}/quota`. `None` for the stored bytes
+/// or the egress is no limit of that kind; `null` is sent for it, as the server reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TenantLimits {
+    pub hard_bytes: Option<u64>,
+    pub egress_bytes: Option<u64>,
+    pub rate: u32,
+    pub burst: u32,
+}
+
+impl From<&CreatedTenant> for TenantLimits {
+    fn from(tenant: &CreatedTenant) -> Self {
+        Self {
+            hard_bytes: tenant.hard_bytes,
+            egress_bytes: tenant.egress_bytes,
+            rate: tenant.rate,
+            burst: tenant.burst,
+        }
+    }
+}
+
+/// `GET /admin/v1/health`: the metadata store, the object store and whether this server leads
+/// the garbage collection. A store that is down is a 503 whose message names it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ServerHealth {
+    pub metadata: String,
+    pub store: String,
+    pub gc_leader: bool,
+}
+
 /// One row of `GET /admin/v1/usage`: a tenant's metric of one cache, summed over the month.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct UsageRow {
     pub tenant: TenantId,
     pub metric: String,
     pub value: u64,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    tenants: Vec<CreatedTenant>,
 }
 
 impl AdminClient {
@@ -171,16 +207,24 @@ impl AdminClient {
     /// has no filter, so the list is read whole). Only an exact name matches, whatever the
     /// answer holds.
     pub async fn tenant_named(&self, name: &str) -> Result<Option<CreatedTenant>, Error> {
-        #[derive(Deserialize)]
-        struct Listed {
-            tenants: Vec<CreatedTenant>,
-        }
+        Ok(self.tenants().await?.into_iter().find(|tenant| tenant.name == name))
+    }
 
+    /// Every tenant that is not deleted (`tenants:read`), as the server lists them.
+    pub async fn tenants(&self) -> Result<Vec<CreatedTenant>, Error> {
         let request = self.client.admin_request(Method::GET, "/admin/v1/tenants", &self.token);
         let answer = self.client.send(request, self.client.limits().response_bytes).await?;
         let listed: Listed = decode_json(&answer.body)?;
 
-        Ok(listed.tenants.into_iter().find(|tenant| tenant.name == name))
+        Ok(listed.tenants)
+    }
+
+    /// The server's health (`health`). A store that is down is a refusal with status 503.
+    pub async fn health(&self) -> Result<ServerHealth, Error> {
+        let request = self.client.admin_request(Method::GET, "/admin/v1/health", &self.token);
+        let answer = self.client.send(request, self.client.limits().response_bytes).await?;
+
+        decode_json(&answer.body)
     }
 
     /// One tenant (`tenants:read`). A deleted tenant is 404.
@@ -220,6 +264,15 @@ impl AdminClient {
     /// Sets a tenant's limits (`tenants:write`), all four at once. A tenant over its new stored
     /// quota keeps its bytes; the server refuses writes until usage drops.
     pub async fn set_quota(&self, tenant: &TenantId, limits: &PlanLimits) -> Result<CreatedTenant, Error> {
+        let path = format!("/admin/v1/tenants/{tenant}/quota");
+        let request = self.client.admin_request(Method::PUT, &path, &self.token).json(limits);
+        let answer = self.client.send(request, self.client.limits().response_bytes).await?;
+
+        decode_json(&answer.body)
+    }
+
+    /// Sets a tenant's limits as an operator chose them (`tenants:write`); a `None` is no limit.
+    pub async fn set_limits(&self, tenant: &TenantId, limits: &TenantLimits) -> Result<CreatedTenant, Error> {
         let path = format!("/admin/v1/tenants/{tenant}/quota");
         let request = self.client.admin_request(Method::PUT, &path, &self.token).json(limits);
         let answer = self.client.send(request, self.client.limits().response_bytes).await?;
