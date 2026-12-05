@@ -162,7 +162,7 @@ The Astro dashboard is the only UI today for writing these, so the headless edit
 A typed section `AppMode` read from the environment at start (not a Laravel feature flag, which stores its first value in the database and answers 400):
 
 - `HOSTED=false` (default): no account routes, no organizations, no billing, no provisioning jobs. Those routes, listeners and scheduled tasks are not registered at all, so their paths fall through to the 404 fallback.
-- `OPERATOR_CONSOLE=false` (default).
+- `OPERATOR_CONSOLE=false` (default). `OPERATOR_TENANT`: in a self-hosted install with the console on, the tenant whose admins are the console's operators; the app does not start without it.
 - `CACHE_SERVER_URL`, `CACHE_SERVER_PUBLIC_URL`, `CACHE_EXTRA_CONNECT_SRC` (origins for `connect-src`, as Helm's `dashboard.extraConnectSrc` today).
 - `OXABL_OPERATOR_TOKEN`, a scoped token (only for the console and hosted).
 
@@ -252,7 +252,7 @@ Registered only when `HOSTED=true`.
 
 Registered only when `OPERATOR_CONSOLE=true` (hosted or self-hosted). Tenants with status, quota and usage; suspend and resume; set a quota; server health. It does not mint or revoke operator tokens: that stays in `oxabl-cache-admin`, and the app's own token has no `tokens` scope.
 
-Who may use it: in hosted mode, accounts with the operator role. In a self-hosted install, people who sign in through the member sign-in of a tenant named in `OPERATOR_TENANT` and hold a `tenant:admin` grant there. That reuses the server's own token check, so the app needs no OIDC verifier of its own.
+Who may use it: in hosted mode, accounts with the operator role, which only the deployer's commands `operator:grant` and `operator:revoke` change, with a verified email and a re-authentication within ten minutes for each write. In a self-hosted install, people who sign in through the member sign-in of a tenant named in `OPERATOR_TENANT` and hold a `tenant:admin` grant there. That reuses the server's own token check (`GET /v1/me` with the member's session token, on each console request), so the app needs no OIDC verifier of its own. In the hosted service an operator's resume, suspension or new limits override billing's rules on that tenant until cleared or until billing's state changes, and a read-only Stripe panel checks the webhook endpoint and the customer portal (docs/hosted.md, "The operator console").
 
 ### Data the app keeps
 
@@ -338,7 +338,7 @@ Each milestone is one local integration branch, one pull request and one CI run.
 | 3 | Server additions | first: per-issuer audience through the server, the client, the crypto crate and the vault format (L); tenant creation with the first admin, the admins route with `id_token` (unscoped), `required_claim` on issuers, the dispute route, `suspended_at` and the delete hold, admin invites and their redemption, `GET` tenant, operator scopes (M-L); `admin_on_public`, `*_env`, `url_env`, `keygen`, `operator-token create`, `PORT`, quota caps (M); egress crate, event sink and outbox in both meta stores (L); customer webhooks (M); the CLI's `--client-id` | the server the hosted service needs |
 | 4 | Accounts, organizations, provisioning | accounts and social login (M); organizations, roles, invitations, the org-scoped cache session (M); provisioning (S); IdP wizard (M) | sign-up to a working cache |
 | 5 | Billing and notices | Stripe and billing rules (L); usage job (S); notices and preferences (M); teardown sweep (S) | paid plans |
-| 6 | Operator console | console pages and role checks (M) | |
+| 6 | Operator console | console pages and role checks, in both modes (M); the operator's override of billing's rules and the read-only Stripe panel (S-M) | the console (docs/hosted.md, "The operator console") |
 | 7 | Hosted deploy | two Cloud applications, their Serverless Postgres databases, the bucket, domains, secrets, a restore drill, `deploy/cloud/` (M); every Cloud change needs approval | the hosted service |
 
 Milestones 1 and 3 can run at the same time, except that milestone 1's approvals task waits for milestone 3's audience change. 2 waits for 1; 4 waits for 1 and 3. Before milestone 3's URL guard work, one approved probe deploy settles what spike 0(c) left open: the root `/`, the binary's path, and the shape of `DATABASE_URL` and `AWS_*` (done: see [Hosting](#hosting-the-hosted-service)). The server cannot start there yet (secrets come from files until `*_env`), so the probe is a one-off command that prints only the host, port and parameter names of `DATABASE_URL` and the names of the `AWS_*` variables; its acceptance check is that no value appears in Cloud's logs. The milestone 4 spike (`app/tests/idp-spike/`) is done: it ran the browser sign-in (code with PKCE, no secret, CORS on the token endpoint), `login` (device grant) and `join` (loopback code flow) against Keycloak 26.8.2 with one registration, with the real server, CLI and app. It did not run against Entra ID, Okta, Auth0 or Google: for those, the vendors' documentation is the only source, and each needs a trial tenant to be verified.

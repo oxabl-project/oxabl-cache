@@ -769,6 +769,18 @@ adds another administrator by promoting a user who has signed in (`PUT
 /v1/tenant/grants`) or by an invitation for a person who has not
 (`/v1/tenant/admin-invites`, redeemed at `POST /v1/auth/admin-invite`).
 
+### The operator console
+
+The full product's app has an operator console at `/console` (`OPERATOR_CONSOLE=true`; off by default, and then each of its paths is the 404 page). It lists the server's tenants with their status, limits and this month's usage, suspends and resumes a tenant, sets its limits, and shows `GET /admin/v1/health`. It does the same as `oxabl-cache-admin tenant suspend|resume|quota` and `health`, with a reason for each change in its own audit log. [hosted.md](hosted.md#the-operator-console) describes the pages.
+
+In a self-hosted install the console's operators are the administrators of one tenant:
+
+- `OPERATOR_TENANT`: the id (`t_…`) of the operator tenant. With `OPERATOR_CONSOLE=true` and `HOSTED=false` the app does not start without it, and says so naming the variable.
+- A person signs in through the app's member sign-in of that tenant (`/sign-in?tenant=<OPERATOR_TENANT>`; a guest of the console is sent there). On every console request the app asks the server who the session is (`GET /v1/me` with the member's own session token) and lets the request through only when the server answers the operator tenant with `tenant_admin: true`. A member of another tenant, or one without a `tenant:admin` grant there, gets 403. A revoked grant counts from the next request. The app has no account system and no verifier of its own in this mode.
+- `OXABL_OPERATOR_TOKEN`: the console calls `/admin/v1` with this token, never with the member's. Give it only what the console calls: `oxabl-cache-admin operator-token create --scopes tenants:read,tenants:write,usage,health --name console`. A page whose call the token's scopes refuse says which scope is missing. `CACHE_SERVER_URL` must reach the admin routes: the admin listener, or the public listener with `[server] admin_on_public = true`.
+
+A self-hosted console writes after the member's sign-in, with no other confirmation, and has no billing, so it records no override.
+
 ## Usage and quotas
 
 The ledger is append-only. Each node keeps counters in memory and flushes every 60 s.
