@@ -294,6 +294,23 @@ fn an_invite_with_flow_client_ids_signs_in_with_the_device_client_and_its_secret
         "{requests:?}"
     );
 
+    let desktop = format!(" (desktop; +https://github.com/oxabl-project/oxabl-cache)");
+    let seen = idp.seen();
+    for endpoint in ["/device", "/token", "/.well-known/openid-configuration"] {
+        let own: Vec<_> = seen
+            .iter()
+            .filter(|r| r.path.ends_with(endpoint) && r.user_agent.is_some())
+            .collect();
+        assert!(!own.is_empty(), "the app asked {endpoint}: {seen:?}");
+        assert!(
+            own.iter().all(|r| {
+                let agent = r.user_agent.as_deref().unwrap_or_default();
+                agent.starts_with("oxabl-cache/") && agent.ends_with(&desktop)
+            }),
+            "{endpoint}: {own:?}"
+        );
+    }
+
     window.wait_until("the request to send", |w| w.has("request-text"));
     window.press("copy-request");
     let request = window.copied().expect("the request is on the clipboard");

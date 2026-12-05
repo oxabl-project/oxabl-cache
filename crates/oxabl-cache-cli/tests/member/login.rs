@@ -252,6 +252,39 @@ async fn a_person_logs_in_with_a_device_code_and_the_session_works_until_logout_
     assert_eq!(again["removed"], false);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_cli_names_itself_to_the_identity_provider() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Login::start().await;
+    env.login().ok();
+    let named = |agent: &Option<String>| {
+        agent.as_deref().is_some_and(|agent| {
+            agent.starts_with("oxabl-cache/")
+                && agent.ends_with(" (cli; +https://github.com/oxabl-project/oxabl-cache)")
+        })
+    };
+    let seen = env.idp.seen();
+    for endpoint in ["/device", "/token", "/.well-known/openid-configuration"] {
+        let own: Vec<_> = seen
+            .iter()
+            .filter(|request| request.path.ends_with(endpoint) && request.user_agent.is_some())
+            .collect();
+        assert!(!own.is_empty(), "the CLI asked {endpoint}: {seen:?}");
+        assert!(
+            own.iter().all(|r| named(&r.user_agent)),
+            "{endpoint}: {own:?}"
+        );
+    }
+    assert!(
+        seen.iter()
+            .filter(|request| request.path.ends_with("/device") || request.path.ends_with("/token"))
+            .all(|request| named(&request.user_agent)),
+        "every request the CLI made to the device and token endpoints: {seen:?}"
+    );
+}
+
 fn challenge_of(request: &str) -> String {
     url::form_urlencoded::parse(request.as_bytes())
         .find(|(key, _)| key == "code_challenge")

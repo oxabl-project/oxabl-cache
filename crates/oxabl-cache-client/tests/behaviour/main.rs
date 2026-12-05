@@ -17,3 +17,4 @@ mod round_trip;
 mod store;
 mod throughput;
 mod tiers;
+mod user_agent;
