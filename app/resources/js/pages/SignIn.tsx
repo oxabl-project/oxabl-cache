@@ -9,13 +9,14 @@ type State = 'ready' | 'not_set_up' | 'tenant_needed' | 'failed' | 'no_tenant';
 interface Props {
     state: State;
     tenant: string | null;
-    reason: 'expired' | 'signedout' | null;
+    reason: 'expired' | 'signedout' | 'reauthenticate' | null;
     detail: string | null;
 }
 
 const REASONS: Readonly<Record<string, string>> = {
     expired: 'Your session ended. Sign in again.',
     signedout: 'You are signed out.',
+    reauthenticate: 'Sign in again to change a tenant: the console asks for a sign-in from the last 10 minutes.',
 };
 
 const TENANT_NEEDED =

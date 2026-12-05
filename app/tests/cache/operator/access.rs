@@ -12,7 +12,7 @@ use super::{
     self_hosted_console, self_hosted_without_console,
 };
 use crate::hosted::{OPERATOR_TOKEN, account, confirmed};
-use crate::pages::{member_session, serve};
+use crate::pages::{ISSUED_TOKEN, id_token, member_session, serve};
 use crate::recorded::{Recorded, context};
 
 const MEMBER_TOKEN: &str = "oxs_member_session_of_the_console";
@@ -275,6 +275,102 @@ async fn the_operator_tenants_admin_uses_the_console(app: Application) {
     assert_eq!(audit[0].organization, None);
     http.assert_sent(|request| request.url().ends_with("/v1/me") && by_member(request));
     http.assert_sent(|request| request.url().contains("/admin/v1/") && super::by_operator(request));
+}
+
+/// The member's session as it was `minutes` ago at sign-in.
+fn member_session_signed_in(minutes: i64) -> serde_json::Value {
+    let mut session = member_session(MEMBER_TOKEN);
+    session["member"]["signed_in_at"] = serde_json::json!(laravel::now().timestamp().as_second() - minutes * 60);
+    session
+}
+
+async fn suspend(app: &Application, session: serde_json::Value) -> TestResponse {
+    app.post(format!("/console/tenants/{}/status", recorded_tenant()))
+        .with_session(session)
+        .form([("status", "suspended"), ("reason", "abuse report")])
+        .await
+}
+
+#[laravel::test(app = self_hosted_console)]
+async fn a_self_hosted_write_needs_a_sign_in_from_the_last_ten_minutes(app: Application) {
+    let http = admin_server_with(Some(me(context().tenant.as_str(), true)), "tenant_active.200");
+    let sign_in = format!("/sign-in?tenant={}&reason=reauthenticate", context().tenant);
+    let mut unknown_age = member_session(MEMBER_TOKEN);
+    unknown_age["member"]
+        .as_object_mut()
+        .expect("a session")
+        .remove("signed_in_at");
+
+    for stale in [member_session_signed_in(11), unknown_age] {
+        suspend(&app, stale).await.assert_redirect_to(&sign_in);
+    }
+    let page = format!("/console/tenants/{}", recorded_tenant());
+    app.put(format!("{page}/quota"))
+        .with_session(member_session_signed_in(11))
+        .form([("rate", "1"), ("burst", "1"), ("reason", "abuse report")])
+        .await
+        .assert_redirect_to(&sign_in);
+    assert!(super::admin_writes(&http).is_empty(), "a stale session sent a write");
+    assert!(super::console_audit().await.is_empty());
+    // Reading needs no fresh sign-in.
+    app.get(&page)
+        .with_session(member_session_signed_in(11))
+        .await
+        .assert_ok();
+
+    suspend(&app, member_session_signed_in(9))
+        .await
+        .assert_redirect_to(&page);
+    assert_eq!(super::admin_writes(&http).len(), 1);
+    assert_eq!(super::console_audit().await.len(), 1);
+}
+
+#[laravel::test(app = self_hosted_console)]
+async fn after_signing_in_again_the_person_comes_back_to_the_tenants_page(app: Application) {
+    let login = Recorded::load("login_config.200");
+    let http = admin_server_with(Some(me(context().tenant.as_str(), true)), "tenant_active.200")
+        .with(&login.url(), login.response())
+        .with(
+            &Recorded::load("exchange.200").url(),
+            Recorded::load("exchange.200").response(),
+        );
+    let page = format!("/console/tenants/{}", recorded_tenant());
+
+    let refused = suspend(&app, member_session_signed_in(11)).await;
+    refused.assert_redirect_to(format!("/sign-in?tenant={}&reason=reauthenticate", context().tenant));
+    app.get(format!("/sign-in?tenant={}&reason=reauthenticate", context().tenant))
+        .with_cookies_from(&refused)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("SignIn")
+        .equals("reason", "reauthenticate");
+    let started = app
+        .post("/sign-in/start")
+        .with_cookies_from(&refused)
+        .json(serde_json::json!({"tenant": context().tenant}))
+        .await;
+    let nonce = started.json()["nonce"].as_str().expect("a nonce").to_owned();
+    let state = started.json()["state"].as_str().expect("a state").to_owned();
+    let finished = app
+        .post("/sign-in/callback")
+        .with_cookies_from(&started)
+        .json(serde_json::json!({"state": state, "id_token": id_token(&nonce)}))
+        .await;
+
+    finished
+        .assert_ok()
+        .assert_exact_json(serde_json::json!({"location": page}));
+    assert!(super::admin_writes(&http).is_empty());
+    app.post(format!("{page}/status"))
+        .with_cookies_from(&finished)
+        .form([("status", "suspended"), ("reason", "abuse report")])
+        .await
+        .assert_redirect_to(&page);
+    assert_eq!(super::admin_writes(&http).len(), 1);
+    http.assert_sent(|request| {
+        request.url().ends_with("/v1/me") && request.has_header("authorization", &format!("Bearer {ISSUED_TOKEN}"))
+    });
 }
 
 #[test]

@@ -11,7 +11,8 @@
 //!   last ten minutes (`/confirm-password`), as the identity provider wizard does.
 //! - **Self-hosted:** a member signed in through the member sign-in of the tenant `OPERATOR_TENANT`
 //!   whose session the server reports as a tenant admin there: `GET /v1/me` with the member's own
-//!   session token, on every console request. The app has no verifier of its own.
+//!   session token, on every console request. The app has no verifier of its own. A write needs a
+//!   cache session signed in within the last ten minutes; otherwise the person signs in again.
 //!
 //! Anyone else gets 403 inside the console.
 
@@ -182,25 +183,35 @@ async fn member_operator(request: &Request, tenant: &TenantId) -> laravel::Resul
     })
 }
 
-/// A console write needs a re-authentication in the last ten minutes in the hosted service; after
-/// it, the person comes back to the tenant's page. Self-hosted, the member's sign-in is enough.
+/// A console write needs a re-authentication in the last ten minutes; after it, the person comes
+/// back to the tenant's page. Hosted, it is `/confirm-password`. Self-hosted, it is a sign-in of the
+/// operator tenant: a cache session signed in within that time.
 #[middleware]
 pub async fn recently_confirmed(request: Request, next: Next) -> laravel::Result<Response> {
-    if !laravel::config().section::<AppMode>().hosted {
-        return Ok(next.run(request).await);
-    }
-    let user: Option<User> = request.user().await?;
-    let session = request.session()?;
-    if user.is_some_and(|user| recent::is_recent(session, &user)) {
-        return Ok(next.run(request).await);
-    }
+    let mode = laravel::config().section::<AppMode>().clone();
     let tenant = request.route("tenant").unwrap_or_default().to_owned();
     let back = match tenant.parse::<TenantId>() {
         Ok(tenant) => tenant_path(&tenant),
         Err(_) => CONSOLE_PATH.to_owned(),
     };
+    if mode.hosted {
+        let user: Option<User> = request.user().await?;
+        let session = request.session()?;
+        if user.is_some_and(|user| recent::is_recent(session, &user)) {
+            return Ok(next.run(request).await);
+        }
 
-    Ok(recent::ask_for_confirmation_then(&request, &back))
+        return Ok(recent::ask_for_confirmation_then(&request, &back));
+    }
+    let operator_tenant = mode
+        .operator_tenant
+        .ok_or_else(|| laravel::abort_with(500, "OPERATOR_TENANT is not set"))?;
+    let member = MemberSession.user(&request).await?;
+    if member.is_some_and(|member| member.is_fresh()) {
+        return Ok(next.run(request).await);
+    }
+
+    Ok(Member::ask_to_sign_in_again(&request, &operator_tenant, &back))
 }
 
 pub fn tenant_path(tenant: &TenantId) -> String {

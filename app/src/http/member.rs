@@ -19,9 +19,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache::{self, SessionToken, TenantId};
 use crate::config::mode::AppMode;
+use crate::hosted::accounts::recent::RECENT_SECONDS;
 
 /// The session key of the member's cache session, self-hosted.
 pub const MEMBER: &str = "member";
+const RETURN_TO: &str = "member_sign_in_return_to";
 /// The session key of the organizations' cache sessions in the hosted service, by public id.
 pub const ORG_MEMBERS: &str = "org_members";
 
@@ -120,6 +122,8 @@ pub struct Member {
     /// it is the organization's tenant.
     pub tenant_in_address: Option<TenantId>,
     pub place: Place,
+    /// Unix seconds of the sign-in that made the session; 0 for a session made before it was kept.
+    pub signed_in_at: i64,
 }
 
 impl Authenticatable for Member {
@@ -146,6 +150,9 @@ struct Stored {
     tenant_in_address: Option<TenantId>,
     /// Unix seconds, as the server stated it.
     expires_at: i64,
+    /// Unix seconds of the sign-in.
+    #[serde(default)]
+    signed_in_at: i64,
 }
 
 impl Member {
@@ -167,10 +174,34 @@ impl Member {
                 tenant,
                 tenant_in_address,
                 expires_at,
+                signed_in_at: laravel::now().timestamp().as_second(),
             },
         );
 
         Ok(())
+    }
+
+    /// Whether the person signed in within the last ten minutes: the window of a hosted
+    /// re-authentication. A session of unknown age is not fresh.
+    pub fn is_fresh(&self) -> bool {
+        self.signed_in_at > 0 && laravel::now().timestamp().as_second() - self.signed_in_at < RECENT_SECONDS
+    }
+
+    /// Sends the person to the sign-in of `tenant` to sign in again, and after it to `return_to`.
+    pub fn ask_to_sign_in_again(request: &Request, tenant: &TenantId, return_to: &str) -> Response {
+        if let Ok(session) = request.session() {
+            session.put(RETURN_TO, return_to.to_owned());
+        }
+
+        Redirect::to(format!("/sign-in?tenant={tenant}&reason=reauthenticate")).into_response()
+    }
+
+    /// Where a finished sign-in goes: the page that asked to sign in again, else `default`.
+    pub fn take_return_to(session: &Session, default: String) -> String {
+        session
+            .pull::<String>(RETURN_TO)
+            .filter(|path| path.starts_with('/') && !path.starts_with("//"))
+            .unwrap_or(default)
     }
 
     /// Whether the session holds a cache session for `place`, expired or not.
@@ -238,6 +269,7 @@ impl RequestGuard for MemberSession {
             tenant: stored.tenant,
             tenant_in_address: stored.tenant_in_address,
             place,
+            signed_in_at: stored.signed_in_at,
         }))
     }
 }
