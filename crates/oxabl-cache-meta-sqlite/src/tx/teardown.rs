@@ -47,6 +47,7 @@ const TENANT_ROWS: &[(&str, &str)] = &[
     ("owner_vaults", "tenant_id = ?1"),
     ("access_policy_grants", "tenant_id = ?1"),
     ("access_policies", "tenant_id = ?1"),
+    ("sign_in_clients", "tenant_id = ?1"),
     ("tenant_sign_in", "tenant_id = ?1"),
     ("oidc_audiences", "tenant_id = ?1"),
     ("workload_policies", "tenant_id = ?1"),

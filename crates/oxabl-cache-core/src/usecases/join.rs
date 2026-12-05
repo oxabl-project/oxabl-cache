@@ -3,6 +3,7 @@
 
 use crate::domain::event::{EventData, EventKind};
 use crate::domain::join::{JoinRequest, JoinState};
+use crate::domain::oidc::Flow;
 use crate::domain::principal::Caller;
 use crate::domain::scope::Scope;
 use crate::encoding::hex_encode;
@@ -57,7 +58,8 @@ where
     /// Files a request to add the caller's device to the cache's roster. The caller
     /// is a signed-in user who reads the cache, and `id_token` is a fresh ID token of
     /// that same person whose `nonce` is [`join_nonce`] of the descriptor, carrying its
-    /// issuer's required claim. A new request
+    /// issuer's required claim. A token of the sign-in issuer must be for the tenant's
+    /// loopback client id: its own, else the sign-in's. A new request
     /// replaces the caller's pending one for the cache.
     pub async fn file_join_request<V: IdentityVerifier>(
         &self,
@@ -70,7 +72,7 @@ where
         check_descriptor(&descriptor)?;
         let (tenant, principal) = (caller.tenant, caller.principal);
         let reader = caller.clone();
-        let (user, issuers) = self
+        let (user, issuers, sign_in) = self
             .meta
             .read(move |tx| {
                 scoped_cache(tx, &reader, &cache, Scope::Read)?;
@@ -80,7 +82,7 @@ where
                     .ok_or(Error::Forbidden(
                         "only a signed-in person files a join request",
                     ))?;
-                Ok((user, tx.issuers_of(&tenant)?))
+                Ok((user, tx.issuers_of(&tenant)?, tx.sign_in(&tenant)?))
             })
             .await?;
         let identity = verifier.verify(&issuers, &id_token).await?;
@@ -95,6 +97,15 @@ where
         }
         if identity.issuer != user.issuer || identity.subject != user.subject {
             return Err(Error::Forbidden("the ID token names another person"));
+        }
+        let loopback = sign_in
+            .as_ref()
+            .filter(|sign_in| sign_in.issuer == identity.issuer)
+            .map(|sign_in| sign_in.client_id_of(Flow::Loopback));
+        if loopback.is_some_and(|client_id| identity.audience != client_id) {
+            return Err(Error::bad_request(
+                "the ID token is not for the tenant's loopback client",
+            ));
         }
         let expected = join_nonce(&cache, &descriptor);
         let bound = identity

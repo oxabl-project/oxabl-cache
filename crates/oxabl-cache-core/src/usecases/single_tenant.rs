@@ -73,10 +73,7 @@ where
                         })?;
                     }
                     if tx.sign_in(&id)?.is_none() {
-                        let sign_in = SignIn {
-                            issuer: rule.issuer.clone(),
-                            client_id: default_audience(&id),
-                        };
+                        let sign_in = SignIn::new(rule.issuer.clone(), default_audience(&id));
                         tx.set_sign_in(&id, Some(&sign_in))?;
                     }
                 }

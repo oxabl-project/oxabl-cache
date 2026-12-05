@@ -1,8 +1,11 @@
 //! Access policies and the tenant's sign-in issuer.
 
 use super::SqliteTx;
-use crate::db::{DbResult, RowExt};
-use oxabl_cache_core::domain::oidc::{AccessPolicy, ClaimCondition, SignIn, default_audience};
+use crate::db::{DbResult, RowExt, corrupt};
+use oxabl_cache_core::domain::oidc::{
+    AccessPolicy, ClaimCondition, ClientSecret, Flow, FlowClient, FlowState, SignIn,
+    default_audience,
+};
 use oxabl_cache_core::domain::scope::{Grant, ScopeSet};
 use oxabl_cache_core::ids::{CacheId, TenantId};
 use oxabl_cache_core::ports::metadata::SignInTx;
@@ -147,21 +150,47 @@ impl SignInTx for SqliteTx<'_> {
 
     fn set_sign_in(&mut self, tenant: &TenantId, sign_in: Option<&SignIn>) -> Result<()> {
         let tenant = tenant.as_bytes().as_slice();
-        match sign_in {
-            Some(sign_in) => self
-                .conn
-                .execute(
-                    "INSERT INTO tenant_sign_in (tenant_id, issuer, client_id) VALUES (?1, ?2, ?3)
-                     ON CONFLICT (tenant_id) DO UPDATE
-                     SET issuer = excluded.issuer, client_id = excluded.client_id",
-                    params![tenant, sign_in.issuer, sign_in.client_id],
-                )
-                .db()?,
-            None => self
-                .conn
+        self.conn
+            .execute("DELETE FROM sign_in_clients WHERE tenant_id = ?1", [tenant])
+            .db()?;
+        let Some(sign_in) = sign_in else {
+            self.conn
                 .execute("DELETE FROM tenant_sign_in WHERE tenant_id = ?1", [tenant])
-                .db()?,
+                .db()?;
+            return Ok(());
         };
+        self.conn
+            .execute(
+                "INSERT INTO tenant_sign_in (tenant_id, issuer, client_id) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (tenant_id) DO UPDATE
+                 SET issuer = excluded.issuer, client_id = excluded.client_id",
+                params![tenant, sign_in.issuer, sign_in.client_id],
+            )
+            .db()?;
+        for flow in Flow::ALL {
+            let Some(own) = sign_in.flow(flow) else {
+                continue;
+            };
+            let (state, subject, until) = own.state.columns();
+            self.conn
+                .prepare_cached(
+                    "INSERT INTO sign_in_clients (tenant_id, flow, client_id, client_secret, state,
+                         subject, pending_until, set_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )
+                .db()?
+                .execute(params![
+                    tenant,
+                    flow.name(),
+                    own.client_id,
+                    own.secret.as_ref().map(ClientSecret::expose),
+                    state,
+                    subject,
+                    until,
+                    own.set_at,
+                ])
+                .db()?;
+        }
         Ok(())
     }
 
@@ -175,9 +204,43 @@ impl SignInTx for SqliteTx<'_> {
             })
             .optional()
             .db()?;
-        Ok(found.map(|(issuer, client_id)| SignIn {
+        let Some((issuer, client_id)) = found else {
+            return Ok(None);
+        };
+        let mut sign_in = SignIn::new(
             issuer,
-            client_id: client_id.unwrap_or_else(|| default_audience(tenant)),
-        }))
+            client_id.unwrap_or_else(|| default_audience(tenant)),
+        );
+        let mut statement = self
+            .conn
+            .prepare_cached(
+                "SELECT flow, client_id, client_secret, state, subject, pending_until, set_at
+                 FROM sign_in_clients WHERE tenant_id = ?1",
+            )
+            .db()?;
+        let rows = statement
+            .query_map([tenant.as_bytes().as_slice()], |row| {
+                let flow: String = row.get(0)?;
+                let flow = Flow::parse(&flow).ok_or_else(|| corrupt(0, "flow"))?;
+                let state: String = row.get(3)?;
+                let state = FlowState::from_columns(&state, row.get(4)?, row.get(5)?)
+                    .ok_or_else(|| corrupt(3, "flow state"))?;
+                let secret: Option<String> = row.get(2)?;
+                Ok((
+                    flow,
+                    FlowClient {
+                        client_id: row.get(1)?,
+                        secret: secret.map(ClientSecret::new),
+                        state,
+                        set_at: row.get(6)?,
+                    },
+                ))
+            })
+            .db()?;
+        for row in rows {
+            let (flow, own) = row.db()?;
+            *sign_in.flow_mut(flow) = Some(own);
+        }
+        Ok(Some(sign_in))
     }
 }

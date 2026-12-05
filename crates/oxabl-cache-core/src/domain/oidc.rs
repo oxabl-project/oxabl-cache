@@ -2,6 +2,7 @@
 
 use crate::domain::scope::Grant;
 use crate::ids::{PrincipalId, TenantId};
+use std::fmt;
 
 /// The claim names a registered issuer pins as immutable identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,14 +87,209 @@ pub struct AudiencePair {
     pub audience: String,
 }
 
+/// Seconds a pending flow client id waits for the sign-in that proves it.
+pub const PENDING_CLIENT_SECS: i64 = 24 * 60 * 60;
+
 /// How the people of a tenant sign in: the issuer and the client id of the tenant's
-/// registration at it, which is the audience of their ID tokens.
+/// registration at it, which is the audience of their ID tokens. The device and loopback
+/// flows may each have a client id of their own; a flow without one uses `client_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignIn {
     /// The issuer URL, registered for the tenant.
     pub issuer: String,
-    /// The client id at the issuer; [`default_audience`] when the tenant chose it.
+    /// The client id at the issuer; [`default_audience`] when the tenant chose it. The
+    /// browser flow and every flow without its own client id use it.
     pub client_id: String,
+    /// The client id of the device flow (`login`), when it has its own.
+    pub device: Option<FlowClient>,
+    /// The client id of the loopback flow (`join`), when it has its own.
+    pub loopback: Option<FlowClient>,
+}
+
+/// A sign-in flow that may have a client id of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flow {
+    /// The device authorization grant of `login`.
+    Device,
+    /// The loopback authorization code flow of `join`.
+    Loopback,
+}
+
+impl Flow {
+    /// Both flows, in protocol order.
+    pub const ALL: [Self; 2] = [Self::Device, Self::Loopback];
+
+    /// The protocol name of the flow.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Device => "device",
+            Self::Loopback => "loopback",
+        }
+    }
+
+    /// Parses a protocol flow name.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|flow| flow.name() == name)
+    }
+}
+
+/// The client secret of an installed-app client, which its IdP documents as not
+/// confidential. Its `Debug` output never holds the value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClientSecret(String);
+
+impl ClientSecret {
+    /// Wraps a secret.
+    pub const fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    /// The secret itself, for the store and for `login-config`.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ClientSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ClientSecret(..)")
+    }
+}
+
+/// Whether a flow's own client id is proven.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlowState {
+    /// Proven: an accepted audience of the sign-in issuer, held by the tenant.
+    Active,
+    /// Named but not proven: not an accepted audience, and it reserves nothing. Only a
+    /// token whose subject is `subject` completes it, until `until`.
+    Pending {
+        /// The subject of the administrator who named it.
+        subject: String,
+        /// Expiry, unix seconds.
+        until: i64,
+    },
+    /// Proven by `subject`, but another tenant holds the pair or has it reserved.
+    Held {
+        /// The subject of the administrator who named it.
+        subject: String,
+    },
+}
+
+impl FlowState {
+    /// The protocol name of the state.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Pending { .. } => "pending",
+            Self::Held { .. } => "held",
+        }
+    }
+
+    /// The stored columns: the state's name, the subject and the pending expiry.
+    pub fn columns(&self) -> (&'static str, Option<&str>, Option<i64>) {
+        match self {
+            Self::Active => (self.name(), None, None),
+            Self::Pending { subject, until } => (self.name(), Some(subject), Some(*until)),
+            Self::Held { subject } => (self.name(), Some(subject), None),
+        }
+    }
+
+    /// The state of stored columns; `None` when they do not describe one.
+    pub fn from_columns(name: &str, subject: Option<String>, until: Option<i64>) -> Option<Self> {
+        match (name, subject, until) {
+            ("active", None, None) => Some(Self::Active),
+            ("pending", Some(subject), Some(until)) => Some(Self::Pending { subject, until }),
+            ("held", Some(subject), None) => Some(Self::Held { subject }),
+            _ => None,
+        }
+    }
+}
+
+/// The own client id of a device or loopback flow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowClient {
+    /// The client id at the sign-in issuer.
+    pub client_id: String,
+    /// The installed-app client's secret, when it has one.
+    pub secret: Option<ClientSecret>,
+    /// Whether the client id is proven.
+    pub state: FlowState,
+    /// When it was named or last changed, unix seconds.
+    pub set_at: i64,
+}
+
+impl FlowClient {
+    /// Whether it is pending past its expiry.
+    pub fn expired(&self, now: i64) -> bool {
+        matches!(self.state, FlowState::Pending { until, .. } if until <= now)
+    }
+}
+
+impl SignIn {
+    /// A sign-in whose flows all use `client_id`.
+    pub const fn new(issuer: String, client_id: String) -> Self {
+        Self {
+            issuer,
+            client_id,
+            device: None,
+            loopback: None,
+        }
+    }
+
+    /// The own client id of `flow`, when it has one.
+    pub const fn flow(&self, flow: Flow) -> Option<&FlowClient> {
+        match flow {
+            Flow::Device => self.device.as_ref(),
+            Flow::Loopback => self.loopback.as_ref(),
+        }
+    }
+
+    /// The own client id of `flow`, to change.
+    pub const fn flow_mut(&mut self, flow: Flow) -> &mut Option<FlowClient> {
+        match flow {
+            Flow::Device => &mut self.device,
+            Flow::Loopback => &mut self.loopback,
+        }
+    }
+
+    /// The client id `flow` uses: its own, in any state, else `client_id`.
+    pub fn client_id_of(&self, flow: Flow) -> &str {
+        self.flow(flow)
+            .map_or(self.client_id.as_str(), |own| own.client_id.as_str())
+    }
+
+    /// The pairs the sign-in issuer accepts for this sign-in besides the default audience:
+    /// `client_id` and each active flow id, once each.
+    pub fn accepted_pairs(&self) -> Vec<AudiencePair> {
+        let mut ids = vec![self.client_id.as_str()];
+        for flow in Flow::ALL {
+            if let Some(own) = self.flow(flow)
+                && own.state == FlowState::Active
+                && !ids.contains(&own.client_id.as_str())
+            {
+                ids.push(&own.client_id);
+            }
+        }
+        ids.into_iter()
+            .map(|id| AudiencePair {
+                issuer: self.issuer.clone(),
+                audience: id.to_owned(),
+            })
+            .collect()
+    }
+
+    /// The sign-in without the pending flow ids that expired by `now`.
+    #[must_use]
+    pub fn live(mut self, now: i64) -> Self {
+        for flow in Flow::ALL {
+            let slot = self.flow_mut(flow);
+            if slot.as_ref().is_some_and(|own| own.expired(now)) {
+                *slot = None;
+            }
+        }
+        self
+    }
 }
 
 impl Issuer {

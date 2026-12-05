@@ -1,6 +1,19 @@
 {
   "body": {
     "client_id": "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17",
+    "clients": {
+      "browser": {
+        "client_id": "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17"
+      },
+      "device": {
+        "client_id": "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17",
+        "state": "active"
+      },
+      "loopback": {
+        "client_id": "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17",
+        "state": "active"
+      }
+    },
     "issuer": "https://idp.test/people",
     "jwks_uri_origin": "https://idp.test",
     "scopes": [

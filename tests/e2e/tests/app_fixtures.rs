@@ -248,7 +248,22 @@ fn redacted(mut value: Value) -> Value {
 }
 
 fn id_token(signing: &SigningKey, tenant: &Tenant, subject: &str, nonce: Option<&str>) -> String {
-    let mut claims = tokens::generic(ISSUER, &tenant.audience(), subject);
+    person_token(signing, &tenant.audience(), subject, nonce)
+}
+
+/// The ID token `oxabl-cache join` gets: for the tenant's loopback client id, which is the
+/// sign-in's `CLIENT_ID` here, with the join nonce.
+fn join_token(signing: &SigningKey, subject: &str, nonce: &str) -> String {
+    person_token(signing, CLIENT_ID, subject, Some(nonce))
+}
+
+fn person_token(
+    signing: &SigningKey,
+    audience: &str,
+    subject: &str,
+    nonce: Option<&str>,
+) -> String {
+    let mut claims = tokens::generic(ISSUER, audience, subject);
     let object = claims.as_object_mut().expect("object");
     object.insert("groups".into(), json!(["/oxabl-readers"]));
     object.insert("preferred_username".into(), json!(subject));
@@ -1008,7 +1023,7 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         .await;
     let bob = bob.json()["token"].as_str().expect("session").to_owned();
     let joins = format!("/v1/caches/{cache}/join-requests");
-    let filed = json!({"descriptor": DESCRIPTOR, "id_token": id_token(&signing, &r.tenant, "bob", Some(&join_nonce(&cache)))});
+    let filed = json!({"descriptor": DESCRIPTOR, "id_token": join_token(&signing, "bob", &join_nonce(&cache))});
     let filed = r
         .setup(201, Some(&bob), "POST", &joins, Body::Json(filed))
         .await;
@@ -1279,7 +1294,7 @@ async fn run_the_apps_client_against_a_real_server() {
         Body::Json(grant),
     )
     .await;
-    let join_id_token = id_token(&signing, &r.tenant, "bob", Some(&join_nonce(&cache)));
+    let join_id_token = join_token(&signing, "bob", &join_nonce(&cache));
     let filed = json!({"descriptor": DESCRIPTOR, "id_token": join_id_token});
     let joins = format!("/v1/caches/{cache}/join-requests");
     let filed = r

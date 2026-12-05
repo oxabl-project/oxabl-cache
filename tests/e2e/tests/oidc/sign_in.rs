@@ -307,6 +307,11 @@ async fn the_login_config_names_the_sign_in_issuer_once_it_is_set() {
             "scopes": ["openid", "profile", "email"],
             "token_endpoint_origin": null,
             "jwks_uri_origin": "https://idp.test",
+            "clients": {
+                "browser": {"client_id": audience},
+                "device": {"client_id": audience, "state": "active"},
+                "loopback": {"client_id": audience, "state": "active"},
+            },
         }),
         "without a client id of its own the tenant's default is the client id"
     );
