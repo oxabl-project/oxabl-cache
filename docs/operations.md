@@ -779,7 +779,7 @@ In a self-hosted install the console's operators are the administrators of one t
 - A person signs in through the app's member sign-in of that tenant (`/sign-in?tenant=<OPERATOR_TENANT>`; a guest of the console is sent there). On every console request the app asks the server who the session is (`GET /v1/me` with the member's own session token) and lets the request through only when the server answers the operator tenant with `tenant_admin: true`. A member of another tenant, or one without a `tenant:admin` grant there, gets 403. A revoked grant counts from the next request. The app has no account system and no verifier of its own in this mode.
 - `OXABL_OPERATOR_TOKEN`: the console calls `/admin/v1` with this token, never with the member's. Give it only what the console calls: `oxabl-cache-admin operator-token create --scopes tenants:read,tenants:write,usage,health --name console`. A page whose call the token's scopes refuse says which scope is missing. `CACHE_SERVER_URL` must reach the admin routes: the admin listener, or the public listener with `[server] admin_on_public = true`.
 
-A self-hosted console writes after the member's sign-in, with no other confirmation, and has no billing, so it records no override.
+A self-hosted console write (suspend, resume, limits) needs a cache session signed in in the last ten minutes, as a hosted write needs a recent re-authentication. With an older session the app sends nothing to the server and sends the person to the operator tenant's sign-in (`/sign-in?tenant=<OPERATOR_TENANT>`), then back to the tenant's page. Reading needs no fresh sign-in. There is no billing, so the console records no override. Its audit rows (`console_audit`) are kept: there is no retention.
 
 ## Usage and quotas
 
