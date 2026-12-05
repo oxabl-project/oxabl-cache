@@ -15,7 +15,8 @@ use laravel::model::create;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{account, recent};
+use super::recent;
+use super::two_factor::challenge;
 use crate::http::handlers::sign_in_settings::Notice;
 use crate::models::{SocialAccount, User};
 
@@ -167,9 +168,9 @@ async fn sign_in(
 ) -> laravel::Result<Response> {
     if let Some(bound) = binding(&profile.provider, &profile.id).await? {
         let user = User::find_or_fail(bound.user_id).await?;
-        auth.login(&user).await?;
-        session.regenerate_token()?;
-        return Ok(Redirect::intended(account::show, ()).into_response());
+        return Ok(challenge::first_factor_passed(auth, session, &user)
+            .await?
+            .into_response());
     }
 
     let Some(email) = profile.verified_email().map(str::to_lowercase) else {
@@ -288,7 +289,5 @@ async fn confirm(
             format!("That {label} account is not linked to yours."),
         );
     }
-    recent::confirm(session, &user);
-
-    Ok(Redirect::to(recent::take_return_to(session)).into_response())
+    Ok(recent::first_factor_passed(session, &user).into_response())
 }

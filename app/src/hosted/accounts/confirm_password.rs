@@ -1,6 +1,7 @@
 //! `GET, POST /confirm-password` and `POST /confirm-password/{provider}`: the recent
 //! re-authentication. An account with a password types it; an account without one signs in again
-//! with a provider it is linked to.
+//! with a provider it is linked to. An account with two-factor sign-in then gives its code
+//! (`two_factor::challenge`).
 
 use laravel::auth::Auth;
 use laravel::hash::Password;
@@ -52,9 +53,8 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<Confir
     if !auth.check_password(&form.password).await? {
         invalid!(password => "The password is incorrect.");
     }
-    recent::confirm(&session, &user);
 
-    Ok(Redirect::to(recent::take_return_to(&session)))
+    Ok(recent::first_factor_passed(&session, &user))
 }
 
 /// Starts a fresh sign-in with a linked provider; its way back records the confirmation.

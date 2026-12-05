@@ -78,7 +78,7 @@ pub fn self_hosted_without_console() -> Application {
         .create()
 }
 
-/// An account with the operator role and a verified email.
+/// An account with the operator role, a verified email and two-factor sign-in on.
 pub async fn operator(email: &str) -> User {
     let user = create!(User::factory() { email: email }).await.expect("an account");
     update!(User::query().filter(User::id.eq(user.id)) {
@@ -87,7 +87,7 @@ pub async fn operator(email: &str) -> User {
     .await
     .expect("the role");
 
-    User::find(user.id).await.expect("a query").expect("the account")
+    crate::two_factor::turned_on(&user).await
 }
 
 pub fn by_operator(request: &Request) -> bool {

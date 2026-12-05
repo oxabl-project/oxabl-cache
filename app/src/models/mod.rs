@@ -5,6 +5,7 @@ mod notice;
 mod operator;
 mod organization;
 mod social_account;
+mod two_factor;
 mod usage;
 mod user;
 
@@ -15,5 +16,6 @@ pub use notice::{CacheEvent, Notice, NoticeKind, NoticePreference};
 pub use operator::{Actor, BillingOverride, ConsoleAction, ConsoleAuditEntry, ConsoleRecord, OverrideKind};
 pub use organization::{DeletedOrganization, Membership, Organization, OrganizationPolicy, OrganizationStatus, Role};
 pub use social_account::SocialAccount;
+pub use two_factor::{AccountAction, AccountAuditEntry, RecoveryCode};
 pub use usage::OrganizationUsage;
 pub use user::{User, UserFactory};

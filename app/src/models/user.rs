@@ -1,4 +1,5 @@
 use laravel::auth::{Authenticatable, MustVerifyEmail, RememberToken};
+use laravel::crypt::Encrypted;
 use laravel::hash::PasswordHash;
 use laravel::mail::Address;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
@@ -21,6 +22,17 @@ pub struct User {
     /// for everyone else. No page grants it.
     #[serde(skip)]
     pub operator_since: Option<Timestamp>,
+    /// The TOTP secret in base32, encrypted with the app's key: set while two-factor sign-in is
+    /// being set up and while it is on. No page shows it after it turns on.
+    #[serde(skip)]
+    pub two_factor_secret: Option<Encrypted<String>>,
+    /// When two-factor sign-in turned on; `None` while it is off or being set up.
+    #[serde(skip)]
+    pub two_factor_enabled_at: Option<Timestamp>,
+    /// The last TOTP time step whose code was accepted: a code of it or of an earlier step is
+    /// refused.
+    #[serde(skip)]
+    pub two_factor_last_step: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -28,6 +40,11 @@ pub struct User {
 impl User {
     pub fn has_password(&self) -> bool {
         self.password.is_some()
+    }
+
+    /// Whether every sign-in and re-authentication of the account asks for a second factor.
+    pub fn has_two_factor(&self) -> bool {
+        self.two_factor_enabled_at.is_some() && self.two_factor_secret.is_some()
     }
 
     /// An operator of the console: the role, and an email the account has verified.

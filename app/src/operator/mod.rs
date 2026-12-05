@@ -7,8 +7,9 @@
 //! no page, prop, log line or error carries. Who may use it:
 //!
 //! - **Hosted:** an account with the operator role (`users.operator_since`, set only by the
-//!   deployer's `operator:grant`) and a verified email. A write needs a re-authentication in the
-//!   last ten minutes (`/confirm-password`), as the identity provider wizard does.
+//!   deployer's `operator:grant`), a verified email and two-factor sign-in on. A write needs a
+//!   re-authentication in the last ten minutes (`/confirm-password`, with the second factor), as
+//!   the identity provider wizard does.
 //! - **Self-hosted:** a member signed in through the member sign-in of the tenant `OPERATOR_TENANT`
 //!   whose session the server reports as a tenant admin there: `GET /v1/me` with the member's own
 //!   session token, on every console request. The app has no verifier of its own. A write needs a
@@ -25,13 +26,16 @@ pub mod tenants;
 use laravel::auth::{Authenticate, RequestGuard};
 use laravel::axum::extract::FromRequestParts;
 use laravel::axum::http::request::Parts;
+use laravel::errors::Status;
 use laravel::http::middleware::Throttle;
 use laravel::http::{Next, middleware};
+use laravel::inertia::props;
 use laravel::prelude::*;
 
 use crate::cache::{self, AdminClient, CacheClient, Provisioning, TenantId};
 use crate::config::mode::AppMode;
 use crate::hosted::accounts::recent;
+use crate::hosted::accounts::two_factor::settings::SETTINGS_PATH as TWO_FACTOR_SETTINGS;
 use crate::http::handlers::sign_in_settings::Notice;
 use crate::http::member::{Member, MemberSession, Place, SignInRequired, refused};
 use crate::models::{Actor, User};
@@ -140,6 +144,9 @@ async fn account_operator(request: &Request) -> laravel::Result<Operator> {
     if !user.is_operator() {
         return Err(laravel::abort_with(403, UNVERIFIED));
     }
+    if !user.has_two_factor() {
+        return Err(TwoFactorRequired.into());
+    }
 
     Ok(Operator {
         actor: Actor {
@@ -147,6 +154,34 @@ async fn account_operator(request: &Request) -> laravel::Result<Operator> {
             name: user.email.clone(),
         },
     })
+}
+
+/// An operator of the hosted console whose account has no two-factor sign-in: 403, with the way
+/// to turn it on.
+#[derive(Debug, thiserror::Error, Status)]
+#[error("Set up two-factor sign-in first: the operator console needs it on your account.")]
+#[status(403)]
+pub struct TwoFactorRequired;
+
+impl TwoFactorRequired {
+    /// The error page with a link to the two-factor settings; JSON keeps the framework's answer.
+    pub fn render(&self, request: &Request, status: StatusCode) -> Option<Response> {
+        let page = request.inertia()?.render(
+            "Error",
+            props! {
+                error => props! {
+                    status => status.as_u16(),
+                    message => self.to_string(),
+                    link => props! {
+                        href => TWO_FACTOR_SETTINGS,
+                        label => "Set up two-factor sign-in",
+                    },
+                },
+            },
+        );
+
+        Some((status, page).into_response())
+    }
 }
 
 /// A member of the operator tenant whom the server reports as its admin. The check is the

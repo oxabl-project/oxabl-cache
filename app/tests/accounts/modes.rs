@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::support::{hosted, self_hosted};
 
-const PATHS: [&str; 15] = [
+const PATHS: [&str; 21] = [
     "/sign-up",
     "/log-in",
     "/log-out",
@@ -19,6 +19,12 @@ const PATHS: [&str; 15] = [
     "/account/providers/github",
     "/confirm-password",
     "/confirm-password/github",
+    "/confirm-password/two-factor",
+    "/two-factor-challenge",
+    "/account/two-factor",
+    "/account/two-factor/qr.svg",
+    "/account/two-factor/confirmation",
+    "/account/two-factor/recovery-codes",
     "/auth/github/redirect",
     "/auth/github/callback",
 ];

@@ -2,15 +2,25 @@ import { randomUUID } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
 import { PASSWORD, verifiedAccount } from './accounts';
 import type { RunningApp } from './app';
+import { authenticatorOf, giveCode } from './two_factor';
 import { newOrganization } from './organizations';
 import type { World } from './world';
 
-/** Confirms the logged-in account's password, as the wizard asks first. */
+/**
+ * Confirms the logged-in account's password, as the wizard asks first, and the code of its authenticator
+ * when the account turned two-factor sign-in on in this page.
+ */
 export async function confirmPassword(page: Page, app: RunningApp): Promise<void> {
     await page.goto(`${app.origin}/confirm-password`);
     await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
     await page.getByRole('button', { name: 'Confirm' }).click();
     await expect(page).not.toHaveURL(`${app.origin}/confirm-password`);
+    const authenticator = authenticatorOf(page);
+    if (authenticator !== undefined) {
+        await expect(page).toHaveURL(`${app.origin}/confirm-password/two-factor`);
+        await giveCode(page, authenticator);
+        await expect(page).not.toHaveURL(`${app.origin}/confirm-password/two-factor`);
+    }
 }
 
 /** A new account with a new organization, recently confirmed, on the wizard's first step. Returns the organization's id. */

@@ -4,7 +4,8 @@ import type { RunningApp } from './support/app';
 import type { World } from './support/world';
 import { openCache, signIn, signInAsAdmin, signInUrl } from './support/flows';
 import { newSubject, signInWith } from './support/members';
-import { mailedLink, signUp, newEmail, verifiedAccount } from './support/accounts';
+import { logIn, mailedLink, signUp, newEmail, verifiedAccount } from './support/accounts';
+import { Authenticator, logOut, turnOnTwoFactor } from './support/two_factor';
 import { invite, newOrganization } from './support/organizations';
 import { cachePage, makeOwner, newOwnedCache, requestRow, unlock } from './support/owner';
 import { confirmPassword, namePair, openWizard, organizationWithTenant, testSignIn } from './support/wizard';
@@ -415,6 +416,42 @@ const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp, wo
             app.command(['usage:read']);
             await page.goto(`${app.origin}/orgs/${id}`);
             await expect(page.locator('[data-state=read]')).toBeVisible();
+        },
+    ],
+    [
+        'two-factor setup, with its QR code',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            await confirmPassword(page, app);
+            await page.goto(`${app.origin}/account/two-factor`);
+            await page.getByRole('button', { name: 'Set up two-factor sign-in' }).click();
+            await expect(page.getByRole('img', { name: 'QR code of the key' })).toBeVisible();
+        },
+    ],
+    [
+        'recovery codes',
+        async (page, app) => {
+            await verifiedAccount(page, app);
+            await page.goto(`${app.origin}/account/two-factor`);
+            await confirmPassword(page, app);
+            await page.goto(`${app.origin}/account/two-factor`);
+            await page.getByRole('button', { name: 'Set up two-factor sign-in' }).click();
+            const secret = (await page.locator('[data-state=secret]').textContent()) ?? '';
+            await page.getByLabel('Code from the app').fill(await new Authenticator(secret).code());
+            await page.getByRole('button', { name: 'Turn on' }).click();
+            await expect(page.locator('[data-state=recovery-codes]')).toBeVisible();
+        },
+    ],
+    [
+        'two-factor sign-in, with a wrong code',
+        async (page, app) => {
+            const email = await verifiedAccount(page, app);
+            await turnOnTwoFactor(page, app);
+            await logOut(page, app);
+            await logIn(page, app, email);
+            await page.getByLabel('Code', { exact: true }).fill('000000');
+            await page.getByRole('button', { name: 'Continue' }).click();
+            await expect(page.getByText('The code is wrong.')).toBeVisible();
         },
     ],
     [
