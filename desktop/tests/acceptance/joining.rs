@@ -294,7 +294,7 @@ fn an_invite_with_flow_client_ids_signs_in_with_the_device_client_and_its_secret
         "{requests:?}"
     );
 
-    let desktop = format!(" (desktop; +https://github.com/oxabl-project/oxabl-cache)");
+    let desktop = " (desktop; +https://github.com/oxabl-project/oxabl-cache)";
     let seen = idp.seen();
     for endpoint in ["/device", "/token", "/.well-known/openid-configuration"] {
         let own: Vec<_> = seen
@@ -305,7 +305,7 @@ fn an_invite_with_flow_client_ids_signs_in_with_the_device_client_and_its_secret
         assert!(
             own.iter().all(|r| {
                 let agent = r.user_agent.as_deref().unwrap_or_default();
-                agent.starts_with("oxabl-cache/") && agent.ends_with(&desktop)
+                agent.starts_with("oxabl-cache/") && agent.ends_with(desktop)
             }),
             "{endpoint}: {own:?}"
         );
