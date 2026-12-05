@@ -1,0 +1,45 @@
+# The cache server's configuration on Laravel Cloud (docs/hosting/deploy-cloud.md). It holds no
+# secret and no address of one deployment: each secret comes from the environment variable its
+# `*_env` key names, and the addresses come from OXABL_CACHED_* overrides set in the environment.
+# Start command: oxabl-cache-server --config deploy/cloud/server.toml serve
+#
+# Set in the Cloud environment:
+#   OXABL_CACHED_SERVER_PUBLIC_URL  https://<the server's custom domain>
+#   OXABL_CACHED_NOTIFY_URL         https://<the app's custom domain>/hooks/cache
+#   OXABL_CACHED_STORE_ENDPOINT     ${AWS_ENDPOINT_URL} (Cloud resolves the reference)
+#   OXABL_CACHED_STORE_BUCKET       ${AWS_BUCKET}
+#   CLAIM_HASH_KEY, CACHE_EVENTS_SECRET, OXABL_METRICS_TOKEN (secrets)
+# Injected by Cloud: PORT, DATABASE_URL, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
+# Check it with the same variables: oxabl-cache-server --config deploy/cloud/server.toml check-config
+
+[server]
+# No listen: the server binds [::]:$PORT, which Cloud's IPv6 startup probe reaches.
+# The admin and metrics listeners stay on loopback inside the instance (the defaults).
+admin_on_public = true
+metrics_token_env = "OXABL_METRICS_TOKEN"
+
+[tls]
+# Cloud's edge ends TLS and forwards plain HTTP.
+terminated_upstream = true
+
+[metadata]
+# Cloud's Serverless Postgres: the direct string (no -pooler host, no parameters).
+url_env = "DATABASE_URL"
+
+[store]
+kind = "s3"
+# R2 has one region. Path style as on the Fly deploy: it works for any bucket name.
+region = "auto"
+path_style = true
+access_key_id_env = "AWS_ACCESS_KEY_ID"
+secret_access_key_env = "AWS_SECRET_ACCESS_KEY"
+
+[keys]
+claim_hash_key_env = "CLAIM_HASH_KEY"
+
+[notify]
+secret_env = "CACHE_EVENTS_SECRET"
+
+[log]
+level = "info"
+format = "json"

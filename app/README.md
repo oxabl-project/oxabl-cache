@@ -70,4 +70,8 @@ The image has no shell and no curl, so it has no `HEALTHCHECK`: point the platfo
 
 `.github/workflows/image.yml` builds it on `app/**` and `deploy/app/**` changes, once for each platform on a runner of that architecture, smoke-tests each, and on a tag `oxabl-cache-app-v<version>` publishes one multi-arch manifest and signs it. The tag comes from release-please ([RELEASING.md](../RELEASING.md)). The pins in `package.json` and `Cargo.toml` (`laravel-rust = "=0.1.2"`) are exact on purpose: a framework upgrade is a commit of its own.
 
+## Laravel Cloud
+
+On Laravel Cloud the app is its own application with the root directory `app/`, next to the cache server's. Its build command is `sh ../deploy/cloud/build-app.sh`, which builds the WebAssembly bindings, the frontend and the release binary without the nix shell. [docs/hosting/deploy-cloud.md](../docs/hosting/deploy-cloud.md) is the runbook: compute, the scheduler and the queue worker, the database, mail, every variable and secret, Stripe, and the checks (`deploy/cloud/smoke.sh`).
+
 [AGENTS.md](AGENTS.md) holds the conventions and the skills for agents.

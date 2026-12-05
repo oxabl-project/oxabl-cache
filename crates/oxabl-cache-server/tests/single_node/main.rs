@@ -10,6 +10,7 @@ pub const STORE: Kind = Kind::Fs;
 mod administration;
 mod backup;
 mod bootstrap;
+mod cloud_config;
 mod commit_retry;
 mod config_rules;
 mod dictionary_and_reports;
