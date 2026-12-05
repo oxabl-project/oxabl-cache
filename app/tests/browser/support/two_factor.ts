@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { expect, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { PASSWORD, logIn } from './accounts';
 import type { RunningApp } from './app';
 
@@ -54,7 +54,11 @@ export class Authenticator {
                 this.#lastStep = step;
                 return codeAt(this.secret, step);
             }
-            await new Promise((resolve) => setTimeout(resolve, (now + 1) * STEP_MS - Date.now() + 50));
+            // Waiting for the clock is not the test's work: give the test that time on top of its timeout.
+            const waitMs = (now + 1) * STEP_MS - Date.now() + 50;
+            const info = test.info();
+            info.setTimeout(info.timeout + waitMs);
+            await new Promise((resolve) => setTimeout(resolve, waitMs));
         }
     }
 }
