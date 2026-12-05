@@ -18,6 +18,7 @@ runs `init` and starts the service:
 | A cluster, Helm chart, Postgres and S3 | [deploy-kubernetes](../hosting/deploy-kubernetes.md) |
 | The hosted service, Cloudflare R2 and Hetzner | [deploy-hosted](../hosting/deploy-hosted.md) |
 | One Fly.io machine, SQLite on a volume, packs in R2 | [deploy-fly](../hosting/deploy-fly.md) |
+| The hosted service on Laravel Cloud, the server and the app | [deploy-cloud](../hosting/deploy-cloud.md) |
 
 No release publishes the binaries yet. Build them from the repository:
 
