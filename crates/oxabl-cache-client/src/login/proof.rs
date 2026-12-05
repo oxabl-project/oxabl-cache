@@ -59,8 +59,8 @@ impl ProofLogin {
         .await
     }
 
-    /// Waits for the approval and returns the ID token, whose audience must be exactly the
-    /// client id.
+    /// Waits for the approval and returns the ID token, which must be issued to the client
+    /// id.
     pub async fn finish(&self, challenge: &Challenge) -> Result<SecretString, LoginError> {
         let id_token =
             device::await_id_token(&self.http, challenge, &self.client_id, self.secret.as_ref())
@@ -70,7 +70,7 @@ impl ProofLogin {
     }
 
     /// Signs in through the browser with a loopback redirect, as `join` does, and returns the
-    /// ID token, whose audience must be exactly the client id. `open` shows the sign-in page.
+    /// ID token, which must be issued to the client id. `open` shows the sign-in page.
     pub async fn loopback(&self, open: &dyn Fn(&str)) -> Result<SecretString, LoginError> {
         let endpoints = discovery::discover(&self.http, &self.issuer).await?;
         let nonce = random_text(16)?;

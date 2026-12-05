@@ -9,7 +9,7 @@ use oxabl_cache_crypto::join::{
     ApprovalRule, JoinDecision, JoinRequest, JoinScope, join_nonce, plan_admissions,
 };
 use oxabl_cache_format::{CacheId, Role};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::support::world::member;
 
@@ -26,11 +26,25 @@ fn idp() -> (SigningKey, KeySet) {
 }
 
 fn request(id: &str, label: &str, device: &Identity, key: &SigningKey) -> JoinRequest {
+    minted(id, label, device, key, json!({}))
+}
+
+/// [`request`] whose token's claims `changes` replaces or adds; a `null` removes one.
+fn minted(
+    id: &str,
+    label: &str,
+    device: &Identity,
+    key: &SigningKey,
+    changes: Value,
+) -> JoinRequest {
     let descriptor = device.descriptor_string().expect("descriptor");
-    let claims = json!({
+    let mut claims = json!({
         "iss": ISSUER, "sub": id, "aud": AUDIENCE, "iat": NOW,
         "nonce": join_nonce(&CACHE, &descriptor), "groups": ["/staff"],
     });
+    let object = claims.as_object_mut().expect("object");
+    object.extend(changes.as_object().expect("object").clone());
+    object.retain(|_, value| !value.is_null());
     let signed = format!(
         "{}.{}",
         URL_SAFE_NO_PAD.encode(json!({"alg": "EdDSA"}).to_string()),
@@ -146,4 +160,82 @@ fn a_device_already_in_the_roster_or_asked_twice_is_added_once() {
     );
     let added: Vec<&str> = plan.added.iter().map(|m| m.label.as_str()).collect();
     assert_eq!(added, ["erin", "dave-2", "erin-2"]);
+}
+
+#[test]
+fn an_audience_array_is_admitted_only_when_azp_names_the_pinned_client_id() {
+    const OTHER_APP: &str = "0oa-other-app-of-the-project";
+    let (key, keys) = idp();
+    let owner = Identity::generate().expect("identity");
+    let members = vec![member("owner", Role::Owner, &owner)];
+    let project = json!([AUDIENCE, OTHER_APP, "project-id"]);
+    let cases = [
+        (
+            "an aud array, azp naming the pinned client id",
+            json!({"aud": project, "azp": AUDIENCE}),
+            true,
+        ),
+        ("the pinned client id alone", json!({}), true),
+        (
+            "the pinned client id alone, azp naming it",
+            json!({"azp": AUDIENCE}),
+            true,
+        ),
+        ("an aud array without azp", json!({"aud": project}), false),
+        (
+            "an azp naming the pinned client id, which aud does not hold",
+            json!({"aud": [OTHER_APP, "project-id"], "azp": AUDIENCE}),
+            false,
+        ),
+        (
+            "an aud array, azp naming another application of the project",
+            json!({"aud": project, "azp": OTHER_APP}),
+            false,
+        ),
+        (
+            "the pinned client id alone, azp naming another client",
+            json!({"azp": OTHER_APP}),
+            false,
+        ),
+        ("an azp that is not a string", json!({"azp": 7}), false),
+        ("an aud that is a number", json!({"aud": 7}), false),
+        (
+            "an aud array with a member that is not a string",
+            json!({"aud": [AUDIENCE, 7], "azp": AUDIENCE}),
+            false,
+        ),
+    ];
+    let requests: Vec<JoinRequest> = cases
+        .iter()
+        .enumerate()
+        .map(|(n, (_, changes, _))| {
+            let device = Identity::generate().expect("identity");
+            minted(
+                &format!("j_{n}"),
+                &format!("p{n}"),
+                &device,
+                &key,
+                changes.clone(),
+            )
+        })
+        .collect();
+    let scope = JoinScope {
+        keys: &keys,
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        cache: &CACHE,
+        now: NOW,
+    };
+    let plan = plan_admissions(&members, &requests, scope, &staff(Role::Reader), &[]);
+    for ((what, _, admitted), outcome) in cases.iter().zip(&plan.outcomes) {
+        let expected = if *admitted {
+            JoinDecision::Approved {
+                label: outcome.label.clone(),
+                role: Role::Reader,
+            }
+        } else {
+            JoinDecision::Rejected("another audience")
+        };
+        assert_eq!(outcome.decision, expected, "{what}");
+    }
 }

@@ -2,6 +2,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use oxabl_cache_crypto::{ExposeSecret, SecretString};
 use oxabl_cache_format::TenantId;
+use oxabl_cache_format::audience::{Claim, issued_to};
 
 use crate::error::IdTokenError;
 
@@ -65,13 +66,28 @@ pub(crate) fn string_claim(
         .map(str::to_owned))
 }
 
-/// Refuses an ID token unless its `aud` is exactly one of `expected`. The signature is the
-/// server's to check; this only keeps a token minted for another audience from leaving the
-/// process.
+fn claim(value: Option<&serde_json::Value>) -> Claim<'_> {
+    use serde_json::Value;
+    match value {
+        None => Claim::Absent,
+        Some(Value::String(text)) => Claim::String(text),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()
+            .map_or(Claim::Other, Claim::Strings),
+        Some(_) => Claim::Other,
+    }
+}
+
+/// Refuses an ID token unless it was issued to one of `expected`, by the rule of
+/// [`oxabl_cache_format::audience`]. The signature is the server's to check; this only keeps
+/// a token minted for another audience from leaving the process.
 pub(crate) fn check_audience(token: &SecretString, expected: &[&str]) -> Result<(), IdTokenError> {
     let claims = payload(token)?;
-    match claims.get("aud").and_then(serde_json::Value::as_str) {
-        Some(aud) if expected.contains(&aud) => Ok(()),
-        _ => Err(IdTokenError::AudienceMismatch),
-    }
+    issued_to(&claim(claims.get("aud")), &claim(claims.get("azp")), |id| {
+        expected.contains(&id)
+    })
+    .map(|_| ())
+    .ok_or(IdTokenError::AudienceMismatch)
 }

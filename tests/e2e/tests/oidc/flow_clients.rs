@@ -23,7 +23,16 @@ const DAY_SECS: i64 = 24 * 60 * 60;
 
 /// A fresh ID token of the people issuer, issued `shift` seconds from now, with a `jti`.
 fn token_at(signing: &SigningKey, audience: &str, subject: &str, shift: i64) -> String {
-    let mut claims = tokens::generic(PEOPLE, audience, subject);
+    minted_at(signing, json!(audience), Value::Null, subject, shift)
+}
+
+/// [`token_at`] with `aud` and `azp` as given; `Value::Null` leaves `azp` out.
+fn minted_at(signing: &SigningKey, aud: Value, azp: Value, subject: &str, shift: i64) -> String {
+    let mut claims = tokens::generic(PEOPLE, "", subject);
+    claims["aud"] = aud;
+    if !azp.is_null() {
+        claims["azp"] = azp;
+    }
     let issued = tokens::now() + shift;
     claims["iat"] = json!(issued);
     claims["nbf"] = json!(issued);
@@ -224,6 +233,7 @@ async fn a_pending_device_id_becomes_active_on_the_naming_admins_first_device_si
             subject: ADMIN.to_owned(),
             claims: json!({}),
             pairwise: false,
+            project: None,
         },
         vec![
             Client {
@@ -977,4 +987,62 @@ async fn a_tenant_born_with_flow_ids_has_them_pending_for_its_first_admin() {
     let config = login_config(&env, &tenant).await.json();
     assert_eq!(config["clients"]["loopback"]["state"], "active");
     assert_eq!(config["clients"]["device"]["state"], "pending");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_audience_array_completes_a_pending_id_only_when_azp_names_it() {
+    if !netns::enter(&ADDRESSES) {
+        return;
+    }
+    let (env, signing, acme) = world(Env::start().await).await;
+    let named = put_client(&env, &acme.session, "device", &json!({"client_id": DEVICE})).await;
+    assert_eq!(named.status, 202, "{}", named.body);
+    let state = || async { settings(&env, &acme).await["clients"]["device"]["state"].clone() };
+    let project = json!([BROWSER, DEVICE, LOOPBACK, "project-acme"]);
+    let minted = |aud: &Value, azp: Value| minted_at(&signing, aud.clone(), azp, ADMIN, 0);
+
+    let refusals = [
+        ("an aud array without azp", minted(&project, Value::Null)),
+        (
+            "an aud array whose azp is another application of the project",
+            minted(&project, json!(LOOPBACK)),
+        ),
+        (
+            "the device id alone, azp naming another client",
+            minted(&json!(DEVICE), json!(LOOPBACK)),
+        ),
+        (
+            "an aud array with a member that is not a string",
+            minted(&json!([DEVICE, 7]), json!(DEVICE)),
+        ),
+    ];
+    for (what, token) in &refusals {
+        let refused = env.exchange_for(&acme.tenant.id, token).await;
+        assert_eq!(refused.status, 401, "{what}: {}", refused.body);
+        assert_eq!(state().await, "pending", "{what} completes nothing");
+    }
+    let browser = env
+        .exchange_for(&acme.tenant.id, &minted(&project, json!(BROWSER)))
+        .await;
+    assert_eq!(
+        browser.status, 200,
+        "azp naming the browser client signs in with it: {}",
+        browser.body
+    );
+    assert_eq!(
+        state().await,
+        "pending",
+        "a token issued to the browser client does not complete the device's id"
+    );
+
+    let completed = env
+        .exchange_for(&acme.tenant.id, &minted(&project, json!(DEVICE)))
+        .await;
+    assert_eq!(
+        completed.status, 200,
+        "azp naming the device client completes it: {}",
+        completed.body
+    );
+    assert_eq!(state().await, "active");
+    assert!(accepts(&audiences(&env, &acme).await, DEVICE));
 }

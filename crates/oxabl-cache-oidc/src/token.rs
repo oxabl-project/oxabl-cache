@@ -3,6 +3,7 @@
 use crate::jwk::Algorithm;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use oxabl_cache_format::audience::{Claim, issued_to};
 use serde_json::{Map, Value};
 
 /// Largest accepted token.
@@ -64,24 +65,28 @@ fn seconds(claims: &Map<String, Value>, name: &str) -> Option<Option<i64>> {
     }
 }
 
-/// The token's single audience, when it is one of `audiences`. An `aud` array holds
-/// exactly one member.
+fn claim(value: Option<&Value>) -> Claim<'_> {
+    match value {
+        None => Claim::Absent,
+        Some(Value::String(text)) => Claim::String(text),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()
+            .map_or(Claim::Other, Claim::Strings),
+        Some(_) => Claim::Other,
+    }
+}
+
+/// The client id the token was issued to, when it is one of `audiences`, by the rule of
+/// [`oxabl_cache_format::audience`].
 pub(crate) fn audience_in<'c>(
     claims: &'c Map<String, Value>,
     audiences: &[String],
 ) -> Option<&'c str> {
-    let aud = match claims.get("aud") {
-        Some(Value::String(aud)) => aud,
-        Some(Value::Array(list)) => match list.as_slice() {
-            [Value::String(aud)] => aud,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    audiences
-        .iter()
-        .any(|accepted| accepted == aud)
-        .then_some(aud.as_str())
+    issued_to(&claim(claims.get("aud")), &claim(claims.get("azp")), |id| {
+        audiences.iter().any(|accepted| accepted == id)
+    })
 }
 
 /// The token's `iat`, unix seconds.
