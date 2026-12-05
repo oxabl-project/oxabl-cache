@@ -62,13 +62,19 @@ function lines(child: ChildProcess, stream: 'stdout' | 'stderr', each: (line: st
     createInterface({ input }).on('line', each);
 }
 
-function exited(child: ChildProcess): Promise<void> {
+export function exited(child: ChildProcess): Promise<void> {
     return child.exitCode !== null || child.signalCode !== null
         ? Promise.resolve()
         : new Promise((resolve) => child.once('exit', () => resolve()));
 }
 
-async function call(origin: string, token: string, method: string, route: string, body?: unknown): Promise<unknown> {
+export async function call(
+    origin: string,
+    token: string,
+    method: string,
+    route: string,
+    body?: unknown,
+): Promise<unknown> {
     const response = await fetch(`${origin}${route}`, {
         method,
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -82,7 +88,7 @@ async function call(origin: string, token: string, method: string, route: string
 }
 
 /** The cache server of the workspace with `admin_on_public`, as the browser world runs it. */
-async function startServer(dir: string) {
+export async function startServer(dir: string) {
     const config = path.join(dir, 'server.toml');
     writeFileSync(
         config,
