@@ -190,7 +190,9 @@ need:
 - `Config::local_activity()`, the fetches and stores of this machine (below), and
   `ActivitySummary::of(&activities)` for their averages.
 - `Invite::new(&config, name, sign_in)`, with `sign_in` an optional `(issuer, client_id)`,
-  `Invite::parse`, `to_text`, `sign_in()`, `config()` and `cache_toml()` (below).
+  `with_flow_clients(device, loopback)` for the own client ids of the device and loopback flows,
+  `Invite::parse`, `to_text`, `sign_in()`, `flow_client_id(SignInFlow)`, `config()` and
+  `cache_toml()` (below).
 - `me(&config)`, the caches the credential holds a grant on (`GET /v1/me`); `round_trip(&config,
   tries)`, the fastest round trip to the server's health check; and `signed_in(&config)`, whether
   a stored login session for the tenant is unexpired.
@@ -211,12 +213,16 @@ need:
   `revoke_token(id)` call `/v1/tenant/tokens`. The secret of a new token is in `CreatedToken`
   only. `list_issuers`, `add_issuer(&NewIssuer)` and `remove_issuer` call
   `/v1/tenant/oidc/issuers`; `sign_in`, `set_sign_in(issuer, client_id, id_token, &ClaimChange)`
-  and `clear_sign_in` call `/v1/tenant/sign-in`; `list_access_policies`,
+  and `clear_sign_in` call `/v1/tenant/sign-in`; `set_flow_client(flow, client_id,
+  Option<id_token>, &SecretChange)` (`FlowClientSet::Active` or `Pending { until }`) and
+  `clear_flow_client(flow)` call `/v1/tenant/sign-in/clients/{flow}`; `list_access_policies`,
   `add_access_policy(&NewAccessPolicy)` and `remove_access_policy` call
   `/v1/tenant/access-policies`; `list_users`, `list_grants` and `list_policies` read the rest;
   `cache_toml(cache, &public_url)` renders the `.oxabl/cache.toml` of a cache. A shared issuer
   registered or kept without a required claim is `TenantError::RequiredClaimNeeded`, matched by
-  the server's `reason`. `SignIn` carries the claim's name as `required_claim`.
+  the server's `reason`. `SignIn` carries the claim's name as `required_claim`, and `clients`
+  (`None` from an older server) the client id, state, `pending_until` and `secret_set` of each
+  flow, never a secret.
 - `WebhookAdmin::open(&target, cache)` takes any credential that holds `cache:admin` on the cache
   `c_…`, and needs no `tenant:admin`. `list_webhooks`, `add_webhook(url, Option<&[String]>)`,
   `enable_webhook(id)` and `remove_webhook(id)` call `/v1/caches/{cache}/webhooks`. The secret and
@@ -224,9 +230,13 @@ need:
 - `list_join_requests(&config, JoinRequestState)` lists a cache's join requests with a
   `cache:admin` credential and no identity. It never returns the ID token a request carries.
 - `ProofLogin::new(&target, issuer, client_id)` with `begin` and `finish` is a device sign-in
-  that returns the person's ID token and stores nothing: the proof `set_sign_in` needs.
+  that returns the person's ID token and stores nothing: the proof `set_sign_in` and
+  `set_flow_client` need. `loopback(open)` gets the token by a browser sign-in instead, for a
+  loopback client, and `with_secret(secret)` signs in with a flow client's secret, which tests it.
 - `DeviceLogin::new(&config, issuer, client_id)` with `begin` and `finish`, and `logout(&config)`,
-  for the device grant and the stored session.
+  for the device grant and the stored session. `DeviceLogin::for_repo(&config, issuer,
+  client_id)` chooses the issuer, the device client id and its secret as "Flow client ids"
+  (below) says; `notices()` holds what the server says about them (`SignInNotice`).
 - `create_identity_file`, `open_identity_file`, `write_identity_secret`, `default_identity_path`,
   `signing_key_text` and `signing_key_hex` for identity files.
 - `train_from_outputs(dir, options)` for a dictionary and its measured gain, and
@@ -449,13 +459,15 @@ min_roster_version = 12
 [login]                                    # optional: where people sign in
 issuer = "https://sso.example.com/realms/dev"
 client_id = "oxabl-cache:t_2h8k4m6p9q1r3s5t7v0w2x4y6z"  # optional; this is the default (an Entra ID GUID, for example)
+device_client_id = "…"                     # optional: the client of `login`, when it is not client_id
+loopback_client_id = "…"                   # optional: the client of `join`, when it is not client_id
 ```
 
 Each `owner_keys` entry has exactly one spelling: `ed25519:` followed by the 32-byte
 key in standard base64 without padding. Padding, the URL-safe alphabet, whitespace,
 a missing prefix, or non-zero trailing bits are `ConfigError::Invalid`.
 
-- `Config::from_repo(root)` reads exactly these five keys and the optional `[login]` table, whose keys are `issuer` and `client_id`. `oxabl-cache login` with no arguments signs in at that issuer with that client id. Without a `client_id`, `login` and `join` ask `GET /v1/auth/login-config` and use its `client_id` when it names the same issuer, else `oxabl-cache:<tenant>`. The issuer never comes from the server, because a server that could name the sign-in page could also send people to a fake one. `client_id` is 1 to 256 printable ASCII characters; anything else is `ConfigError::Invalid`. An invite's `cache_toml()` carries the table when the invite names a sign-in. Unknown keys are an
+- `Config::from_repo(root)` reads exactly these five keys and the optional `[login]` table, whose keys are `issuer`, `client_id`, `device_client_id` and `loopback_client_id`. `oxabl-cache login` with no arguments signs in at that issuer as the device client; `join` signs in as the loopback client ("Flow client ids", below). The issuer never comes from the server, because a server that could name the sign-in page could also send people to a fake one. Each client id is 1 to 256 printable ASCII characters; anything else is `ConfigError::Invalid`. A `client_secret` in the table is refused with "the client secret comes from the server; remove it from cache.toml": a secret in the repository would stay in its history, and its rotation would need a commit. A file of an older release, with `client_id` only, still parses and uses that id for every flow. An invite's `cache_toml()` carries the table when the invite names a sign-in. Unknown keys are an
   error, and so is a file that is not a regular file inside `root`.
 - `tenant`, `cache`, `owner_keys` and `min_roster_version` can never be overridden.
   `Config` has no setter for them. `from_repo` fails with
@@ -463,11 +475,14 @@ a missing prefix, or non-zero trailing bits are `ConfigError::Invalid`.
   `OXABL_CACHE_CACHE`, `OXABL_CACHE_OWNER_KEYS` or `OXABL_CACHE_MIN_ROSTER_VERSION`.
   That way an attempt is loud, never silently ignored.
 - The audiences the client accepts are `oxabl-cache:<tenant>`, derived from the committed
-  `tenant` (workload issuers such as GitHub Actions mint for it), and the `client_id` of
-  `[login]`, which is the audience of a person's sign-in. An owner's check of a join request
-  (below) accepts only the client id that `[login]` pins, `oxabl-cache:<tenant>` when it has none.
-  The client never takes an audience from the server. The `--client-id` flag and
-  `OXABL_CACHE_OIDC_CLIENT_ID` name the OAuth client for one sign-in; they never widen what an owner accepts.
+  `tenant` (workload issuers such as GitHub Actions mint for it), and the client id of the sign-in
+  being checked: `login` checks the token for the device client id it signed in as, `join` for
+  the loopback one. An ID token that comes from elsewhere (`OXABL_CACHE_ID_TOKEN`, a token file)
+  may carry any client id `[login]` pins. An owner's check of a join request (below) accepts only
+  the loopback client id that `[login]` pins: `loopback_client_id`, else `client_id`, else
+  `oxabl-cache:<tenant>`. The client never takes an audience from the server. The `--client-id`
+  flag and `OXABL_CACHE_OIDC_CLIENT_ID` name the OAuth client for one sign-in; they never widen
+  what an owner accepts.
 - `server` may be overridden by `OXABL_CACHE_SERVER` or `with_server`. The server is
   untrusted anyway.
 - Tuning (concurrency, zstd level, plaintext cap) is set by the caller through
@@ -512,8 +527,10 @@ and must have mode 0600: any group or other permission bit is an error, not igno
 `oxabl-cache login` writes it.
 
 Before sending any ID token, the client decodes its payload and refuses to send it
-(`OpenError`) unless `aud` is exactly `oxabl-cache:<tenant>` or the `[login]` `client_id`. A token
-minted for another audience therefore never reaches the server. Gitea Actions uses a scoped
+(`OpenError`) unless it was issued to `oxabl-cache:<tenant>` or a client id of `[login]`: `aud` is
+that value or an array of strings that holds it, and `azp` names it when `aud` has more than one
+member or `azp` is present (security.md, "Audience and `azp`"). A token minted for another
+audience, or for another client of the same project, therefore never reaches the server. Gitea Actions uses a scoped
 token (`OXABL_CACHE_TOKEN`). OIDC works with any issuer that publishes discovery and
 JWKS documents, once the tenant registers it.
 
@@ -543,12 +560,51 @@ fails or delays the operation:
 `Cache::team_activity` reads the cache's log back, opens the reports of the current epoch and
 drops repeats by report id. The server cannot read a report (security.md, "Telemetry").
 
+### Flow client ids
+
+Some identity providers (Auth0, Google) need one client for each kind of app: the device grant
+of `login` and the loopback sign-in of `join` each use their own. Each flow picks its client id
+in this order:
+
+1. the command's `--client-id`;
+2. the `[login]` key of the flow: `device_client_id` or `loopback_client_id`;
+3. the `[login]` `client_id`;
+4. the client of the flow that `GET /v1/auth/login-config` names in `clients`, when it names the
+   same issuer; a server older than flow client ids has no `clients`, and its `client_id`
+   serves every flow;
+5. `oxabl-cache:<tenant>`.
+
+`login` and `join` ask `login-config` every time; when it cannot be read, they go on without it.
+When the file pins an id for the flow that differs from the server's, the command prints on
+stderr that the pin may be stale and still uses the file's id: the committed file is the root of
+trust. It also says when the id is pending (this sign-in completes it, for the administrator who
+named it) or held by another tenant (the sign-in opens no session).
+
+The first release after 0.3.0 reads `device_client_id` and `loopback_client_id`. Release 0.3.0
+and older refuse them as unknown keys. With such a release and a file without them, `login` signs
+in as `client_id`, which the provider may refuse for the device grant; `login --client-id <device
+client id>` works, because an active flow client id is an accepted audience, and it also completes
+a pending one.
+
+**Client secrets.** A device or loopback client may have a secret that its provider documents as
+not confidential (Google's "TVs and Limited Input devices" and "Desktop app" clients). The
+client takes it only from `login-config` (`clients.<flow>.client_secret`), and only when
+`login-config` names the same issuer and the same client id as the one in use. It sends it only
+as `client_secret` in the body of a token request (`client_secret_post`) to the token endpoint of
+the pinned issuer's discovery document, never to the device authorization endpoint, holds it in
+a `SecretString`, and never writes it to disk or prints it. A wrong secret from a hostile server
+can only make the sign-in fail: no check takes the secret as input.
+
 ### Invites
 
 An invite is one line, `oxc-invite:` and the unpadded base64url of a JSON object with a
 4-byte BLAKE3 checksum appended: the server, tenant, cache, `owner_keys` and
 `min_roster_version` that `.oxabl/cache.toml` pins, a display name, and the OIDC issuer and
-public client id people sign in with. The issuer and client id come together or not at all:
+public client id people sign in with, and the own client ids of the device and loopback flows
+(`device_client_id`, `loopback_client_id`) when the issuer needs a client per kind of app. A flow
+id is written only when it differs from the client id, so an invite whose flows share one id is
+the same line as before and older apps still open it; an older app refuses an invite with flow
+ids, because the invite's members are fixed. The issuer and client id come together or not at all:
 without them, people join with an access token a tenant administrator gives them
 (`POST /v1/tenant/tokens`), and an invite with only one of the two is refused. It holds no
 secret. `Invite::config()` is a `developer`
@@ -587,7 +643,7 @@ establish what it needs fails; it never reports success for nothing.
 | Command | Purpose |
 | --- | --- |
 | `identity new [--file <path>] [--secret-out <path>]` | Create a member identity and print its public descriptor and signing key (`ed25519:` spelling and hex). `--file` (default: the identity file path) writes the passphrase-encrypted file. `--secret-out` writes the identity string to a mode 0600 file, for a CI secret store; given alone it writes no passphrase file. An existing file is never overwritten. |
-| `init --server <url> --tenant t_… --cache c_… --label <me>` | Publish roster v1 at epoch 1 with this identity as the only owner, for a cache that exists with this identity's key registered as an owner key. Print the `cache.toml` block. |
+| `init --server <url> --tenant t_… --cache c_… --label <me> [--client-id <id>] [--device-client-id <id>] [--loopback-client-id <id>]` | Publish roster v1 at epoch 1 with this identity as the only owner, for a cache that exists with this identity's key registered as an owner key. Print the `cache.toml` block. The client id flags name the audiences an ID-token credential may carry. |
 | `member add <descriptor> --label <l> --role ci\|developer\|reader` | Re-wrap the root key to the new member; publish roster `v+1` in the same epoch. |
 | `member remove <label> [--purge]` | Rotate to a new epoch without the member; publish; print the new `min_roster_version`. With `--purge`, entries of older epochs are marked dead. |
 | `rotate [--purge]` | New epoch for all current members; optionally purge older epochs. |
@@ -597,11 +653,12 @@ establish what it needs fails; it never reports success for nothing.
 | `join [--issuer <url>] [--client-id <id>]` | Make this computer's identity if needed, sign in through the browser and file a join request (below). |
 | `approve [--admit <claim>=<value>[:reader\|developer]]… [--watch [--interval <s>]]` | Verify the cache's pending join requests and add the devices a rule admits, in one roster version (below). |
 | `login [--issuer <url>] [--client-id <id>]`, `logout` | Device-flow OIDC session for humans (below). |
-| `invite --name <n> [--issuer <url> --client-id <id>]` | Print a one-line invite to the repository's cache for the desktop app (above). Without `--issuer` and `--client-id`, people join with an access token. |
+| `invite --name <n> [--issuer <url> --client-id <id> [--device-client-id <id>] [--loopback-client-id <id>]]` | Print a one-line invite to the repository's cache for the desktop app (above). Without `--issuer` and `--client-id`, people join with an access token. The flow flags name the device and loopback flows' own client ids. |
 | `token create --admin-token-file <f> --scopes <s,…> --name <n> --out <file> [--expires-in-days N]` | Create an API token for this repository's cache (or for the tenant, with only `tenant:admin`) and write its secret to a new mode 0600 file. Never prints the secret. |
 | `token list --admin-token-file <f>`, `token revoke <id> --admin-token-file <f>` | List the tenant's tokens without secrets, or revoke one at once. |
 | `tenant issuer list`, `tenant issuer add <issuer> [--shape github\|gitlab\|custom] [--id-claim <c>]… [--required-claim <claim>=<value>]`, `tenant issuer remove <issuer>` | List, register or remove the issuers whose ID tokens the tenant accepts (below). |
 | `tenant sign-in show`, `tenant sign-in set [--issuer <url>] --client-id <id> [--id-token-file <f>] [--required-claim <claim>=<value> \| --no-required-claim]`, `tenant sign-in clear` | Read, change or clear the issuer and client id people sign in with (below). |
+| `tenant sign-in client set --flow device\|loopback --client-id <id> [--client-secret-file <f> \| --no-client-secret] [--pending]`, `tenant sign-in client clear --flow device\|loopback` | Set or clear the own client id of the device or loopback flow (below). |
 | `tenant access-policy list`, `tenant access-policy add <name> [--issuer <url>] --claim <claim>=<value> [--cache c_…]… --scopes read[,write:personal]`, `tenant access-policy remove <name>` | Which claim value signs a person in, and what they get. |
 | `tenant users`, `tenant grants`, `tenant policies` | Read the tenant's users, the grants of its principals and its workload trust policies. |
 | `webhook list`, `webhook add <url> [--events <kind>,…] --secret-out <file>`, `webhook enable <id>`, `webhook remove <id>` (each with `[--cache c_…]`) | List, add, re-enable or delete the cache's customer webhooks (below). Needs `cache:admin`. |
@@ -624,10 +681,11 @@ provider; also `Config::with_ca_file`) and `--mode ci|developer|read-only`.
 `tenant …` and `cache-toml` are for a tenant administrator. They need a `tenant:admin` credential and refuse any other with the reason: a member sees `the token does not carry tenant:admin` (exit 1), and the server's own check stays behind it. The credential is the file `--admin-token-file` names, else the one every command uses: `--token-file`, `OXABL_CACHE_TOKEN`, or the stored login session (`oxabl-cache login` as an administrator). The tenant and server come from the repository's `.oxabl/cache.toml`, or from `--server` and `--tenant`, so an administrator can work before any repository pins a cache. `--server` replaces the file's server. `join-requests list` and `webhook` are the exceptions: they are cache commands, so they need `cache:admin` on the repository's cache.
 
 - **Issuers.** `tenant issuer add` registers an issuer after the server vetted it, and the identical registration again changes nothing. A shared issuer (Google, GitLab.com, GitHub Actions, the Entra ID consumer tenant, and the server's `[oidc] shared_issuers`) is refused without `--required-claim <claim>=<value>`; the refusal says so. Every token of the issuer then has to carry the value for this tenant. The server stores the value only as a keyed hash, so `issuer list` shows the claim name and never the value.
-- **Sign-in.** `tenant sign-in set` changes the pair people sign in with, and the server accepts it only with a fresh ID token of the issuer for exactly that client id, at most 10 minutes old and not used before. By default the command signs the administrator in at the issuer with a device code for the new client id (the code goes to stderr) and sends that token. `--id-token-file` sends a token from a mode 0600 file instead, for a script. A device sign-in whose token has another audience stops in the client; a refusal by the server says what a proof is. `--issuer` defaults to the current sign-in's issuer. The issuer's required claim follows the server's rule: `--required-claim` sets it and the proof must carry its value; `--no-required-claim` removes it (the server refuses that on a shared issuer); with neither, the stored claim stays and the proof must carry it. `sign-in show` prints the issuer, the client id and the name of the required claim (`none` without one), never its value. The client tells the refusal of a shared issuer without a claim from every other 400 by the server's `reason` `required_claim_needed`, not by its words, and then adds the `--required-claim` hint.
+- **Sign-in.** `tenant sign-in set` changes the pair people sign in with, and the server accepts it only with a fresh ID token of the issuer for exactly that client id, at most 10 minutes old and not used before. By default the command signs the administrator in at the issuer with a device code for the new client id (the code goes to stderr) and sends that token. `--id-token-file` sends a token from a mode 0600 file instead, for a script. A device sign-in whose token has another audience stops in the client; a refusal by the server says what a proof is. `--issuer` defaults to the current sign-in's issuer. The issuer's required claim follows the server's rule: `--required-claim` sets it and the proof must carry its value; `--no-required-claim` removes it (the server refuses that on a shared issuer); with neither, the stored claim stays and the proof must carry it. `sign-in show` prints the issuer, the client id and the name of the required claim (`none` without one), never its value, and the client of each flow: its id, its state (`active`, `pending` with its end, or `held`) and whether it has a secret, never the secret. The client tells the refusal of a shared issuer without a claim from every other 400 by the server's `reason` `required_claim_needed`, not by its words, and then adds the `--required-claim` hint.
+- **Flow clients.** `tenant sign-in client set --flow device|loopback --client-id <id>` names the own client id of the device flow (`login`) or the loopback flow (`join`), for an issuer that needs one client per kind of app ("Flow client ids", above). By default the command proves it at once: it signs the administrator in as that client, with a device code for `device` or through the browser for `loopback`, and sends the token. `--client-secret-file` reads the client's secret from a mode 0600 file (1 to 256 printable ASCII characters); the sign-in uses it, so a secret the issuer refuses is never sent to the server. `--no-client-secret` removes the secret; with neither, a secret stays while the client id stays. `--pending` names the id without a sign-in: the server keeps it pending for 24 hours, until the first `login` (device) or `join` (loopback) of the person who named it, and tests neither the id nor the secret. Only a person who signs in at the sign-in issuer may do that: a tenant token is refused. The command says when the id is active or pending, and the `[login]` key that pins it. `client clear --flow …` makes the flow use the sign-in's client id again; the old one stays reserved for the tenant for 14 days. Against a server older than flow client ids, both say that the server is too old. The server hands a flow's secret to anyone who reads the tenant's sign-in settings (protocol.md, `GET /v1/auth/login-config`): paste only the secret of an installed-app client whose provider documents it as not confidential, such as Google's "TVs and Limited Input devices" or "Desktop app" client, never a web client's.
 - **Access policies.** `tenant access-policy add` takes `--claim <claim>=<value>` and grants `read` and `write:personal` only, on each `--cache` (default: the repository's). The issuer defaults to the sign-in issuer.
 - **Webhooks.** `webhook` manages the cache's customer webhooks (protocol.md, "Customer webhooks"). The cache is the repository's, or `--cache c_…`; with `--server`, `--tenant` and `--cache` no repository is needed. The credential is the usual one, or `--admin-token-file`, and it needs `cache:admin` on the cache: a member or a tenant administrator without it is refused (exit 1) with a message that names the scope. `add` sends the URL and the optional `--events` (`join_request.created`, `quota.warning`, `quota.full`; default: all three). The server returns the webhook's secret once. The command writes it to `--secret-out`, a new file of mode 0600 that must not exist, and never prints it; if the file cannot be written, the webhook is deleted again. The full URL is printed once, by `add`: its path or query often holds the receiver's own credential. The URL must be `https` on port 443 and not name a private address; the server's message is printed as it is. `list` shows the id, the host, the events, the state (`ok`, `failing` or `disabled`), the last status and the failures, never the secret or the full URL. `enable` re-enables a webhook that failed for three days and was disabled. `remove` deletes a webhook and its undelivered deliveries. The receiver verifies deliveries with the secret in the file (protocol.md).
-- **`cache-toml`.** It prints the file the app's cache page writes for the same cache, byte for byte: the owner keys the server holds, `min_roster_version` as the cache's roster version (at least 1), and `[login]` with the issuer and client id that `GET /v1/auth/login-config` names when the tenant has a sign-in. `--public-url` sets the `server` line when people's clients reach the server at another address; it is an origin. The server names the sign-in here because the administrator is the one who pins it: the output is the new root of trust, so read it before you commit it. A cache with no owner key gets no file.
+- **`cache-toml`.** It prints the file the app's cache page writes for the same cache, byte for byte: the owner keys the server holds, `min_roster_version` as the cache's roster version (at least 1), and `[login]` with the issuer and client id that `GET /v1/auth/login-config` names when the tenant has a sign-in, plus `device_client_id` and `loopback_client_id` when a flow's own client id differs from it and no other tenant holds it. `--public-url` sets the `server` line when people's clients reach the server at another address; it is an origin. The server names the sign-in here because the administrator is the one who pins it: the output is the new root of trust, so read it before you commit it. A cache with no owner key gets no file.
 
 ### Setting up a cache
 
@@ -727,8 +785,8 @@ is one of the cache's owner keys (`owner_keys` in `.oxabl/cache.toml` and the se
   the removed key refuses the new roster and runs without the cache (security.md, "Owner key
   compromise"). The signing owner cannot remove itself, and a roster never loses its last owner.
 - `member remove` refuses an owner, and `member add` refuses the role `owner`.
-- `owner vault` seals this owner identity, with the repository's `owner_keys`, its `[login]` issuer and client id (default `oxabl-cache:<tenant>`) and the roster high-water mark, under a new six-word passphrase, and stores it as the next version of this principal's vault (`PUT /v1/caches/<c>/vault`, protocol.md). It prints the passphrase once (`--json`: `{"version", "passphrase", "issuer", "client_id"}`); nothing else keeps it. The app asks for it to approve join requests (app/README.md). Running it again replaces the stored vault, and the earlier passphrase no longer opens it. It needs the `[login]` table: the vault pins the issuer that join requests must have signed in at, and the client id they must carry as audience. The pins come from `.oxabl/cache.toml`, never from the server.
-- **Re-pin.** When the tenant changes its client id, an owner updates `[login] client_id` in `.oxabl/cache.toml` (committed, like every pin) and runs `owner vault` again: that re-seals the vault from the file. There is no separate command. The sealed document is format version 2 (`client_id` next to `issuer`); version 1 vaults, which have no `client_id`, mean `oxabl-cache:<tenant>`, and sealing always writes version 2.
+- `owner vault` seals this owner identity, with the repository's `owner_keys`, its `[login]` issuer and loopback client id (`loopback_client_id`, else `client_id`, else `oxabl-cache:<tenant>`) and the roster high-water mark, under a new six-word passphrase, and stores it as the next version of this principal's vault (`PUT /v1/caches/<c>/vault`, protocol.md). It prints the passphrase once (`--json`: `{"version", "passphrase", "issuer", "client_id"}`); nothing else keeps it. The app asks for it to approve join requests (app/README.md). Running it again replaces the stored vault, and the earlier passphrase no longer opens it. It needs the `[login]` table: the vault pins the issuer that join requests must have signed in at, and the loopback client id they must carry as audience. The pins come from `.oxabl/cache.toml`, never from the server.
+- **Re-pin.** When the tenant changes the client id people join with, an owner updates `[login] loopback_client_id` (or `client_id`, when every flow uses one) in `.oxabl/cache.toml` (committed, like every pin) and runs `owner vault` again: that re-seals the vault from the file. There is no separate command. The sealed document is format version 2 (`client_id` next to `issuer`); version 1 vaults, which have no `client_id`, mean `oxabl-cache:<tenant>`, and sealing always writes version 2.
 
 Only an owner whose signing key the repository pins changes the roster, and a roster without
 an owner is never signed. A change goes out as `current + 1` over the roster it was made on: if
@@ -739,28 +797,32 @@ another roster was published first, the command fails and the change is repeated
 `join [--issuer <url>] [--client-id <id>]` asks to join the repository's cache from this computer, in one step:
 
 1. It opens the identity file (`--identity-file`, else the default path). When there is none, it creates one, with the passphrase of `--passphrase-file` or `OXABL_CACHE_IDENTITY_PASSPHRASE` when given, else a random one it stores in the operating system's keyring and never shows (no keyring: exit 1, pass `--passphrase-file`).
-2. It signs the person in with the authorization code grant, PKCE (S256) and a loopback redirect (RFC 8252): it listens on `127.0.0.1` on a free port, prints the authorization address on stderr, and opens it with `$BROWSER`, else `xdg-open`. The request carries `scope=openid profile email`, a random `state`, and `nonce` set to the join nonce of this identity's descriptor (protocol.md, "join-requests"). The issuer and client id come from the arguments, else the `[login]` table; the client id then comes from `login-config` when it names the same issuer, else it is `oxabl-cache:<tenant>`. The identity provider must allow the redirect `http://127.0.0.1:<any port>/callback` for that client. The person has 5 minutes.
-3. It checks that the ID token's audience is `oxabl-cache:<tenant>` or the client id it signed in with, and that it carries the nonce it sent, exchanges it for a session (stored as `login` stores one), and files the join request with it.
+2. It signs the person in with the authorization code grant, PKCE (S256) and a loopback redirect (RFC 8252): it listens on `127.0.0.1` on a free port, prints the authorization address on stderr, and opens it with `$BROWSER`, else `xdg-open`. The request carries `scope=openid profile email`, a random `state`, and `nonce` set to the join nonce of this identity's descriptor (protocol.md, "join-requests"). The issuer comes from `--issuer`, else the `[login]` table; the client id is the loopback flow's, in the order of "Flow client ids" (`--client-id`, `loopback_client_id`, `client_id`, the server's loopback client, `oxabl-cache:<tenant>`), and the token request carries that client's secret when `login-config` hands one out for it. The identity provider must allow the redirect `http://127.0.0.1:<any port>/callback` for that client. The person has 5 minutes.
+3. It checks that the ID token was issued to the client id it signed in with (`aud` holds it, and `azp` names it when `aud` has several members or `azp` is present), and that it carries the nonce it sent, exchanges it for a session (stored as `login` stores one), and files the join request with it.
 
 It prints the request id; `--json` also gives the identity file, whether it was created, the descriptor and the session's expiry. The device can read once an owner approves it.
 
 ### Approving join requests
 
-`approve` runs as an owner. It reads the pending join requests (`GET …/join-requests`), and checks each one by itself, trusting nothing the server says: it reads the discovery document and the key set of the `[login]` issuer that `.oxabl/cache.toml` pins (the document must name that issuer, and the key URL must be https), verifies the ID token's RS256, ES256 or EdDSA signature, requires `iss` to be the pinned issuer, `aud` to be the `[login]` `client_id` (default `oxabl-cache:<tenant>`; no other value passes) and `iat` to be at most 14 days old (an expired token passes: the question is what the person signed then), and recomputes the join nonce from the descriptor. Before it decides anything it asks `login-config`; when the server names another client id for the pinned issuer, the pass fails (exit 1) without deciding any request, and the message tells the owner to set `[login] client_id` in `.oxabl/cache.toml` and run `owner vault`. The server's value only stops the pass: it is never the audience that is checked. A request that fails any check is rejected. A verified request is approved when its token holds the value of an `--admit` rule, as a scalar claim or as a member of an array claim such as `groups`; the rule's role is `reader` unless it says `developer`. Every approved device joins in one roster version of the same epoch, under the person's label (with `-2`, `-3`… when the label is taken), and the server records the decisions. A verified request no rule admits waits. At most 64 requests are decided per pass. With `--watch` it runs a pass every `--interval` seconds (default 15, 5 to 3,600) and prints only passes that decided something; a failed pass is reported on stderr and tried again. Without the `[login]` table it exits 2.
+`approve` runs as an owner. It reads the pending join requests (`GET …/join-requests`), and checks each one by itself, trusting nothing the server says: it reads the discovery document and the key set of the `[login]` issuer that `.oxabl/cache.toml` pins (the document must name that issuer, and the key URL must be https), verifies the ID token's RS256, ES256 or EdDSA signature, requires `iss` to be the pinned issuer, the token to be issued to the loopback client id `[login]` pins (`loopback_client_id`, else `client_id`, else `oxabl-cache:<tenant>`; no other value passes): `aud` holds it, and `azp` names it when `aud` has several members or `azp` is present and `iat` to be at most 14 days old (an expired token passes: the question is what the person signed then), and recomputes the join nonce from the descriptor. Before it decides anything it asks `login-config`; when the server names another loopback client id for the pinned issuer, the pass fails (exit 1) without deciding any request, and the message tells the owner to set `[login] loopback_client_id` (or `client_id`) in `.oxabl/cache.toml` and run `owner vault`. The server's value only stops the pass: it is never the audience that is checked. A request that fails any check is rejected. A verified request is approved when its token holds the value of an `--admit` rule, as a scalar claim or as a member of an array claim such as `groups`; the rule's role is `reader` unless it says `developer`. Every approved device joins in one roster version of the same epoch, under the person's label (with `-2`, `-3`… when the label is taken), and the server records the decisions. A verified request no rule admits waits. At most 64 requests are decided per pass. With `--watch` it runs a pass every `--interval` seconds (default 15, 5 to 3,600) and prints only passes that decided something; a failed pass is reported on stderr and tried again. Without the `[login]` table it exits 2.
 
 ### Login
 
 `login` runs the OAuth device authorization grant (RFC 8628) against the issuer in `--issuer`
 with the client `--client-id` (also `OXABL_CACHE_OIDC_ISSUER`, `OXABL_CACHE_OIDC_CLIENT_ID`;
 neither is secret). Without them it uses the `[login]` table of `.oxabl/cache.toml`, and the
-client id then comes from `login-config` when it names the same issuer, else it is `oxabl-cache:<tenant>`; with no issuer, it exits 2 and names the table. It reads the issuer's discovery document, which must name that issuer, asks
+client id is the device flow's, in the order of "Flow client ids" (`--client-id`,
+`device_client_id`, `client_id`, the server's device client, `oxabl-cache:<tenant>`); with no
+issuer, it exits 2 and names the table. When `login-config` hands out a secret for that client,
+each token poll carries it; the device authorization request never does. It reads the issuer's discovery document, which must name that issuer, asks
 for a device code with `scope=openid profile email` (the scope `join` asks for, so the issuer gives
 `preferred_username` and `email`) and PKCE S256 (`code_challenge` on the device authorization, the
 `code_verifier` on each token poll, a new verifier for each login), and prints the
 verification page and the code on stderr. It sends no `audience`. `login` is the device grant only
 and `join` the loopback code flow only: an issuer that cannot do the device grant cannot serve `login`. The issuer must be registered for the tenant and
 must put `oxabl-cache:<tenant>` or the client id in the ID token's audience (an identity provider that
-generates client ids, such as Entra ID, puts the client id). The client refuses any other audience before
+generates client ids, such as Entra ID, puts the client id; one that lists several clients in `aud`,
+such as Zitadel, must name the client in `azp`). The client refuses any other audience before
 anything is sent to the cache server (as for every ID token), exchanges the token at
 `/v1/auth/oidc` and writes `{"token", "expires_at"}` to
 `$XDG_STATE_HOME/oxabl-cache/session/<tenant>` with mode 0600, replacing it atomically. Endpoints

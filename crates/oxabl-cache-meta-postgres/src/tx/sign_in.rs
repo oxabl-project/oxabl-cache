@@ -1,7 +1,10 @@
 //! Access policies and the tenant's sign-in issuer.
 
 use super::{PgTx, RowExt, args};
-use oxabl_cache_core::domain::oidc::{AccessPolicy, ClaimCondition, SignIn, default_audience};
+use oxabl_cache_core::domain::oidc::{
+    AccessPolicy, ClaimCondition, ClientSecret, Flow, FlowClient, FlowState, SignIn,
+    default_audience,
+};
 use oxabl_cache_core::domain::scope::{Grant, ScopeSet};
 use oxabl_cache_core::ids::{CacheId, TenantId};
 use oxabl_cache_core::ports::metadata::SignInTx;
@@ -117,32 +120,75 @@ impl SignInTx for PgTx<'_> {
 
     fn set_sign_in(&mut self, tenant: &TenantId, sign_in: Option<&SignIn>) -> Result<()> {
         let tenant = tenant.as_bytes().as_slice();
-        match sign_in {
-            Some(sign_in) => self.execute(
-                "INSERT INTO tenant_sign_in (tenant_id, issuer, client_id) VALUES ($1, $2, $3)
-                 ON CONFLICT (tenant_id) DO UPDATE
-                 SET issuer = excluded.issuer, client_id = excluded.client_id",
-                args![tenant, sign_in.issuer, sign_in.client_id],
-            )?,
-            None => self.execute(
+        self.execute(
+            "DELETE FROM sign_in_clients WHERE tenant_id = $1",
+            args![tenant],
+        )?;
+        let Some(sign_in) = sign_in else {
+            self.execute(
                 "DELETE FROM tenant_sign_in WHERE tenant_id = $1",
                 args![tenant],
-            )?,
+            )?;
+            return Ok(());
         };
+        self.execute(
+            "INSERT INTO tenant_sign_in (tenant_id, issuer, client_id) VALUES ($1, $2, $3)
+             ON CONFLICT (tenant_id) DO UPDATE
+             SET issuer = excluded.issuer, client_id = excluded.client_id",
+            args![tenant, sign_in.issuer, sign_in.client_id],
+        )?;
+        for flow in Flow::ALL {
+            let Some(own) = sign_in.flow(flow) else {
+                continue;
+            };
+            let (state, subject, until) = own.state.columns();
+            self.execute(
+                "INSERT INTO sign_in_clients (tenant_id, flow, client_id, client_secret, state,
+                     subject, pending_until, set_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                args![
+                    tenant,
+                    flow.name(),
+                    own.client_id,
+                    own.secret.as_ref().map(ClientSecret::expose),
+                    state,
+                    subject,
+                    until,
+                    own.set_at,
+                ],
+            )?;
+        }
         Ok(())
     }
 
     fn sign_in(&self, tenant: &TenantId) -> Result<Option<SignIn>> {
-        self.query_opt(
+        let id = tenant.as_bytes().as_slice();
+        let Some(row) = self.query_opt(
             "SELECT issuer, client_id FROM tenant_sign_in WHERE tenant_id = $1",
-            args![tenant.as_bytes().as_slice()],
+            args![id],
         )?
-        .map(|row| {
-            Ok(SignIn {
-                issuer: row.text(0)?,
-                client_id: row.opt_text(1)?.unwrap_or_else(|| default_audience(tenant)),
-            })
-        })
-        .transpose()
+        else {
+            return Ok(None);
+        };
+        let client_id = row.opt_text(1)?.unwrap_or_else(|| default_audience(tenant));
+        let mut sign_in = SignIn::new(row.text(0)?, client_id);
+        let rows = self.query(
+            "SELECT flow, client_id, client_secret, state, subject, pending_until, set_at
+             FROM sign_in_clients WHERE tenant_id = $1",
+            args![id],
+        )?;
+        for row in &rows {
+            let flow = Flow::parse(&row.text(0)?)
+                .ok_or_else(|| Error::internal("stored flow is malformed"))?;
+            let state = FlowState::from_columns(&row.text(3)?, row.opt_text(4)?, row.opt_int(5)?)
+                .ok_or_else(|| Error::internal("stored flow state is malformed"))?;
+            *sign_in.flow_mut(flow) = Some(FlowClient {
+                client_id: row.text(1)?,
+                secret: row.opt_text(2)?.map(ClientSecret::new),
+                state,
+                set_at: row.int(6)?,
+            });
+        }
+        Ok(Some(sign_in))
     }
 }

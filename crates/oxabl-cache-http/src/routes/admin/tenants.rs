@@ -5,7 +5,7 @@ use crate::app::{App, Backend};
 use crate::audit;
 use crate::auth::Operator;
 use crate::error::ApiError;
-use crate::json::{RequiredClaimBody, empty, json_response, read_json};
+use crate::json::{NamedClientsBody, RequiredClaimBody, empty, json_response, read_json};
 use crate::path::tenant_id;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -14,7 +14,7 @@ use axum::response::Response;
 use oxabl_cache_core::domain::admin_invite::{AdminBound, AdminVia};
 use oxabl_cache_core::domain::tenant::{Tenant, TenantLimits, TenantStatus};
 use oxabl_cache_core::time::DAY_SECS;
-use oxabl_cache_core::usecases::{AdminProof, TenantSpec};
+use oxabl_cache_core::usecases::{AdminProof, NamedClients, TenantSpec};
 use oxabl_cache_core::{Conflict, Error};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,6 +39,7 @@ struct FirstAdmin {
     client_id: String,
     id_token: String,
     required_claim: Option<RequiredClaimBody>,
+    clients: Option<NamedClientsBody>,
 }
 
 #[derive(Deserialize)]
@@ -102,8 +103,9 @@ pub(crate) async fn get<B: Backend>(
 }
 
 /// Creates a tenant. The name is the natural key: the identical request again is a 200.
-/// With `admin`, the tenant is born with its first administrator and sign-in pair; a
-/// scoped operator token must name one.
+/// With `admin`, the tenant is born with its first administrator and sign-in pair, and
+/// `admin.clients` names pending device and loopback client ids; a scoped operator token
+/// must name an administrator.
 pub(crate) async fn create<B: Backend>(
     State(app): State<Arc<App<B>>>,
     operator: Operator,
@@ -121,11 +123,13 @@ pub(crate) async fn create<B: Backend>(
         operator.caller.require_unscoped()?;
         return create_bare(&app, spec).await;
     };
+    let clients: NamedClients = admin.clients.map(Into::into).unwrap_or_default();
     let proof = AdminProof {
         issuer: admin.issuer,
         client_id: admin.client_id,
         id_token: admin.id_token,
         required_claim: admin.required_claim.map(Into::into),
+        clients: clients.clone(),
     };
     let (tenant, admin) = app
         .engine
@@ -133,7 +137,7 @@ pub(crate) async fn create<B: Backend>(
         .await?;
     let status = match admin {
         Some(principal) => {
-            audit::admin_bound(
+            audit::admin_bound_with_clients(
                 &operator.ctx,
                 &AdminBound {
                     tenant: tenant.id,
@@ -142,6 +146,7 @@ pub(crate) async fn create<B: Backend>(
                         operator: operator.caller.token,
                     },
                 },
+                &clients,
             );
             StatusCode::CREATED
         }

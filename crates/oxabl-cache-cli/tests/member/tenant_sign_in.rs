@@ -16,6 +16,12 @@ fn shown(admin: &crate::support::person::Person) -> Value {
     admin.cli(&["tenant", "sign-in", "show"]).ok().json()
 }
 
+/// The flow clients of a sign-in whose flows have no client id of their own.
+fn flows(client_id: &str) -> Value {
+    let flow = json!({"client_id": client_id, "state": "active", "pending_until": null, "secret_set": false});
+    json!({"device": flow, "loopback": flow})
+}
+
 fn required_claim(admin: &crate::support::person::Person, issuer: &str) -> Value {
     let listed = admin.cli(&["tenant", "issuer", "list"]).ok().json();
     listed["issuers"]
@@ -115,7 +121,7 @@ async fn a_proof_from_a_file_sets_the_pair_and_one_that_does_not_match_changes_n
     assert_eq!(done["client_id"], GUID, "{done}");
     assert_eq!(
         shown(&admin),
-        json!({"issuer": env.issuer, "client_id": GUID, "required_claim": null})
+        json!({"issuer": env.issuer, "client_id": GUID, "required_claim": null, "clients": flows(GUID)})
     );
     let public = env
         .world
@@ -211,7 +217,7 @@ async fn a_device_sign_in_at_the_new_pair_is_the_proof_when_no_file_is_given() {
     );
     assert_eq!(
         shown(&admin),
-        json!({"issuer": env.issuer, "client_id": GUID, "required_claim": null}),
+        json!({"issuer": env.issuer, "client_id": GUID, "required_claim": null, "clients": flows(GUID)}),
         "the issuer defaulted to the current sign-in's and nothing changed"
     );
 

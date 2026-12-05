@@ -1,4 +1,5 @@
 use super::ids::{CacheId, OwnerKey, TenantId};
+use super::protocol::{FlowState, LoginClient, LoginConfig};
 use crate::config::mode::ServerUrl;
 
 /// The roster version a cache's first roster has.
@@ -9,6 +10,48 @@ const FIRST_ROSTER_VERSION: u64 = 1;
 pub struct Login<'a> {
     pub issuer: &'a str,
     pub client_id: &'a str,
+    /// The client id of `oxabl-cache login`, written only when it differs from `client_id`.
+    pub device_client_id: Option<&'a str>,
+    /// The client id of `oxabl-cache join`, written only when it differs from `client_id`.
+    pub loopback_client_id: Option<&'a str>,
+}
+
+impl<'a> Login<'a> {
+    /// The table for the tenant's sign-in as `login-config` resolves each flow. A pending id is
+    /// written, since the first sign-in with it completes it; a held id is left out, since a token
+    /// for it opens nothing.
+    pub fn of(config: &'a LoginConfig) -> Self {
+        let usable = |client: &'a LoginClient| (client.state != FlowState::Held).then_some(client.client_id.as_str());
+        let clients = config.clients.as_ref();
+
+        Self {
+            issuer: &config.issuer,
+            client_id: &config.client_id,
+            device_client_id: clients.and_then(|clients| usable(&clients.device)),
+            loopback_client_id: clients.and_then(|clients| usable(&clients.loopback)),
+        }
+    }
+
+    /// The `[login]` table's text. A flow key is written only when its id differs from
+    /// `client_id`: a file without it means the same to every client, older ones included.
+    pub fn table(&self) -> String {
+        let mut text = format!(
+            "[login]\nissuer = {}\nclient_id = {}\n",
+            toml_string(self.issuer),
+            toml_string(self.client_id),
+        );
+        let flows = [
+            ("device_client_id", self.device_client_id),
+            ("loopback_client_id", self.loopback_client_id),
+        ];
+        for (key, id) in flows {
+            if let Some(id) = id.filter(|id| *id != self.client_id) {
+                text.push_str(&format!("{key} = {}\n", toml_string(id)));
+            }
+        }
+
+        text
+    }
 }
 
 /// The `.oxabl/cache.toml` that pins a cache, as `oxabl-cache` reads it.
@@ -47,11 +90,8 @@ impl CacheToml<'_> {
             self.roster_version.max(FIRST_ROSTER_VERSION),
         );
         if let Some(login) = &self.login {
-            text.push_str(&format!(
-                "\n[login]\nissuer = {}\nclient_id = {}\n",
-                toml_string(login.issuer),
-                toml_string(login.client_id),
-            ));
+            text.push('\n');
+            text.push_str(&login.table());
         }
 
         Some(text)

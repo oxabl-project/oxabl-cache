@@ -29,6 +29,8 @@ struct RepoFile {
 struct RepoLogin {
     issuer: String,
     client_id: Option<String>,
+    device_client_id: Option<String>,
+    loopback_client_id: Option<String>,
 }
 
 /// Parses as the client does: unknown top-level keys refused, owner keys in their one spelling.
@@ -81,6 +83,8 @@ fn the_file_is_what_oxabl_cache_reads_and_writes(_app: Application) {
         login: Some(Login {
             issuer: &ctx.issuer,
             client_id: &client_id,
+            device_client_id: None,
+            loopback_client_id: None,
         }),
     };
 
@@ -147,6 +151,8 @@ fn a_value_with_quotes_or_control_characters_stays_one_value(_app: Application) 
         login: Some(Login {
             issuer,
             client_id: "app\u{7}",
+            device_client_id: Some("device\"\nclient_id = \"x"),
+            loopback_client_id: None,
         }),
     }
     .render()
@@ -156,7 +162,70 @@ fn a_value_with_quotes_or_control_characters_stays_one_value(_app: Application) 
     let login = read.login.expect("[login]");
     assert_eq!(login.issuer, issuer);
     assert_eq!(login.client_id.as_deref(), Some("app\u{7}"));
+    assert_eq!(login.device_client_id.as_deref(), Some("device\"\nclient_id = \"x"));
     assert_eq!(read_keys.len(), 2);
+}
+
+#[laravel::test]
+fn a_flow_key_is_written_only_when_its_client_id_differs(_app: Application) {
+    let ctx = context();
+    let server: ServerUrl = PUBLIC.parse().expect("an address");
+    let keys = recorded_owner_keys();
+    let file = |device: Option<&'static str>, loopback: Option<&'static str>| {
+        CacheToml {
+            server: &server,
+            tenant: &ctx.tenant,
+            cache: &ctx.cache,
+            owner_keys: &keys,
+            roster_version: 3,
+            login: Some(Login {
+                issuer: &ctx.issuer,
+                client_id: "spa-client",
+                device_client_id: device,
+                loopback_client_id: loopback,
+            }),
+        }
+        .render()
+        .expect("a file")
+    };
+    let single = file(None, None);
+
+    assert_eq!(
+        file(Some("spa-client"), Some("spa-client")),
+        single,
+        "flows that use client_id add no key, so an older client reads the file"
+    );
+    let two = file(Some("native-client"), Some("native-client"));
+    assert!(
+        two.ends_with(
+            "client_id = \"spa-client\"\ndevice_client_id = \"native-client\"\nloopback_client_id = \"native-client\"\n"
+        ),
+        "{two}"
+    );
+    let (read, _) = read_as_the_client_does(&file(None, Some("loopback-client")));
+    let login = read.login.expect("[login]");
+    assert_eq!(
+        (
+            login.client_id.as_deref(),
+            login.device_client_id,
+            login.loopback_client_id.as_deref()
+        ),
+        (Some("spa-client"), None, Some("loopback-client"))
+    );
+}
+
+#[laravel::test]
+fn the_login_table_of_a_single_id_sign_in_names_one_client_id(_app: Application) {
+    let config: app::cache::LoginConfig =
+        serde_json::from_value(Recorded::load("login_config.200").body.expect("a body")).expect("login-config");
+
+    assert_eq!(
+        Login::of(&config).table(),
+        format!(
+            "[login]\nissuer = \"{}\"\nclient_id = \"{}\"\n",
+            config.issuer, config.client_id
+        )
+    );
 }
 
 #[laravel::test]

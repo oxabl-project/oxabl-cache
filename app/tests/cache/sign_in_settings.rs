@@ -9,6 +9,7 @@ use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::Value;
 
+use crate::hosted::Logs;
 use crate::pages::{id_token, inertia_version, member_session, refusal};
 use crate::recorded::{Recorded, context};
 
@@ -338,6 +339,8 @@ async fn a_change_from_another_site_is_refused(app: Application) {
         ("POST", "/settings/sign-in/proof/token"),
         ("POST", "/settings/sign-in/access-policies"),
         ("DELETE", "/settings/sign-in/access-policies/readers"),
+        ("PUT", "/settings/sign-in/clients/device"),
+        ("DELETE", "/settings/sign-in/clients/loopback"),
     ];
 
     for (method, path) in calls {
@@ -915,4 +918,268 @@ async fn a_change_by_a_member_who_is_not_a_tenant_admin_says_so(app: Application
     let page = app.get(SETTINGS).with_cookies_from(&removed).await;
 
     assert_notice(&page, json!({"kind": "error", "message": NEEDS_TENANT_ADMIN}));
+}
+
+/// An installed-app secret an admin types in the flow form. Long enough to mean a leak.
+const FLOW_SECRET: &str = "fake-settings-client-secret-of-the-tests";
+const DEVICE: &str = "/settings/sign-in/clients/device";
+const LOOPBACK: &str = "/settings/sign-in/clients/loopback";
+
+/// The self-hosted app with the sessions in the database, so a test reads every session whole.
+fn with_stored_sessions() -> Application {
+    app::testing::configure()
+        .with_env("SESSION_DRIVER", "database")
+        .create()
+}
+
+/// How many stored sessions hold `text`, and how many there are.
+async fn sessions_holding(text: &str) -> (u64, u64) {
+    let holding = laravel::db::table("sessions")
+        .filter(laravel::db::col("payload").like(format!("%{text}%")))
+        .count()
+        .await
+        .expect("a count");
+    let all = laravel::db::table("sessions").count().await.expect("a count");
+
+    (holding, all)
+}
+
+/// The page with the flows of the recording whose device and loopback ids wait.
+fn panels_with_flows() -> Vec<Recorded> {
+    let flows = Recorded::load("sign_in_flows.200");
+    vec![
+        me_as_admin(),
+        Recorded {
+            path: "/v1/tenant/sign-in".into(),
+            ..flows
+        },
+        Recorded::load("tenant_oidc_issuers.200"),
+        Recorded::load("access_policies.200"),
+    ]
+}
+
+#[laravel::test]
+async fn the_page_shows_each_flow_with_its_state_and_whether_it_has_a_secret(app: Application) {
+    let flows = Recorded::load("sign_in_flows.200").body.expect("a body");
+    let _http = serve(&panels_with_flows());
+
+    app.get(SETTINGS)
+        .with_session(member_session(TOKEN))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals(
+            "sign_in.value.clients.device.client_id",
+            flows["clients"]["device"]["client_id"].clone(),
+        )
+        .equals("sign_in.value.clients.device.state", "pending")
+        .equals("sign_in.value.clients.device.secret_set", true)
+        .equals(
+            "sign_in.value.clients.device.pending_until",
+            flows["clients"]["device"]["pending_until"].clone(),
+        )
+        .equals("sign_in.value.clients.loopback.secret_set", false);
+}
+
+#[laravel::test(app = with_stored_sessions)]
+async fn a_tenant_admin_names_a_flow_client_id_which_waits_and_the_secret_is_kept_nowhere(app: Application) {
+    let mut recordings = panels_with_flows();
+    recordings.push(Recorded::load("sign_in_client_set.202"));
+    let http = serve(&recordings);
+    let (logs, guard) = Logs::capture();
+
+    let named = app
+        .put(DEVICE)
+        .with_session(member_session(TOKEN))
+        .json(json!({"client_id": " native-client-id ", "client_secret": FLOW_SECRET}))
+        .await;
+    let page = app.get(SETTINGS).with_cookies_from(&named).await;
+    drop(guard);
+
+    named.assert_redirect_to(SETTINGS);
+    http.assert_sent(|request| {
+        request.method().as_str() == "PUT"
+            && request.url().ends_with("/v1/tenant/sign-in/clients/device")
+            && by_admin(request)
+            && request.data() == json!({"client_id": "native-client-id", "client_secret": FLOW_SECRET})
+    });
+    assert_notice(
+        &page,
+        json!({"kind": "ok", "message": "The CLI sign-in (device) client id native-client-id waits for your first oxabl-cache login with it, within 24 hours. Only your own sign-in proves it; until then the server does not accept it."}),
+    );
+    assert!(FLOW_SECRET.len() >= 20);
+    named.assert_dont_see(FLOW_SECRET);
+    page.assert_dont_see(FLOW_SECRET);
+    let (holding, all) = sessions_holding(FLOW_SECRET).await;
+    assert!(all >= 1, "the sessions are stored");
+    assert_eq!(holding, 0, "no session holds the secret");
+    let (with_token, _) = sessions_holding(TOKEN).await;
+    assert!(with_token >= 1, "the stored sessions are readable");
+    let logged = logs.text();
+    assert!(!logged.contains(FLOW_SECRET), "the log holds the secret: {logged}");
+}
+
+#[laravel::test(app = with_stored_sessions)]
+async fn a_flow_form_the_server_would_refuse_reaches_no_server_and_flashes_no_secret(app: Application) {
+    let http = serve(&panels_with_flows());
+    let version = inertia_version(&app).await;
+    // As the page sends it: an Inertia visit, which a failed validation answers with a redirect that
+    // flashes the input as old input.
+    let put = |body: Value| {
+        app.put(DEVICE)
+            .with_session(member_session(TOKEN))
+            .json(body)
+            .header("accept", "text/html, application/xhtml+xml")
+            .header("x-requested-with", "XMLHttpRequest")
+            .header("x-inertia", "true")
+            .header("x-inertia-version", version.clone())
+    };
+    let cases = [
+        (
+            json!({"client_id": "has a space", "client_secret": FLOW_SECRET}),
+            "A client id is 1 to 256 printable ASCII characters, without spaces.",
+        ),
+        (
+            json!({"client_id": "native-client-id", "client_secret": "fake secret with-spaces-of-the-tests"}),
+            "A client secret is 1 to 256 printable ASCII characters, without spaces.",
+        ),
+        (
+            json!({"client_id": "native-client-id", "client_secret": FLOW_SECRET, "remove_secret": true}),
+            "Type a new secret or remove the secret, not both.",
+        ),
+    ];
+
+    for (body, message) in cases {
+        let refused = put(body).await;
+        let page = app.get(SETTINGS).with_cookies_from(&refused).await;
+        assert_notice(&page, json!({"kind": "error", "message": message}));
+        page.assert_dont_see(FLOW_SECRET);
+    }
+    put(json!({"client_id": "x".repeat(600), "client_secret": FLOW_SECRET}))
+        .await
+        .assert_redirect()
+        .assert_session_has("_old_input.client_id", "x".repeat(600));
+
+    let (flashed, all) = sessions_holding(&"x".repeat(600)).await;
+    assert!(all >= 1 && flashed >= 1, "the stored session holds the old input");
+    let (holding, _) = sessions_holding("secret-of-the-tests").await;
+    assert_eq!(holding, 0, "no session holds a secret, as old input or otherwise");
+    assert_eq!(sent_to(&http, "PUT", "/v1/tenant/sign-in/clients/device"), 0);
+}
+
+#[laravel::test]
+async fn the_same_id_with_a_new_secret_is_taken_at_once_and_removing_the_secret_sends_null(app: Application) {
+    let mut recordings = panels_with_flows();
+    recordings.push(Recorded::load("sign_in_client_set.204"));
+    let http = serve(&recordings);
+
+    let rotated = app
+        .put(DEVICE)
+        .with_session(member_session(TOKEN))
+        .json(json!({"client_id": "native-client-id", "client_secret": FLOW_SECRET}))
+        .await;
+    let page = app.get(SETTINGS).with_cookies_from(&rotated).await;
+    assert_notice(
+        &page,
+        json!({"kind": "ok", "message": "The CLI sign-in (device) client id is native-client-id."}),
+    );
+    app.put(DEVICE)
+        .with_session(member_session(TOKEN))
+        .json(json!({"client_id": "native-client-id", "client_secret": "", "remove_secret": true}))
+        .await
+        .assert_redirect_to(SETTINGS);
+    app.put(DEVICE)
+        .with_session(member_session(TOKEN))
+        .json(json!({"client_id": "native-client-id"}))
+        .await
+        .assert_redirect_to(SETTINGS);
+
+    let bodies: Vec<Value> = http
+        .sent()
+        .iter()
+        .filter(|request| request.method().as_str() == "PUT")
+        .map(Request::data)
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({"client_id": "native-client-id", "client_secret": FLOW_SECRET}),
+            json!({"client_id": "native-client-id", "client_secret": null}),
+            json!({"client_id": "native-client-id"}),
+        ],
+        "a new secret, no secret, and the stored secret kept"
+    );
+}
+
+#[laravel::test]
+async fn a_flow_client_id_the_server_refuses_is_said_with_its_reason(app: Application) {
+    for (recording, message) in [
+        (
+            "sign_in_client_set.409",
+            "Another tenant holds this client id, or released it less than 14 days ago. Register a client of your own \
+             at the identity provider and use its client id.",
+        ),
+        (
+            "sign_in_client_set.400",
+            "The cache server refused it: a client id is 1 to 256 printable ASCII characters.",
+        ),
+    ] {
+        let mut recordings = panels_with_flows();
+        recordings.push(Recorded::load(recording));
+        let _http = serve(&recordings);
+
+        let refused = app
+            .put(LOOPBACK)
+            .with_session(member_session(TOKEN))
+            .json(json!({"client_id": "loopback-client-id"}))
+            .await;
+        let page = app.get(SETTINGS).with_cookies_from(&refused).await;
+
+        assert_notice(&page, json!({"kind": "error", "message": message}));
+    }
+}
+
+#[laravel::test]
+async fn clearing_a_flow_falls_back_to_the_sign_ins_client_id(app: Application) {
+    let mut recordings = panels_with_flows();
+    recordings.push(Recorded::load("sign_in_client_clear.204"));
+    let http = serve(&recordings);
+
+    let cleared = app.delete(LOOPBACK).with_session(member_session(TOKEN)).await;
+    let page = app.get(SETTINGS).with_cookies_from(&cleared).await;
+
+    http.assert_sent(|request| {
+        request.method().as_str() == "DELETE"
+            && request.url().ends_with("/v1/tenant/sign-in/clients/loopback")
+            && by_admin(request)
+    });
+    assert_notice(
+        &page,
+        json!({"kind": "ok", "message": "The join (loopback) client id is cleared: that flow uses the sign-in's client id again."}),
+    );
+}
+
+#[laravel::test]
+async fn a_flow_that_is_neither_device_nor_loopback_reaches_no_server(app: Application) {
+    let http = serve(&panels_with_flows());
+
+    for request in [
+        app.put("/settings/sign-in/clients/browser")
+            .json(json!({"client_id": "native-client-id"})),
+        app.delete("/settings/sign-in/clients/browser"),
+    ] {
+        let refused = request.with_session(member_session(TOKEN)).await;
+        let page = app.get(SETTINGS).with_cookies_from(&refused).await;
+        assert_notice(
+            &page,
+            json!({"kind": "error", "message": "The flow is device or loopback."}),
+        );
+    }
+    assert_eq!(
+        http.sent()
+            .iter()
+            .filter(|request| request.url().contains("/clients/"))
+            .count(),
+        0
+    );
 }

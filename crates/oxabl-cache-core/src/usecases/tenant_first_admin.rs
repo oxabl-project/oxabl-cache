@@ -1,7 +1,7 @@
 //! A tenant created together with its first administrator and its sign-in pair.
 
 use crate::domain::admin_invite::{AdminBound, AdminVia};
-use crate::domain::oidc::{AUDIENCE_RESERVATION_SECS, Issuer, SignIn};
+use crate::domain::oidc::{Issuer, SignIn};
 use crate::domain::tenant::{Tenant, TenantStatus};
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
@@ -11,7 +11,7 @@ use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAsse
 use crate::usecases::events::raise_admin_bound;
 use crate::usecases::oidc_rules::{check_client_id, check_issuer_url};
 use crate::usecases::required_claim::RequiredClaimChange;
-use crate::usecases::sign_in::claim;
+use crate::usecases::sign_in::{check_named, replace_sign_in, with_named};
 use crate::usecases::sign_in_proof::Proof;
 use crate::usecases::tenant_bootstrap::{AdminProof, admin_issuer, bind_admin};
 use crate::usecases::tenant_create::TenantSpec;
@@ -24,8 +24,8 @@ where
     C: Clock,
 {
     /// Creates a tenant with its limits, registers the proof's issuer, makes the proven
-    /// (issuer, client id) pair its sign-in and binds the token's subject as
-    /// `tenant:admin`, all in one transaction; returns the tenant and, when it is new, its
+    /// (issuer, client id) pair its sign-in, stores the named flow client ids as pending for
+    /// the token's subject, and binds that subject as `tenant:admin`, all in one transaction; returns the tenant and, when it is new, its
     /// administrator.
     /// The issuer gets `admin.required_claim`, which the token must carry; a shared
     /// issuer needs one.
@@ -46,6 +46,7 @@ where
         let id = TenantId::random();
         check_issuer_url(&admin.issuer)?;
         check_client_id(&id, &admin.client_id)?;
+        check_named(&id, &admin.client_id, &admin.clients)?;
         let now = self.now();
         let fresh = admin_issuer(id, admin.issuer, now);
         let change = match admin.required_claim {
@@ -71,10 +72,8 @@ where
             created_at: now,
             suspended_at: None,
         };
-        let wanted = SignIn {
-            issuer: issuer.url.clone(),
-            client_id: admin.client_id,
-        };
+        let named = SignIn::new(issuer.url.clone(), admin.client_id);
+        let clients = admin.clients;
         let events = self.config.events;
         self.meta
             .transact_in(TxScope::Global, move |tx| {
@@ -85,9 +84,8 @@ where
                 if !tx.insert_tenant(&tenant)? || !tx.insert_issuer(&issuer)? {
                     return Err(Error::internal("a new tenant id collided"));
                 }
-                claim(tx, &id, &wanted, now)?;
-                tx.purge_audience_releases(now - AUDIENCE_RESERVATION_SECS)?;
-                tx.set_sign_in(&id, Some(&wanted))?;
+                let wanted = with_named(named, &clients, &proof.subject, now);
+                replace_sign_in(tx, &id, None, Some(&wanted), now)?;
                 let (admin, _) = bind_admin(tx, &id, &wanted.issuer, &proof.subject, now)?;
                 let bound = AdminBound {
                     tenant: id,

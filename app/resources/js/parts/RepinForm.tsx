@@ -20,7 +20,10 @@ function withoutSlash(address: string): string {
     return address.endsWith('/') ? address.slice(0, -1) : address;
 }
 
-/** The pair to pin: from a pasted or dropped `cache.toml` when there is one, else the typed client id. */
+/**
+ * The pair to pin: from a pasted or dropped `cache.toml` when there is one (its loopback client id,
+ * else its client id), else the typed client id.
+ */
 function candidateOf(facts: VaultFacts, clientId: string, toml: string): Candidate {
     if (toml.trim() !== '') {
         const read = readCacheToml(toml);
@@ -89,11 +92,12 @@ export default function RepinForm({ facts, tenantPair, repin }: Props) {
                 Re-pin the vault
             </h3>
             <p>
-                Type the client id from your identity provider's console, or drop or paste your repository's{' '}
-                <code>.oxabl/cache.toml</code>. Never copy it from this page: a server that lies would name its own.
+                Type the client id <code>oxabl-cache join</code> uses (the loopback client's, else the sign-in client's)
+                from your identity provider's console, or drop or paste your repository's <code>.oxabl/cache.toml</code>
+                . Never copy it from this page: a server that lies would name its own.
             </p>
             <Field className="flex w-full flex-col gap-1">
-                <FieldLabel>Client id from the identity provider</FieldLabel>
+                <FieldLabel>Loopback client id from the identity provider</FieldLabel>
                 <Input
                     value={clientId}
                     onValueChange={(value) => setClientId(value)}

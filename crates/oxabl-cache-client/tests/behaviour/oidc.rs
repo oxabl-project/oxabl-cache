@@ -1,5 +1,6 @@
-//! OIDC: an ID token leaves the process only if its audience is the tenant's or the client id
-//! the repository pins.
+//! OIDC: an ID token leaves the process only if it was issued to the tenant's audience or the
+//! client id the repository pins: `aud` holds it, and `azp` names it when `aud` has several
+//! members or `azp` is present.
 
 use std::io::Write;
 
@@ -7,8 +8,9 @@ use oxabl_cache_client::{Cache, Credentials, IdTokenError, Mode, OpenError, Secr
 use oxabl_cache_e2e::workdir::TestDir;
 
 use crate::support::driver;
-use crate::support::issuer::{Issuer, jwt};
+use crate::support::issuer::{Issuer, jwt, jwt_with};
 use crate::support::world::World;
+use serde_json::{Value, json};
 
 fn audience(world: &World) -> String {
     format!("oxabl-cache:{}", world.tenant)
@@ -128,6 +130,82 @@ async fn a_token_for_another_audience_is_never_sent_whatever_the_source() {
     ];
     assert_eq!(driver::open(world.repo(), good).await["open"], "ok");
     assert_eq!(exchanges(&world).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_audience_array_leaves_the_process_only_when_azp_names_the_audience() {
+    let world = World::start().await;
+    world.proxy.oidc_session(Some(world.ci.token.clone()));
+    let ours = audience(&world);
+    let project = json!([ours, "other-app-of-the-project", "project-id"]);
+    let cases = [
+        (
+            "an aud array, azp naming the audience",
+            project.clone(),
+            json!(ours),
+            true,
+        ),
+        ("the audience alone", json!(ours), Value::Null, true),
+        (
+            "the audience alone, azp naming it",
+            json!(ours),
+            json!(ours),
+            true,
+        ),
+        (
+            "an aud array without azp",
+            project.clone(),
+            Value::Null,
+            false,
+        ),
+        (
+            "an azp naming the audience, which aud does not hold",
+            json!(["other-app-of-the-project", "project-id"]),
+            json!(ours),
+            false,
+        ),
+        (
+            "an aud array, azp naming another application of the project",
+            project,
+            json!("other-app-of-the-project"),
+            false,
+        ),
+        (
+            "the audience alone, azp naming another client",
+            json!(ours),
+            json!("other-app-of-the-project"),
+            false,
+        ),
+        ("an aud that is a number", json!(7), Value::Null, false),
+        (
+            "an aud array with a member that is not a string",
+            json!([ours, 7]),
+            json!(ours),
+            false,
+        ),
+    ];
+    for (what, aud, azp, sent) in cases {
+        let token = jwt_with(aud, azp);
+        let state = TestDir::new("state").expect("directory");
+        let before = exchanges(&world).len();
+        let opened = Cache::open(
+            world
+                .config(&world.ci, Mode::Ci, state.path())
+                .with_credentials(Credentials::OidcIdToken(SecretString::from(token))),
+        )
+        .await;
+        if sent {
+            assert!(opened.is_ok(), "{what}: {:?}", opened.err());
+            assert_eq!(exchanges(&world).len(), before + 1, "{what}");
+        } else {
+            assert_eq!(
+                opened.err(),
+                Some(OpenError::IdToken(IdTokenError::AudienceMismatch)),
+                "{what}"
+            );
+            assert_eq!(exchanges(&world).len(), before, "{what}: nothing was sent");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

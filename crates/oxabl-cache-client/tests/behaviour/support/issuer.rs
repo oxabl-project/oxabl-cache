@@ -15,13 +15,21 @@ use tokio::task::JoinHandle;
 
 /// A JWT-shaped token with the given audience; the signature is not one, the server's to check.
 pub fn jwt(audience: &str) -> String {
+    jwt_with(serde_json::json!(audience), serde_json::Value::Null)
+}
+
+/// [`jwt`] with `aud` and `azp` as given; `Value::Null` leaves `azp` out.
+pub fn jwt_with(aud: serde_json::Value, azp: serde_json::Value) -> String {
     let part = |value: serde_json::Value| URL_SAFE_NO_PAD.encode(value.to_string());
+    let mut claims =
+        serde_json::json!({"iss": "https://token.example", "aud": aud, "sub": "repo:acme/app"});
+    if !azp.is_null() {
+        claims["azp"] = azp;
+    }
     format!(
         "{}.{}.{}",
         part(serde_json::json!({"alg": "RS256", "kid": "k1"})),
-        part(
-            serde_json::json!({"iss": "https://token.example", "aud": audience, "sub": "repo:acme/app"})
-        ),
+        part(claims),
         URL_SAFE_NO_PAD.encode([7u8; 32]),
     )
 }

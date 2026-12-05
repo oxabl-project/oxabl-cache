@@ -1,6 +1,7 @@
 //! Per-issuer audiences: the sign-in issuer accepts the client id of the tenant's IdP
 //! registration besides the tenant's default audience, a client id belongs to one tenant
-//! at a time, and changing it needs a fresh ID token for the new pair.
+//! at a time, and changing it needs a fresh ID token for the new pair. An `aud` array counts
+//! only when `azp` names the client id.
 
 use crate::support::{
     ADDRESSES, Env, REPOSITORY, REPOSITORY_ID, conflict_reason, error_code, key, proof, token_of,
@@ -16,6 +17,9 @@ use std::sync::Arc;
 const PEOPLE: &str = "https://idp.test/people";
 const CLIENT_ID: &str = "0oa-acme-dashboard";
 const DAY_SECS: i64 = 24 * 60 * 60;
+const ADMIN: &str = "admin-person";
+const OTHER_APP: &str = "0oa-acme-mobile";
+const PROJECT: &str = "project-acme";
 
 /// Publishes the people issuer's key, registers the issuer for `tenant` and adds an
 /// access policy that admits the group `/staff` to read its cache.
@@ -117,7 +121,20 @@ async fn the_sign_in_issuer_accepts_its_client_id_and_workloads_keep_the_default
     let sign_in = env.admin("GET", "/v1/tenant/sign-in", None).await;
     assert_eq!(
         sign_in.json(),
-        json!({"issuer": PEOPLE, "client_id": CLIENT_ID, "required_claim": null})
+        json!({
+            "issuer": PEOPLE, "client_id": CLIENT_ID, "required_claim": null,
+            "clients": {
+                "browser": {"client_id": CLIENT_ID},
+                "device": {
+                    "client_id": CLIENT_ID, "state": "active",
+                    "pending_until": null, "secret_set": false,
+                },
+                "loopback": {
+                    "client_id": CLIENT_ID, "state": "active",
+                    "pending_until": null, "secret_set": false,
+                },
+            },
+        })
     );
 
     let workload = tokens::github(
@@ -522,4 +539,157 @@ async fn setting_the_sign_in_needs_a_fresh_unused_token_for_the_pair() {
     );
     let config = env.server.api("", "GET", &route, None).await;
     assert_eq!(config.json()["client_id"], audience);
+}
+
+/// A person's token with `aud` and `azp` as given; `Value::Null` leaves `azp` out.
+fn minted(aud: Value, azp: Value, subject: &str) -> Value {
+    let mut claims = person(CLIENT_ID, subject);
+    claims["aud"] = aud;
+    claims["jti"] = json!(oxabl_cache_e2e::random::hex(16));
+    if !azp.is_null() {
+        claims["azp"] = azp;
+    }
+    claims
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_audience_array_signs_in_only_when_azp_names_the_client_id() {
+    if !netns::enter(&ADDRESSES) {
+        return;
+    }
+    let env = Env::start().await;
+    let other = env.server.tenant("globex").await;
+    let signing = key(Alg::Es256, "people-1");
+    let tenant = &env.tenant;
+    people(&env, tenant, &signing).await;
+    people(&env, &other, &signing).await;
+    let project = json!([CLIENT_ID, OTHER_APP, PROJECT]);
+
+    let unnamed = env
+        .set_sign_in(
+            &tenant.admin,
+            PEOPLE,
+            CLIENT_ID,
+            &tokens::sign(&signing, &minted(project.clone(), Value::Null, ADMIN)),
+        )
+        .await;
+    assert_eq!(
+        unnamed.status, 403,
+        "a proof whose aud array has no azp proves nothing: {}",
+        unnamed.body
+    );
+    let named = env
+        .set_sign_in(
+            &tenant.admin,
+            PEOPLE,
+            CLIENT_ID,
+            &tokens::sign(&signing, &minted(project.clone(), json!(CLIENT_ID), ADMIN)),
+        )
+        .await;
+    assert_eq!(
+        named.status, 204,
+        "a proof whose azp is the client id proves it: {}",
+        named.body
+    );
+    let theirs = env
+        .set_sign_in(
+            &other.admin,
+            PEOPLE,
+            OTHER_APP,
+            &tokens::sign(&signing, &minted(project.clone(), json!(OTHER_APP), ADMIN)),
+        )
+        .await;
+    assert_eq!(theirs.status, 204, "{}", theirs.body);
+
+    let cases = [
+        (
+            "an aud array with azp naming the client id",
+            project.clone(),
+            json!(CLIENT_ID),
+            200,
+        ),
+        (
+            "the client id and the default, azp naming the client id",
+            json!([CLIENT_ID, tenant.audience()]),
+            json!(CLIENT_ID),
+            200,
+        ),
+        ("the client id alone", json!(CLIENT_ID), Value::Null, 200),
+        (
+            "the client id alone, azp naming it",
+            json!(CLIENT_ID),
+            json!(CLIENT_ID),
+            200,
+        ),
+        (
+            "a one-member array without azp",
+            json!([CLIENT_ID]),
+            Value::Null,
+            200,
+        ),
+        (
+            "an aud array without azp",
+            project.clone(),
+            Value::Null,
+            401,
+        ),
+        (
+            "an aud array whose azp is another application of the project, held by another tenant",
+            project.clone(),
+            json!(OTHER_APP),
+            401,
+        ),
+        (
+            "an azp naming the client id, which aud does not hold",
+            json!([OTHER_APP, PROJECT]),
+            json!(CLIENT_ID),
+            401,
+        ),
+        (
+            "the client id alone, azp naming another client",
+            json!(CLIENT_ID),
+            json!(OTHER_APP),
+            401,
+        ),
+        (
+            "an azp that is not a string",
+            json!(CLIENT_ID),
+            json!([CLIENT_ID]),
+            401,
+        ),
+        ("an aud that is a number", json!(7), Value::Null, 401),
+        (
+            "an aud that is an object",
+            json!({"aud": CLIENT_ID}),
+            Value::Null,
+            401,
+        ),
+        (
+            "an aud array with a member that is not a string",
+            json!([CLIENT_ID, 7]),
+            json!(CLIENT_ID),
+            401,
+        ),
+        ("an empty aud array", json!([]), Value::Null, 401),
+    ];
+    for (what, aud, azp, status) in cases {
+        let reply = exchange(
+            &env,
+            tenant,
+            &tokens::sign(&signing, &minted(aud, azp, "ana")),
+        )
+        .await;
+        assert_eq!(reply.status, status, "{what}: {}", reply.body);
+    }
+    let elsewhere = exchange(
+        &env,
+        &other,
+        &tokens::sign(&signing, &minted(project, json!(OTHER_APP), "ana")),
+    )
+    .await;
+    assert_eq!(
+        elsewhere.status, 200,
+        "the token of the other application signs in at the tenant it was issued for: {}",
+        elsewhere.body
+    );
 }

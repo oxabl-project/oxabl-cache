@@ -12,23 +12,26 @@ pub struct StoredVault {
     pub passphrase: SecretString,
     /// The sign-in issuer the vault pins.
     pub issuer: String,
-    /// The client id the vault pins: the audience the dashboard accepts for join requests.
+    /// The client id the vault pins: the loopback client id, the audience the dashboard accepts
+    /// for join requests.
     pub client_id: String,
 }
 
 impl Owner {
     /// Seals this owner identity with the pins of the repository (owner keys, the `[login]`
-    /// issuer and client id, and the roster high-water mark) under a new generated passphrase, and stores it
+    /// issuer and loopback client id, and the roster high-water mark) under a new generated passphrase, and stores it
     /// on the server as the next version of this principal's vault. The dashboard opens it with
     /// the passphrase to approve joins. An earlier vault's passphrase no longer opens the
     /// stored one. This is also how an owner re-pins after the tenant changed its client id:
     /// the pins come from `.oxabl/cache.toml`, never from the server.
     pub async fn store_vault(&self) -> Result<StoredVault, OwnerError> {
         let inner = &self.cache.inner;
-        let (issuer, client_id) =
-            self.pinned_sign_in("an owner vault needs the [login] issuer in .oxabl/cache.toml")?;
+        let (issuer, client_id) = self
+            .pinned_join_sign_in("an owner vault needs the [login] issuer in .oxabl/cache.toml")?;
         if !client_id_valid(&client_id) {
-            return Err(OwnerError::Invalid("[login] client_id is not a client id"));
+            return Err(OwnerError::Invalid(
+                "[login] loopback_client_id or client_id is not a client id",
+            ));
         }
         let high_water = inner
             .high_water

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { request } from 'node:https';
+import type { IdpSetup } from './idp';
 
 /** The release the spike ran against: 26.8.2, pinned by its manifest-list digest. */
 export const KEYCLOAK_IMAGE =
@@ -310,3 +311,10 @@ export async function startKeycloak(certificateFile: string, keyFile: string, ca
         },
     };
 }
+
+export const keycloakSetup: IdpSetup<Keycloak> = {
+    host: HOST,
+    issuer: ISSUER,
+    clientId: () => CLIENT_ID,
+    start: startKeycloak,
+};

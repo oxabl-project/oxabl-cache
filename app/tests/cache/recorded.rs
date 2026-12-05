@@ -98,7 +98,10 @@ pub struct Context {
 
 /// Whether a member holds a time in Unix seconds, as the protocol names them.
 fn is_time(name: &str) -> bool {
-    name.ends_with("_at") || name.starts_with("expires") || matches!(name, "exp" | "iat" | "nbf" | "delete_after")
+    name.ends_with("_at")
+        || name.ends_with("_until")
+        || name.starts_with("expires")
+        || matches!(name, "exp" | "iat" | "nbf" | "delete_after")
 }
 
 /// Adds `seconds` to every time in `value`, at any depth. A `null` time stays `null`.

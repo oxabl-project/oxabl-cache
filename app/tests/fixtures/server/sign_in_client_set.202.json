@@ -1,0 +1,12 @@
+{
+  "body": {
+    "pending_until": 1796476177,
+    "state": "pending"
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/tenant/sign-in/clients/device",
+  "status": 202
+}

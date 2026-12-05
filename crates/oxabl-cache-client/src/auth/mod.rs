@@ -42,18 +42,18 @@ fn environment(name: &str) -> Option<String> {
 
 impl Authenticator {
     /// Resolves `credentials`, exchanging an ID token for a session where one is the source.
-    /// An ID token whose audience is neither `oxabl-cache:<tenant>` nor the `client_id` of the
-    /// repository's `[login]` table never leaves the process.
+    /// An ID token whose audience is neither `oxabl-cache:<tenant>` nor one of `client_ids`, the
+    /// client ids of the repository's `[login]` table, never leaves the process.
     pub async fn establish(
         credentials: &Credentials,
         http: &Client,
         server: &str,
         tenant: TenantId,
-        client_id: Option<&str>,
+        client_ids: &[String],
         state: &StateDirs,
     ) -> Result<Self, OpenError> {
         let exchange = Exchange::new(http.clone(), server, tenant);
-        let audiences = Audiences::new(&tenant, client_id);
+        let audiences = Audiences::new(&tenant, client_ids);
         let (token, renewal) = match credentials {
             Credentials::Token(token) => (token.clone(), Renewal::None),
             Credentials::OidcIdToken(id_token) => {

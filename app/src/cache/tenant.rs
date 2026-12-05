@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ids::CacheId;
-use super::protocol::{Grant, grants, nullable};
+use super::protocol::{FlowState, Grant, grants, nullable};
 
 /// A cache as a tenant administrator lists it (`GET /v1/tenant/caches`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +94,94 @@ pub struct WorkloadPolicy {
 pub struct SignInIssuer {
     pub issuer: String,
     pub client_id: String,
+    /// The client of each flow; `None` from a server older than flow client ids.
+    #[serde(default)]
+    pub clients: Option<SignInClients>,
+}
+
+/// The device and loopback flows' clients, as a tenant admin reads them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInClients {
+    pub device: SignInClient,
+    pub loopback: SignInClient,
+}
+
+/// A flow's client id, its state and whether it has a secret. The server never returns the secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInClient {
+    pub client_id: String,
+    pub state: FlowState,
+    /// Unix seconds, while the id is pending.
+    #[serde(deserialize_with = "nullable")]
+    pub pending_until: Option<u64>,
+    pub secret_set: bool,
+}
+
+/// A flow client's secret, as an admin typed it. It goes only to the cache server: `Debug` hides it
+/// and nothing serializes it but the request body.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClientSecret(String);
+
+impl ClientSecret {
+    pub fn new(secret: impl Into<String>) -> Self {
+        Self(secret.into())
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ClientSecret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ClientSecret(..)")
+    }
+}
+
+impl Serialize for ClientSecret {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+/// What `PUT /v1/tenant/sign-in/clients/{flow}` does with the flow's secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretChange {
+    Keep,
+    Remove,
+    Set(ClientSecret),
+}
+
+/// The body of `PUT /v1/tenant/sign-in/clients/{flow}` without a proof: the id waits for the
+/// naming admin's first sign-in with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFlowClient {
+    pub client_id: String,
+    pub secret: SecretChange,
+}
+
+impl Serialize for NewFlowClient {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("client_id", &self.client_id)?;
+        match &self.secret {
+            SecretChange::Keep => {}
+            SecretChange::Remove => map.serialize_entry("client_secret", &None::<String>)?,
+            SecretChange::Set(secret) => map.serialize_entry("client_secret", secret)?,
+        }
+        map.end()
+    }
+}
+
+/// What the server did with a flow client id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowSet {
+    /// Accepted at once (204): the tenant holds it already, or only its secret changed.
+    Done,
+    /// Waits for the naming admin's first sign-in with it, until `pending_until` (Unix seconds).
+    Pending { pending_until: u64 },
 }
 
 /// The body of `PUT /v1/tenant/sign-in`: the pair and an ID token of the issuer for the client id,

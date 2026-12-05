@@ -11,6 +11,7 @@ mod entries;
 mod environment;
 mod error_log;
 mod flow;
+mod flow_clients;
 mod invite;
 mod join_requests;
 mod keyring;

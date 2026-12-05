@@ -13,7 +13,8 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const TABLES: [&str; 8] = [
+const TABLES: [&str; 9] = [
+    "sign_in_clients",
     "tenants",
     "caches",
     "tokens",
@@ -84,6 +85,28 @@ fn switch_to(world: &mut World, config: &Path) {
     fs::copy(config, world.server.dir.join("server.toml")).expect("configuration");
     world.server.restart();
     world.reconnect();
+}
+
+/// Gives the first tenant of the stopped source a sign-in with both flow client ids, one
+/// with a secret: the server writes them only after a sign-in at a live issuer.
+fn add_flow_clients(world: &World) {
+    let source = rusqlite::Connection::open(world.server.dir.join("meta.db")).expect("open source");
+    source
+        .execute_batch(
+            "INSERT INTO oidc_issuers (tenant_id, issuer, shape, created_at)
+               SELECT tenant_id, 'https://sso.example.com/realms/dev', 2, 1 FROM tenants
+               ORDER BY created_at LIMIT 1;
+             INSERT INTO tenant_sign_in (tenant_id, issuer, client_id)
+               SELECT tenant_id, issuer, 'dashboard' FROM oidc_issuers
+               WHERE issuer = 'https://sso.example.com/realms/dev';
+             INSERT INTO sign_in_clients (tenant_id, flow, client_id, client_secret, state,
+                 subject, pending_until, set_at)
+               SELECT tenant_id, 'device', 'cli', 'fake-device-secret-of-the-tests', 'pending',
+                 'admin-person', 86401, 1 FROM tenant_sign_in;
+             INSERT INTO sign_in_clients (tenant_id, flow, client_id, state, set_at)
+               SELECT tenant_id, 'loopback', 'desktop', 'active', 1 FROM tenant_sign_in;",
+        )
+        .expect("flow clients");
 }
 
 fn source_count(world: &World, table: &str) -> i64 {
@@ -285,6 +308,7 @@ fn line_for<'a>(report: &'a [serde_json::Value], table: &str) -> &'a serde_json:
 fn a_populated_sqlite_database_is_copied_to_postgres_with_its_packs_and_served_from_there() {
     let mut state = populated("migrate-populated");
     let world = &state.world;
+    add_flow_clients(world);
     let source = world.server.dir.join("meta.db");
     let source_digest = file_digest(&source);
     let source_counts: Vec<i64> = TABLES

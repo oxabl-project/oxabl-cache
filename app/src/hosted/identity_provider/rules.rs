@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 const ISSUER_BYTES_MAX: usize = 2048;
 const CLIENT_ID_BYTES_MAX: usize = 256;
+const CLIENT_SECRET_BYTES_MAX: usize = 256;
 /// The prefix of every tenant's default audience; a new tenant cannot name another's.
 const AUDIENCE_PREFIX: &str = "oxabl-cache:";
 
@@ -41,6 +42,7 @@ pub const ISSUER_TEMPLATE: &str = "Entra ID's common and organizations issuers n
                                    them. Use https://login.microsoftonline.com/<Directory (tenant) ID>/v2.0.";
 pub const CLIENT_ID_SHAPE: &str = "A client id is 1 to 256 printable ASCII characters, without spaces.";
 pub const CLIENT_ID_RESERVED: &str = "Client ids that start with oxabl-cache: are reserved for the service.";
+pub const CLIENT_SECRET_SHAPE: &str = "A client secret is 1 to 256 printable ASCII characters, without spaces.";
 
 /// Why the cache server would refuse `issuer`, or `None` when it would take it. A trailing slash
 /// is kept as typed: the server compares the token's `iss` with it exactly, and Auth0's has one.
@@ -98,6 +100,16 @@ pub fn client_id_refusal(client_id: &str) -> Option<&'static str> {
     }
 
     client_id.starts_with(AUDIENCE_PREFIX).then_some(CLIENT_ID_RESERVED)
+}
+
+/// Why the cache server would refuse a flow client's secret, or `None`. The reason never repeats
+/// the secret.
+pub fn client_secret_refusal(secret: &str) -> Option<&'static str> {
+    let printable = !secret.is_empty()
+        && secret.len() <= CLIENT_SECRET_BYTES_MAX
+        && secret.bytes().all(|byte| byte.is_ascii_graphic());
+
+    (!printable).then_some(CLIENT_SECRET_SHAPE)
 }
 
 /// Whether the issuer is shared by many organizations. Case and a trailing slash do not matter.

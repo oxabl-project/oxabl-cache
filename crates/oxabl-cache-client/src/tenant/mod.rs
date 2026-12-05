@@ -30,7 +30,9 @@ use crate::state::StateDirs;
 pub use access_policies::{AccessPolicyInfo, NewAccessPolicy};
 pub use issuers::{IssuerInfo, NewIssuer, RequiredClaim};
 pub use listings::{GrantInfo, PolicyInfo, UserInfo};
-pub use sign_in::{ClaimChange, SignIn};
+pub use sign_in::{
+    ClaimChange, FlowClientInfo, FlowClientSet, SecretChange, SignIn, SignInClients,
+};
 pub use tokens::{CreatedToken, NewToken, TokenGrant, TokenInfo};
 pub use webhooks::{CreatedWebhook, WebhookAdmin, WebhookInfo};
 
@@ -117,7 +119,7 @@ impl From<OpenError> for TenantError {
 pub struct TenantTarget {
     server: Url,
     tenant: TenantId,
-    client_id: Option<String>,
+    client_ids: Vec<String>,
     credentials: Credentials,
     state_dir: Option<PathBuf>,
     ca_file: Option<PathBuf>,
@@ -132,24 +134,20 @@ impl TenantTarget {
         Ok(Self {
             server,
             tenant,
-            client_id: None,
+            client_ids: Vec::new(),
             credentials: Credentials::Auto,
             state_dir: None,
             ca_file: None,
         })
     }
 
-    /// The tenant, server, `[login]` client id, credentials, state directory and CA file of
+    /// The tenant, server, `[login]` client ids, credentials, state directory and CA file of
     /// `config`.
     pub fn from_config(config: &Config) -> Self {
         Self {
             server: config.server.clone(),
             tenant: config.pins.tenant,
-            client_id: config
-                .pins
-                .login
-                .as_ref()
-                .and_then(|login| login.client_id.clone()),
+            client_ids: config.pins.client_ids(),
             credentials: config.credentials.clone(),
             state_dir: config.state_dir.clone(),
             ca_file: config.ca_file.clone(),
@@ -161,10 +159,12 @@ impl TenantTarget {
         self
     }
 
-    /// The client id an ID-token credential may carry as its audience, besides
-    /// `oxabl-cache:<tenant>`.
+    /// A client id an ID-token credential may carry as its audience, besides
+    /// `oxabl-cache:<tenant>`; each call adds one.
     pub fn with_client_id(mut self, client_id: &str) -> Self {
-        self.client_id = Some(client_id.to_owned());
+        if !self.client_ids.iter().any(|id| id == client_id) {
+            self.client_ids.push(client_id.to_owned());
+        }
         self
     }
 
@@ -297,7 +297,7 @@ impl Wire {
             &http,
             &server,
             target.tenant,
-            target.client_id.as_deref(),
+            &target.client_ids,
             &state,
         )
         .await?;

@@ -2,9 +2,7 @@
 //! subject, or by an ID token that also proves the tenant's sign-in pair.
 
 use crate::domain::admin_invite::{AdminBound, AdminVia};
-use crate::domain::oidc::{
-    AUDIENCE_RESERVATION_SECS, Issuer, IssuerShape, SignIn, default_audience,
-};
+use crate::domain::oidc::{Issuer, IssuerShape, default_audience};
 use crate::domain::scope::{Grant, Scope, ScopeSet};
 use crate::domain::tenant::TenantStatus;
 use crate::engine::Engine;
@@ -16,7 +14,9 @@ use crate::ports::{Clock, IdentityVerifier, MetadataStore, ObjectStore, PackAsse
 use crate::usecases::events::raise_admin_bound;
 use crate::usecases::oidc_rules::{check_client_id, check_issuer_url};
 use crate::usecases::required_claim::{RequiredClaim, RequiredClaimChange};
-use crate::usecases::sign_in::{claim, release};
+use crate::usecases::sign_in::{
+    NamedClients, check_named, live_sign_in, moved_sign_in, replace_sign_in, with_named,
+};
 
 const SUBJECT_CLAIM: &str = "sub";
 
@@ -33,6 +33,9 @@ pub struct AdminProof {
     /// The claim every token of the issuer must carry for the tenant, the proof
     /// included; it replaces a stored one. A shared issuer needs one.
     pub required_claim: Option<RequiredClaim>,
+    /// Client ids of the device and loopback flows, pending until the token's subject signs
+    /// in with each.
+    pub clients: NamedClients,
 }
 
 impl<M, S, A, C> Engine<M, S, A, C>
@@ -95,6 +98,7 @@ where
     ) -> Result<(PrincipalId, bool)> {
         check_issuer_url(&proof.issuer)?;
         check_client_id(&tenant, &proof.client_id)?;
+        check_named(&tenant, &proof.client_id, &proof.clients)?;
         let now = self.now();
         let change = match proof.required_claim {
             Some(wanted) => RequiredClaimChange::Set(wanted),
@@ -118,28 +122,22 @@ where
         let proven = self
             .prove_pair(verifier, &issuer, &proof.client_id, &proof.id_token)
             .await?;
-        let wanted = SignIn {
-            issuer: proof.issuer,
-            client_id: proof.client_id,
-        };
+        let (client_id, clients) = (proof.client_id, proof.clients);
         let events = self.config.events;
         self.meta
             .transact_in(TxScope::Global, move |tx| {
                 require_active(tx, &tenant)?;
-                if tx.issuer(&tenant, &wanted.issuer)?.is_none() {
+                if tx.issuer(&tenant, &issuer.url)?.is_none() {
                     tx.insert_issuer(&issuer)?;
                 } else {
                     tx.set_required_claim(&tenant, &issuer.url, issuer.required_claim.as_ref())?;
                 }
                 proven.consume(tx, &tenant, now)?;
-                let current = tx.sign_in(&tenant)?;
+                let current = live_sign_in(tx, &tenant, now)?;
+                let moved = moved_sign_in(current.as_ref(), issuer.url.clone(), client_id);
+                let wanted = with_named(moved, &clients, &proven.subject, now);
                 if current.as_ref() != Some(&wanted) {
-                    claim(tx, &tenant, &wanted, now)?;
-                    if let Some(old) = current {
-                        release(tx, &tenant, old, now)?;
-                    }
-                    tx.purge_audience_releases(now - AUDIENCE_RESERVATION_SECS)?;
-                    tx.set_sign_in(&tenant, Some(&wanted))?;
+                    replace_sign_in(tx, &tenant, current.as_ref(), Some(&wanted), now)?;
                 }
                 let bound = bind_admin(tx, &tenant, &wanted.issuer, &proven.subject, now)?;
                 raise_operator_bound(tx, events, tenant, bound, operator, now)?;

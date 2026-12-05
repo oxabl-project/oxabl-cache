@@ -18,7 +18,7 @@ export const APPROVE_COMMAND = 'oxabl-cache approve --admit groups=<group>';
 const TRUST_NOTE =
     'The owner key stays in this tab, inside the owner module, until you lock it or close the tab. It is never sent anywhere. Whoever controls this app could serve a page that steals it, so unlock it only on a dashboard you trust.';
 const PINS_DIFFER =
-    "The tenant's sign-in no longer matches the issuer and client id this vault pins, so this page approves nothing. Re-pin the vault in the Owner key panel.";
+    "The tenant's sign-in no longer matches the issuer and loopback client id this vault pins, so this page approves nothing. Re-pin the vault in the Owner key panel.";
 const NO_SIGN_IN = 'The tenant has no sign-in pair, so this page cannot check a join request.';
 const DESCRIPTOR_HEAD_CHARS = 32;
 const DESCRIPTOR_TAIL_CHARS = 8;
@@ -28,6 +28,7 @@ export interface VaultView {
     updated_at: number;
 }
 
+/** The tenant's issuer and the client id its join tokens carry: the loopback flow's. */
 export interface SignInView {
     issuer: string;
     client_id: string;
@@ -272,7 +273,7 @@ function CreateOwner({
             <Facts
                 rows={[
                     ['Pinned issuer', <code key="issuer">{pair.issuer}</code>],
-                    ['Pinned client id', <code key="client">{pair.clientId}</code>],
+                    ['Pinned loopback client id', <code key="client">{pair.clientId}</code>],
                 ]}
             />
             <Field className="flex w-full flex-col gap-1">
@@ -424,7 +425,7 @@ function Unlocked({
                     ],
                     ['Pinned issuer', <code key="issuer">{facts.issuer ?? 'none'}</code>],
                     [
-                        'Pinned client id',
+                        'Pinned loopback client id',
                         <code key="client" data-testid="pinned-client-id">
                             {facts.clientId}
                         </code>,
@@ -434,8 +435,8 @@ function Unlocked({
             />
             {differs && (
                 <p className="notice error" role="alert" data-state="pins-differ">
-                    The tenant's sign-in no longer matches the issuer and client id this vault pins, so this page
-                    approves nothing. Re-pin the vault from your own copy of the client id.
+                    The tenant's sign-in no longer matches the issuer and loopback client id this vault pins, so this
+                    page approves nothing. Re-pin the vault from your own copy of the client id.
                 </p>
             )}
             {notice !== null && (

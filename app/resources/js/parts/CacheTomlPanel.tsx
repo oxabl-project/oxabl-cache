@@ -6,19 +6,22 @@ export interface CacheTomlView {
     roster_pending: boolean;
 }
 
-const CLIENT_ID_LINE = /^client_id\s*=/;
+const CLIENT_ID_LINE = /^((?:device_|loopback_)?client_id)\s*=/;
 
-/** The file without its client id line, which stands as a comment so nobody commits it as a whole file. */
+/** The file without its client id lines, each a comment, so nobody commits it as a whole file. */
 function withoutClientId(text: string): string {
     return text
         .split('\n')
-        .map((line) => (CLIENT_ID_LINE.test(line) ? '# client_id: withheld, see the note below' : line))
+        .map((line) => {
+            const key = CLIENT_ID_LINE.exec(line)?.[1];
+            return key === undefined ? line : `# ${key}: withheld, see the note below`;
+        })
         .join('\n');
 }
 
 /**
  * The ready-to-commit `.oxabl/cache.toml`, written by the server, with a copy button. While the
- * client id is withheld, the server's value is neither shown nor copyable.
+ * client ids are withheld, the server's values are neither shown nor copyable.
  */
 export default function CacheTomlPanel({ file, clientIdWithheld }: { file: CacheTomlView; clientIdWithheld: boolean }) {
     const [copied, setCopied] = useState<string | null>(null);
@@ -42,9 +45,9 @@ export default function CacheTomlPanel({ file, clientIdWithheld }: { file: Cache
         <div className="flex flex-col gap-3">
             {clientIdWithheld && (
                 <p className="notice error" role="alert" data-state="client-id-withheld">
-                    The tenant's sign-in changed since this vault was pinned, so this page does not show the client id.
-                    Confirm the new client id in the identity provider's console and re-pin the vault in the Owner key
-                    panel before you use this file.
+                    The tenant's sign-in changed since this vault was pinned, so this page does not show the client ids.
+                    Confirm the new loopback client id in the identity provider's console and re-pin the vault in the
+                    Owner key panel before you use this file.
                 </p>
             )}
             {file.roster_pending ? (

@@ -23,7 +23,14 @@ pub async fn run(context: &Context, args: InitArgs) -> Result<(), Failure> {
         .map_err(Failure::refused)?;
     let mut request = InitRequest::new(server, &args.tenant, &args.cache, &args.label, identity)
         .with_credentials(context.credentials()?);
-    if let Some(client_id) = &args.client_id {
+    for client_id in [
+        &args.client_id,
+        &args.device_client_id,
+        &args.loopback_client_id,
+    ]
+    .into_iter()
+    .flatten()
+    {
         request = request.with_client_id(client_id);
     }
     if let Some(dir) = context.state_dir() {

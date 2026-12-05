@@ -44,6 +44,12 @@ const CLIENT_ID: &str = "7d1c3f0a-58b2-4e6d-9a41-2f5e8c9b0d17";
 const HELD_CLIENT_ID: &str = "c0ffee00-1d2e-4f3a-8b5c-6d7e8f9a0b1c";
 /// The client id of an organization's registration, which the hosted wizard proves for a new tenant.
 const WIZARD_CLIENT_ID: &str = "3b9e1f7a-0c2d-4e8f-9a1b-5c6d7e8f9a0b";
+/// The device and loopback flows' own client ids of the wizard's tenant, which wait for the first
+/// administrator's first `login` and `join` with them.
+const WIZARD_DEVICE_CLIENT_ID: &str = "8f2c6d1e-3a4b-4c5d-9e6f-7a8b9c0d1e2f";
+const WIZARD_LOOPBACK_CLIENT_ID: &str = "5e4d3c2b-1a09-4f8e-8d7c-6b5a49382716";
+/// An installed-app client secret, shaped so that no scanner takes it for a real one.
+const FLOW_CLIENT_SECRET: &str = "fake-device-client-secret-of-the-recording";
 /// Organizations' public ids, the names of the tenants the hosted service creates.
 const ORGANIZATION: &str = "o_0123456789abcdefghjkmnpqrs";
 const OTHER_ORGANIZATION: &str = "o_srqpnmkjhgfedcba9876543210";
@@ -248,7 +254,22 @@ fn redacted(mut value: Value) -> Value {
 }
 
 fn id_token(signing: &SigningKey, tenant: &Tenant, subject: &str, nonce: Option<&str>) -> String {
-    let mut claims = tokens::generic(ISSUER, &tenant.audience(), subject);
+    person_token(signing, &tenant.audience(), subject, nonce)
+}
+
+/// The ID token `oxabl-cache join` gets: for the tenant's loopback client id, which is the
+/// sign-in's `CLIENT_ID` here, with the join nonce.
+fn join_token(signing: &SigningKey, subject: &str, nonce: &str) -> String {
+    person_token(signing, CLIENT_ID, subject, Some(nonce))
+}
+
+fn person_token(
+    signing: &SigningKey,
+    audience: &str,
+    subject: &str,
+    nonce: Option<&str>,
+) -> String {
+    let mut claims = tokens::generic(ISSUER, audience, subject);
     let object = claims.as_object_mut().expect("object");
     object.insert("groups".into(), json!(["/oxabl-readers"]));
     object.insert("preferred_username".into(), json!(subject));
@@ -266,6 +287,91 @@ fn proof(signing: &SigningKey, client_id: &str) -> String {
     claims["name"] = json!("Admin Person");
     claims["email"] = json!("admin@example.com");
     tokens::sign(signing, &claims)
+}
+
+/// The sign-in settings' flow client calls, as the wizard's tenant's first administrator makes them
+/// with a cache session: the browser cannot prove a device or loopback id, so it names them pending.
+async fn record_flow_clients(r: &Recorder, signing: &SigningKey, tenant: &str) {
+    let exchange = json!({"tenant": tenant, "id_token": proof(signing, WIZARD_CLIENT_ID)});
+    let session = r
+        .setup(200, None, "POST", "/v1/auth/oidc", Body::Json(exchange))
+        .await;
+    let session = session.json()["token"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    let admin = Some(session.as_str());
+    let device = "/v1/tenant/sign-in/clients/device";
+    let loopback = "/v1/tenant/sign-in/clients/loopback";
+    let named = json!({"client_id": WIZARD_DEVICE_CLIENT_ID, "client_secret": FLOW_CLIENT_SECRET});
+    r.expect(
+        202,
+        "sign_in_client_set.202",
+        admin,
+        "PUT",
+        device,
+        Body::Json(named.clone()),
+    )
+    .await;
+    r.expect(
+        204,
+        "sign_in_client_set.204",
+        admin,
+        "PUT",
+        device,
+        Body::Json(named),
+    )
+    .await;
+    let held = json!({"client_id": HELD_CLIENT_ID});
+    r.expect(
+        409,
+        "sign_in_client_set.409",
+        admin,
+        "PUT",
+        loopback,
+        Body::Json(held),
+    )
+    .await;
+    let bad = json!({"client_id": "not a client id"});
+    r.expect(
+        400,
+        "sign_in_client_set.400",
+        admin,
+        "PUT",
+        loopback,
+        Body::Json(bad),
+    )
+    .await;
+    let named = json!({"client_id": WIZARD_LOOPBACK_CLIENT_ID});
+    r.setup(202, admin, "PUT", loopback, Body::Json(named))
+        .await;
+    r.expect(
+        200,
+        "sign_in_flows.200",
+        admin,
+        "GET",
+        "/v1/tenant/sign-in",
+        Body::None,
+    )
+    .await;
+    r.expect(
+        200,
+        "login_config_flows.200",
+        None,
+        "GET",
+        &format!("/v1/auth/login-config?tenant={tenant}"),
+        Body::None,
+    )
+    .await;
+    r.expect(
+        204,
+        "sign_in_client_clear.204",
+        admin,
+        "DELETE",
+        loopback,
+        Body::None,
+    )
+    .await;
 }
 
 /// `POST /admin/v1/tenants` as the hosted wizard sends it: the organization's public id as the
@@ -659,15 +765,17 @@ async fn record_the_answers_the_app_client_is_tested_with() {
     let tenants = "/admin/v1/tenants";
     let wizard_proof = proof(&signing, WIZARD_CLIENT_ID);
     let created = tenant_body(ORGANIZATION, ISSUER, WIZARD_CLIENT_ID, &wizard_proof);
-    r.expect(
-        201,
-        "tenant_create.201",
-        r.app_operator(),
-        "POST",
-        tenants,
-        created,
-    )
-    .await;
+    let created = r
+        .expect(
+            201,
+            "tenant_create.201",
+            r.app_operator(),
+            "POST",
+            tenants,
+            created,
+        )
+        .await;
+    let created_tenant = created.json()["id"].as_str().expect("an id").to_owned();
     let again = tenant_body(ORGANIZATION, ISSUER, WIZARD_CLIENT_ID, &wizard_proof);
     r.expect(
         200,
@@ -703,6 +811,7 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         taken,
     )
     .await;
+    record_flow_clients(&r, &signing, &created_tenant).await;
     // Reading the tenants, to find the one an earlier request made.
     let listed = r
         .expect(
@@ -1008,7 +1117,7 @@ async fn record_the_answers_the_app_client_is_tested_with() {
         .await;
     let bob = bob.json()["token"].as_str().expect("session").to_owned();
     let joins = format!("/v1/caches/{cache}/join-requests");
-    let filed = json!({"descriptor": DESCRIPTOR, "id_token": id_token(&signing, &r.tenant, "bob", Some(&join_nonce(&cache)))});
+    let filed = json!({"descriptor": DESCRIPTOR, "id_token": join_token(&signing, "bob", &join_nonce(&cache))});
     let filed = r
         .setup(201, Some(&bob), "POST", &joins, Body::Json(filed))
         .await;
@@ -1279,7 +1388,7 @@ async fn run_the_apps_client_against_a_real_server() {
         Body::Json(grant),
     )
     .await;
-    let join_id_token = id_token(&signing, &r.tenant, "bob", Some(&join_nonce(&cache)));
+    let join_id_token = join_token(&signing, "bob", &join_nonce(&cache));
     let filed = json!({"descriptor": DESCRIPTOR, "id_token": join_id_token});
     let joins = format!("/v1/caches/{cache}/join-requests");
     let filed = r

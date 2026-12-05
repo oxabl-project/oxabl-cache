@@ -137,9 +137,11 @@ oxabl-cache-admin ─► (HTTP only; no server crate)
 
 `oxabl-cache-format` is the only crate both sides share. It parses outer headers and pack
 footers (magic, version, sizes, offsets) so the server can reject malformed input and
-compact packs, but it handles no keys. A build gate (testing.md) fails if
-`oxabl-cache-server`'s dependency tree contains `oxabl-cache-crypto`, `oxabl-cache-client` or
-`age`.
+compact packs, but it handles no keys. It also holds the rule that says which client an ID
+token was issued to (`audience`: `aud` and `azp`), so that the server's verifier, the CLI and
+the owner's client apply the same one (security.md, "Audience and `azp`"). A build gate
+(testing.md) fails if `oxabl-cache-server`'s dependency tree contains `oxabl-cache-crypto`,
+`oxabl-cache-client` or `age`.
 
 The S3 adapter uses only the portable subset: `PutObject`, `GetObject` with
 `Range`, `HeadObject`, `DeleteObjects`, `ListObjectsV2`, presigned PUT and GET.

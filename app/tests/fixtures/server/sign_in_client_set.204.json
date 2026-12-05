@@ -1,0 +1,6 @@
+{
+  "headers": {},
+  "method": "PUT",
+  "path": "/v1/tenant/sign-in/clients/device",
+  "status": 204
+}

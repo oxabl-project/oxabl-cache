@@ -1,0 +1,34 @@
+{
+  "body": {
+    "client_id": "3b9e1f7a-0c2d-4e8f-9a1b-5c6d7e8f9a0b",
+    "clients": {
+      "browser": {
+        "client_id": "3b9e1f7a-0c2d-4e8f-9a1b-5c6d7e8f9a0b"
+      },
+      "device": {
+        "client_id": "8f2c6d1e-3a4b-4c5d-9e6f-7a8b9c0d1e2f",
+        "client_secret": "fake-device-client-secret-of-the-recording",
+        "state": "pending"
+      },
+      "loopback": {
+        "client_id": "5e4d3c2b-1a09-4f8e-8d7c-6b5a49382716",
+        "state": "pending"
+      }
+    },
+    "issuer": "https://idp.test/people",
+    "jwks_uri_origin": "https://idp.test",
+    "scopes": [
+      "openid",
+      "profile",
+      "email"
+    ],
+    "tenant": "t_2551vx581d1acm2v22yct7j7zb",
+    "token_endpoint_origin": "https://idp.test"
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/auth/login-config?tenant=t_2551vx581d1acm2v22yct7j7zb",
+  "status": 200
+}

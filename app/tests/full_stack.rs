@@ -7,8 +7,9 @@
 //! this test covers the client's calls and its decoders with real values.
 
 use app::cache::{
-    AdminClient, AdminProof, CacheClient, CacheId, CreatedTenant, Error, JoinDecision, Limits, NewAccessPolicy,
-    NewSignIn, NewTenant, OwnerKey, PolicyGrant, SessionToken, TenantId,
+    AdminClient, AdminProof, CacheClient, CacheId, ClientSecret, CreatedTenant, Error, Flow, FlowSet, FlowState,
+    JoinDecision, Limits, LoginClient, NamedClient, NamedClients, NewAccessPolicy, NewFlowClient, NewSignIn, NewTenant,
+    OwnerKey, PolicyGrant, SecretChange, SessionToken, TenantId,
 };
 use app::config::billing::PlanLimits;
 use app::config::mode::{OperatorToken, ServerUrl};
@@ -20,6 +21,11 @@ use laravel::db::{self, col};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde::Deserialize;
+
+/// The flows' own client ids the wizard's tenant is made with, and the device client's secret.
+const FULL_STACK_DEVICE_CLIENT_ID: &str = "full-stack-device-client";
+const FULL_STACK_LOOPBACK_CLIENT_ID: &str = "full-stack-loopback-client";
+const FULL_STACK_CLIENT_SECRET: &str = "fake-device-client-secret-of-the-full-stack";
 
 /// What `tests/e2e/tests/app_fixtures.rs` prepared: the server and its tenant, tokens and proofs.
 #[derive(Deserialize)]
@@ -347,6 +353,16 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
             client_id: ctx.wizard_client_id.clone(),
             id_token: ctx.wizard_proof.clone(),
             required_claim: None,
+            clients: NamedClients {
+                device: Some(NamedClient {
+                    client_id: FULL_STACK_DEVICE_CLIENT_ID.to_owned(),
+                    client_secret: Some(ClientSecret::new(FULL_STACK_CLIENT_SECRET)),
+                }),
+                loopback: Some(NamedClient {
+                    client_id: FULL_STACK_LOOPBACK_CLIENT_ID.to_owned(),
+                    client_secret: None,
+                }),
+            },
         },
     };
 
@@ -382,8 +398,65 @@ async fn provisioning_creates_a_tenant_whose_proof_also_signs_in(
         (config.issuer.as_str(), config.client_id.as_str()),
         (ctx.issuer.as_str(), ctx.wizard_client_id.as_str())
     );
+    let clients = config.clients.as_ref().expect("the flows' clients");
+    assert_eq!(
+        (&clients.device, &clients.loopback),
+        (
+            &LoginClient {
+                client_id: FULL_STACK_DEVICE_CLIENT_ID.to_owned(),
+                state: FlowState::Pending
+            },
+            &LoginClient {
+                client_id: FULL_STACK_LOOPBACK_CLIENT_ID.to_owned(),
+                state: FlowState::Pending
+            },
+        ),
+        "admin.clients names both flows' ids, pending for the first administrator"
+    );
+    flow_clients_are_named_and_cleared(client, &session.token).await;
 
     created
+}
+
+/// The sign-in settings' flow client calls against the server, with the new administrator's
+/// session: a new id waits (202), the same id with only a new secret is taken at once, and a
+/// cleared flow falls back to the sign-in's client id. The server never returns a secret.
+async fn flow_clients_are_named_and_cleared(client: &CacheClient, session: &SessionToken) {
+    let renamed = NewFlowClient {
+        client_id: "full-stack-loopback-client-2".to_owned(),
+        secret: SecretChange::Keep,
+    };
+    let set = client
+        .set_flow_client(session, Flow::Loopback, &renamed)
+        .await
+        .expect("a new loopback id");
+    assert!(matches!(set, FlowSet::Pending { .. }), "{set:?}");
+    let rotated = NewFlowClient {
+        client_id: FULL_STACK_DEVICE_CLIENT_ID.to_owned(),
+        secret: SecretChange::Set(ClientSecret::new("fake-rotated-client-secret-of-the-full-stack")),
+    };
+    let set = client
+        .set_flow_client(session, Flow::Device, &rotated)
+        .await
+        .expect("a new secret for the same id");
+    assert_eq!(set, FlowSet::Done);
+    let sign_in = client.sign_in(session).await.expect("the sign-in");
+    let clients = sign_in.clients.expect("the flows' clients");
+    assert_eq!(
+        (clients.device.secret_set, clients.loopback.client_id.as_str()),
+        (true, "full-stack-loopback-client-2")
+    );
+    client
+        .clear_flow_client(session, Flow::Loopback)
+        .await
+        .expect("cleared");
+    let sign_in = client.sign_in(session).await.expect("the sign-in");
+    let loopback = sign_in.clients.expect("the flows' clients").loopback;
+    assert_eq!(
+        (loopback.client_id.as_str(), loopback.state),
+        (sign_in.client_id.as_str(), FlowState::Active),
+        "a cleared flow uses the sign-in's client id"
+    );
 }
 
 /// The hosted service's daily usage read, and deleting an organization: its tenant is suspended,
