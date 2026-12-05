@@ -97,6 +97,7 @@ policyTest('every page of the hosted service carries the headers and one nonce',
     await confirmPassword(page, hostedApp);
     const accountPages = [
         '/account',
+        '/account/two-factor',
         '/confirm-password',
         '/orgs',
         '/orgs/create',

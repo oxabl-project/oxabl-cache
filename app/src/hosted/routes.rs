@@ -1,8 +1,11 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated, RequireVerifiedEmail};
 use laravel::prelude::*;
 
-use super::accounts::limits::{throttle_log_in, throttle_resend, throttle_reset, throttle_sign_up, throttle_verify};
+use super::accounts::limits::{
+    throttle_log_in, throttle_resend, throttle_reset, throttle_sign_up, throttle_two_factor, throttle_verify,
+};
 use super::accounts::recent::require_recent_auth;
+use super::accounts::two_factor::{challenge, settings as two_factor};
 use super::accounts::{
     account, confirm_password, forgot_password, log_in, log_out, password, providers, reset_password, sign_up, social,
     verification,
@@ -25,6 +28,10 @@ pub fn routes(route: &mut Router) {
         route.post("/sign-up", sign_up::store).middleware(throttle_sign_up);
         route.get("/log-in", log_in::create);
         route.post("/log-in", log_in::store).middleware(throttle_log_in);
+        route.get("/two-factor-challenge", challenge::create);
+        route
+            .post("/two-factor-challenge", challenge::store)
+            .middleware(throttle_two_factor);
         route.get("/forgot-password", forgot_password::create);
         route
             .post("/forgot-password", forgot_password::store)
@@ -68,11 +75,25 @@ pub fn routes(route: &mut Router) {
             route
                 .post("/confirm-password", confirm_password::store)
                 .middleware(throttle_log_in);
+            route.get("/confirm-password/two-factor", challenge::confirm_create);
+            route
+                .post("/confirm-password/two-factor", challenge::confirm_store)
+                .middleware(throttle_two_factor);
             route.post("/confirm-password/{provider}", confirm_password::provider);
 
             route.middleware(require_recent_auth).group(|route| {
                 route.post("/account/providers/{provider}", providers::store);
                 route.delete("/account/providers/{provider}", providers::destroy);
+                route.get("/account/two-factor", two_factor::show);
+                route.post("/account/two-factor", two_factor::store);
+                route.delete("/account/two-factor", two_factor::destroy);
+                route.get("/account/two-factor/qr.svg", two_factor::qr);
+                route.get("/account/two-factor/confirmation", two_factor::back_to_settings);
+                route
+                    .post("/account/two-factor/confirmation", two_factor::confirm)
+                    .middleware(throttle_two_factor);
+                route.get("/account/two-factor/recovery-codes", two_factor::back_to_settings);
+                route.post("/account/two-factor/recovery-codes", two_factor::recovery_codes);
             });
 
             route.get("/orgs", list::index);

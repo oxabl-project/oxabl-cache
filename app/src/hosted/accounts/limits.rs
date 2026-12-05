@@ -43,3 +43,10 @@ pub async fn throttle_resend(request: Request, next: Next) -> laravel::Result<Re
 pub async fn throttle_verify(request: Request, next: Next) -> laravel::Result<Response> {
     throttle("account-verify", request, next).await
 }
+
+/// The second factor of a sign-in and of a re-authentication. Each account has its own limit too
+/// (`two_factor::check`).
+#[middleware]
+pub async fn throttle_two_factor(request: Request, next: Next) -> laravel::Result<Response> {
+    throttle("account-two-factor", request, next).await
+}

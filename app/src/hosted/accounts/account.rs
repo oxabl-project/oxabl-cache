@@ -42,6 +42,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
                 name => &user.name,
                 email => &user.email,
                 has_password => user.has_password(),
+                two_factor => user.has_two_factor(),
             },
             providers => providers,
             recently_confirmed => recent::is_recent(&session, &user),
