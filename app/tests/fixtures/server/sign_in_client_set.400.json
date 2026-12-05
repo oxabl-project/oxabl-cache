@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "bad_request",
+      "message": "a client id is 1 to 256 printable ASCII characters",
+      "request_id": "7pgtsacc8etfrd17yz0f3tqdtt",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/tenant/sign-in/clients/loopback",
+  "status": 400
+}

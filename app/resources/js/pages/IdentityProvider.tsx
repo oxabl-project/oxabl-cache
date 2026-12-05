@@ -1,5 +1,7 @@
 import { Form, router } from '@inertiajs/react';
 import { Button } from '@ui-sdk/react/button';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@ui-sdk/react/field';
+import { Input } from '@ui-sdk/react/input';
 import { type ReactNode, useState } from 'react';
 import { AccountNotices, SubmitButton, TextField } from '../parts/AccountForm';
 import CopyValue from '../parts/CopyValue';
@@ -18,15 +20,38 @@ interface PreviewClaim {
     is_array: boolean;
 }
 
+/** The device and loopback flows' own client ids; `null` when the flow uses the client id. */
+interface FlowIds {
+    device: string | null;
+    loopback: string | null;
+}
+
+type FlowState = 'active' | 'pending' | 'held';
+
+interface FlowView {
+    client_id: string;
+    own: boolean;
+    state: FlowState;
+}
+
+interface SignIn {
+    issuer: string;
+    client_id: string;
+    device: FlowView;
+    loopback: FlowView;
+    login_table: string;
+}
+
 type Step =
-    | { step: 'done'; tenant: string; sign_in: { issuer: string; client_id: string } | null }
+    | { step: 'done'; tenant: string; sign_in: SignIn | null }
     | { step: 'not_configured' }
     | { step: 'pair' }
-    | { step: 'test'; issuer: string; client_id: string }
+    | { step: 'test'; issuer: string; client_id: string; flows: FlowIds }
     | {
           step: 'preview';
           issuer: string;
           client_id: string;
+          flows: FlowIds;
           identity: Identity;
           claims: { usable: PreviewClaim[]; nested: string[] };
           needs_claim: boolean;
@@ -46,16 +71,68 @@ interface Props {
 
 /** The loopback address `oxabl-cache join` listens on, on any port. */
 const KEYCLOAK_LOOPBACK = 'http://127.0.0.1/*';
-const ENTRA_LOOPBACK = 'http://127.0.0.1/callback';
+const LOOPBACK = 'http://127.0.0.1/callback';
 
-type Provider = 'keycloak' | 'entra' | 'other' | 'unsupported';
+type Provider = 'keycloak' | 'entra' | 'zitadel' | 'auth0' | 'okta' | 'google' | 'other';
 
 const PROVIDERS: readonly { id: Provider; label: string }[] = [
     { id: 'keycloak', label: 'Keycloak' },
     { id: 'entra', label: 'Microsoft Entra ID' },
+    { id: 'zitadel', label: 'Zitadel' },
+    { id: 'auth0', label: 'Auth0' },
+    { id: 'okta', label: 'Okta' },
+    { id: 'google', label: 'Google (not supported yet)' },
     { id: 'other', label: 'Another OpenID Connect provider' },
-    { id: 'unsupported', label: 'Okta, Auth0 or Google' },
 ];
+
+/** The Zitadel Action that copies the user's role keys into a top-level `groups` claim. */
+const ZITADEL_ACTION = `function groups(ctx, api) {
+  if (ctx.v1.user.grants == undefined || ctx.v1.user.grants.count == 0) {
+    return;
+  }
+  var keys = [];
+  ctx.v1.user.grants.grants.forEach(function (grant) {
+    grant.roles.forEach(function (role) {
+      keys.push(role);
+    });
+  });
+  api.v1.claims.setClaim('groups', keys);
+}`;
+
+const FLOW_COMMAND: Record<keyof FlowIds, string> = {
+    device: 'oxabl-cache login',
+    loopback: 'oxabl-cache join',
+};
+
+const STATE_WORDS: Record<FlowState, string> = {
+    active: 'accepted',
+    pending: 'waits for your first sign-in with it',
+    held: 'another tenant holds it',
+};
+
+/** The rows that name each flow's own client id, when it has one. */
+function FlowRows({ flows }: { flows: FlowIds }) {
+    return (
+        <>
+            {flows.device !== null && (
+                <>
+                    <dt className="notice">CLI sign-in client id (device)</dt>
+                    <dd>
+                        <code>{flows.device}</code>
+                    </dd>
+                </>
+            )}
+            {flows.loopback !== null && (
+                <>
+                    <dt className="notice">Join client id (loopback)</dt>
+                    <dd>
+                        <code>{flows.loopback}</code>
+                    </dd>
+                </>
+            )}
+        </>
+    );
+}
 
 /**
  * The identity provider wizard of an organization without a tenant: what the registration at the
@@ -88,10 +165,8 @@ export default function IdentityProvider({ organization, registration, wizard }:
 }
 
 function Done({ base, step }: { base: string; step: Extract<Step, { step: 'done' }> }) {
-    const login =
-        step.sign_in === null
-            ? null
-            : `[login]\nissuer = ${JSON.stringify(step.sign_in.issuer)}\nclient_id = ${JSON.stringify(step.sign_in.client_id)}\n`;
+    const signIn = step.sign_in;
+    const own = signIn === null ? [] : (['device', 'loopback'] as const).filter((flow) => signIn[flow].own);
 
     return (
         <>
@@ -101,21 +176,60 @@ function Done({ base, step }: { base: string; step: Extract<Step, { step: 'done'
                         This organization's tenant is <code>{step.tenant}</code>. Its people sign in through this
                         identity provider:
                     </p>
-                    {step.sign_in === null ? (
+                    {signIn === null ? (
                         <p className="notice error" role="alert">
                             The cache server could not say how its people sign in right now.
                         </p>
                     ) : (
-                        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
+                        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1" data-testid="sign-in">
                             <dt className="notice">Issuer</dt>
                             <dd>
-                                <code>{step.sign_in.issuer}</code>
+                                <code>{signIn.issuer}</code>
                             </dd>
                             <dt className="notice">Client id</dt>
                             <dd>
-                                <code>{step.sign_in.client_id}</code>
+                                <code>{signIn.client_id}</code>
                             </dd>
+                            {own.map((flow) => (
+                                <Setting
+                                    key={flow}
+                                    name={
+                                        flow === 'device'
+                                            ? 'CLI sign-in client id (device)'
+                                            : 'Join client id (loopback)'
+                                    }
+                                >
+                                    <code>{signIn[flow].client_id}</code>{' '}
+                                    <span className="notice" data-flow={flow} data-flow-state={signIn[flow].state}>
+                                        ({STATE_WORDS[signIn[flow].state]})
+                                    </span>
+                                </Setting>
+                            ))}
                         </dl>
+                    )}
+                    {signIn !== null && own.some((flow) => signIn[flow].state === 'pending') && (
+                        <p data-state="flows-pending">
+                            {signIn.device.own && signIn.device.state === 'pending' && (
+                                <>
+                                    Run <code>{FLOW_COMMAND.device}</code> within 24 hours: your first sign-in proves
+                                    the CLI client.{' '}
+                                </>
+                            )}
+                            {signIn.loopback.own && signIn.loopback.state === 'pending' && (
+                                <>
+                                    <code>{FLOW_COMMAND.loopback}</code> proves the loopback client.
+                                </>
+                            )}{' '}
+                            Only the sign-in of the person who named a client id proves it; after 24 hours, name it
+                            again on the sign-in settings page.
+                        </p>
+                    )}
+                    {signIn !== null && own.some((flow) => signIn[flow].state === 'held') && (
+                        <p className="notice error" role="alert">
+                            Another tenant holds a client id of this sign-in, so a token for it opens nothing. The
+                            service's operators settle it; or register a client of your own and name it on the sign-in
+                            settings page.
+                        </p>
                     )}
                     <p>
                         A tenant admin changes it, and the access policies that let people in, on the{' '}
@@ -128,15 +242,15 @@ function Done({ base, step }: { base: string; step: Extract<Step, { step: 'done'
                     <p>
                         Open the <a href={`${base}/caches`}>caches</a>. Each cache's page has its{' '}
                         <code>.oxabl/cache.toml</code> panel: commit that file in the repository.{' '}
-                        <code>oxabl-cache approve</code> refuses to run until its <code>[login]</code> table names this
-                        client id:
+                        <code>oxabl-cache approve</code> refuses to run until its <code>[login]</code> table names these
+                        client ids:
                     </p>
-                    {login !== null && (
+                    {signIn !== null && (
                         <>
-                            <pre tabIndex={0} className="overflow-x-auto">
-                                <code>{login}</code>
+                            <pre tabIndex={0} className="overflow-x-auto" data-testid="login-table">
+                                <code>{signIn.login_table}</code>
                             </pre>
-                            <CopyValue label="the [login] table" value={login} shown={false} />
+                            <CopyValue label="the [login] table" value={signIn.login_table} shown={false} />
                         </>
                     )}
                 </div>
@@ -203,7 +317,7 @@ function EntraSettings({ registration }: { registration: Registration }) {
                 </Setting>
                 <Setting name="Add a platform: Mobile and desktop applications">
                     <span className="flex flex-col gap-2">
-                        <CopyValue label="the loopback redirect URI" value={ENTRA_LOOPBACK} />
+                        <CopyValue label="the loopback redirect URI" value={LOOPBACK} />
                         <span className="notice">
                             The portal refuses an http address: add it in the Manifest, under replyUrlsWithType.
                         </span>
@@ -230,8 +344,9 @@ function OtherSettings({ registration }: { registration: Registration }) {
     return (
         <div className="flex flex-col gap-3" data-provider="other">
             <p>
-                One public client (no secret) must serve the browser sign-in, <code>oxabl-cache login</code> and{' '}
-                <code>oxabl-cache join</code>:
+                One public client (no secret) serves the browser sign-in, <code>oxabl-cache login</code> and{' '}
+                <code>oxabl-cache join</code>. When your provider allows the device grant or the loopback redirect only
+                on another kind of client, register that client too and name it in step 2.
             </p>
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
                 <Setting name="Authorization code with PKCE (S256)">
@@ -242,7 +357,7 @@ function OtherSettings({ registration }: { registration: Registration }) {
                 </Setting>
                 <Setting name="Device authorization grant">On</Setting>
                 <Setting name="Loopback redirect, any port">
-                    <CopyValue label="the loopback redirect URI" value={ENTRA_LOOPBACK} />
+                    <CopyValue label="the loopback redirect URI" value={LOOPBACK} />
                 </Setting>
             </dl>
             <p>
@@ -253,27 +368,199 @@ function OtherSettings({ registration }: { registration: Registration }) {
     );
 }
 
-function Unsupported() {
+function ZitadelSettings({ registration }: { registration: Registration }) {
     return (
-        <ul className="flex list-disc flex-col gap-2 pl-6" data-provider="unsupported">
-            <li>
-                Okta: not supported yet. Its documents disagree on whether one application can do the device grant and
-                the browser sign-in, and nobody has checked it.
-            </li>
-            <li>
-                Auth0: not supported yet. It needs two applications (the device grant only on a native one), and this
-                service takes one client id.
-            </li>
-            <li>
-                Google: not supported yet. It needs three client types and a client secret for the device grant, and
-                this service takes one public client id.
-            </li>
-        </ul>
+        <div className="flex flex-col gap-3" data-provider="zitadel">
+            <p className="notice error" role="alert" data-state="zitadel-audience">
+                Not usable yet: Zitadel puts every application's client id of the project in the ID token's audience,
+                and the cache server accepts one audience. The test sign-in fails until the server accepts an audience
+                list.
+            </p>
+            <p>
+                In your project, create one application of type Native. Its client ID is the one you enter below. It
+                serves the browser sign-in, <code>oxabl-cache login</code> and <code>oxabl-cache join</code>:
+            </p>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+                <Setting name="Grant types">Authorization Code and Device Code</Setting>
+                <Setting name="Authentication method">None (PKCE)</Setting>
+                <Setting name="Redirect URIs">
+                    <span className="flex flex-col gap-2">
+                        <CopyValue label="the redirect URI" value={registration.redirect_uri} />
+                        <CopyValue label="the loopback redirect URI" value={LOOPBACK} />
+                    </span>
+                </Setting>
+                <Setting name="Development mode">
+                    Off (Zitadel takes the loopback address on any port without it)
+                </Setting>
+                <Setting name="Additional origins">None (Zitadel answers the browser at any origin)</Setting>
+                <Setting name="Project: Assert roles on authentication">On</Setting>
+            </dl>
+            <p>
+                For access policies, add an Action named <code>groups</code> with this code, and add it to the flow
+                Complement Token, trigger Pre Userinfo creation. It copies the user's role keys into a top-level{' '}
+                <code>groups</code> claim; policies then name <code>groups=&lt;role key&gt;</code>, with no leading
+                slash. Zitadel's own roles claim is an object, which a policy cannot match.
+            </p>
+            <pre tabIndex={0} className="overflow-x-auto">
+                <code>{ZITADEL_ACTION}</code>
+            </pre>
+            <CopyValue label="the Action's code" value={ZITADEL_ACTION} shown={false} />
+            <p>
+                The issuer is the instance's address, such as <code>https://&lt;instance&gt;.zitadel.cloud</code>, with
+                no trailing slash.
+            </p>
+        </div>
+    );
+}
+
+function Auth0Settings({ registration }: { registration: Registration }) {
+    return (
+        <div className="flex flex-col gap-3" data-provider="auth0">
+            <p>
+                Auth0 allows the device grant only on a Native application, so this service uses two applications. A
+                Single-Page Application serves the browser sign-in:
+            </p>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+                <Setting name="Allowed Callback URLs">
+                    <CopyValue label="the redirect URI" value={registration.redirect_uri} />
+                </Setting>
+                <Setting name="Allowed Web Origins and Allowed Origins (CORS)">
+                    <CopyValue label="the web origin" value={registration.web_origin} />
+                </Setting>
+            </dl>
+            <p>
+                A Native application serves <code>oxabl-cache login</code> and <code>oxabl-cache join</code>:
+            </p>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+                <Setting name="Grant Types">Authorization Code and Device Code</Setting>
+                <Setting name="Token Endpoint Authentication Method">None</Setting>
+                <Setting name="Allowed Callback URLs">
+                    <CopyValue label="the loopback redirect URI" value={LOOPBACK} />
+                </Setting>
+            </dl>
+            <p>
+                The issuer is <code>https://&lt;tenant&gt;.&lt;region&gt;.auth0.com/</code>, with its trailing slash.
+                For access policies, add a top-level claim to the ID token with a Login Action (
+                <code>api.idToken.setCustomClaim</code>). Auth0 with two applications is not yet verified against a live
+                tenant; whether it ignores the port of the loopback callback is not confirmed.
+            </p>
+        </div>
+    );
+}
+
+function OktaSettings({ registration }: { registration: Registration }) {
+    return (
+        <div className="flex flex-col gap-3" data-provider="okta">
+            <p>An OIDC app integration of type Single-Page Application serves the browser sign-in:</p>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+                <Setting name="Grant type">Authorization Code (PKCE)</Setting>
+                <Setting name="Sign-in redirect URIs">
+                    <CopyValue label="the redirect URI" value={registration.redirect_uri} />
+                </Setting>
+                <Setting name="Trusted Origins (CORS)">
+                    <CopyValue label="the web origin" value={registration.web_origin} />
+                </Setting>
+            </dl>
+            <p>
+                A Native app integration serves <code>oxabl-cache login</code> and <code>oxabl-cache join</code>. Okta's
+                documents disagree on whether a single-page app may also have the device grant: when your Okta offers it
+                there, add the grant and the loopback redirect to the single-page app and use it for the CLI too.
+            </p>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+                <Setting name="Grant types">Authorization Code and Device Authorization</Setting>
+                <Setting name="Client authentication">None (PKCE)</Setting>
+                <Setting name="Sign-in redirect URIs">
+                    <CopyValue label="the loopback redirect URI" value={LOOPBACK} />
+                </Setting>
+            </dl>
+            <p>
+                The issuer is your authorization server's, such as{' '}
+                <code>https://&lt;org&gt;.okta.com/oauth2/default</code>. For access policies, add a groups claim to the
+                ID token on that authorization server. Okta is not yet verified against a live organization.
+            </p>
+        </div>
+    );
+}
+
+function GoogleSettings() {
+    return (
+        <div className="flex flex-col gap-3" data-provider="google">
+            <p className="notice error" role="alert" data-state="google-unsupported">
+                Google is not supported yet. Its documents do not confirm that a browser may trade a Web application
+                client's code without its confidential secret, or that its token endpoint answers a browser.
+            </p>
+            <p>
+                When it is, Google will need three clients: a Web application client (the browser sign-in), a TVs and
+                Limited Input devices client (<code>oxabl-cache login</code>, with its secret) and a Desktop app client
+                (<code>oxabl-cache join</code>), with the required claim <code>hd</code> for your organization. Google
+                documents that an installed app cannot keep its secret confidential; the cache server would give it to
+                anyone who reads your tenant's sign-in settings.
+            </p>
+        </div>
+    );
+}
+
+/** Which own client ids the pair form asks for, from the provider the owner picked. */
+type FlowFields = 'none' | 'native' | 'separate';
+
+function flowFieldsOf(provider: Provider, okSpaHasDevice: boolean, otherNeedsMore: boolean): FlowFields {
+    switch (provider) {
+        case 'auth0':
+            return 'native';
+        case 'okta':
+            return okSpaHasDevice ? 'none' : 'native';
+        case 'other':
+            return otherNeedsMore ? 'separate' : 'none';
+        default:
+            return 'none';
+    }
+}
+
+/**
+ * One client id that serves both `oxabl-cache login` and `oxabl-cache join`, posted as each
+ * flow's own id.
+ */
+function NativeClientField({ label, error }: { label: string; error: string | undefined }) {
+    const [value, setValue] = useState('');
+
+    return (
+        <Field invalid={error === undefined ? undefined : true} className="flex w-full flex-col gap-1">
+            <FieldLabel>{label}</FieldLabel>
+            <Input
+                value={value}
+                onValueChange={(text) => setValue(text)}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={255}
+                required
+            />
+            <input type="hidden" name="device_client_id" value={value} />
+            <input type="hidden" name="loopback_client_id" value={value} />
+            <FieldDescription className="notice text-code">
+                The client id oxabl-cache login and oxabl-cache join use.
+            </FieldDescription>
+            {error === undefined ? (
+                <FieldError className="notice error" />
+            ) : (
+                <FieldError className="notice error" match>
+                    {error}
+                </FieldError>
+            )}
+        </Field>
     );
 }
 
 function PairStep({ base, registration }: { base: string; registration: Registration }) {
     const [provider, setProvider] = useState<Provider>('keycloak');
+    const [oktaSpaHasDevice, setOktaSpaHasDevice] = useState(false);
+    const [otherNeedsMore, setOtherNeedsMore] = useState(false);
+    const fields = flowFieldsOf(provider, oktaSpaHasDevice, otherNeedsMore);
+    const browserLabel =
+        provider === 'auth0'
+            ? 'Single-Page Application client id'
+            : provider === 'okta'
+              ? 'Single-page app client id'
+              : 'Client id';
 
     return (
         <>
@@ -298,41 +585,98 @@ function PairStep({ base, registration }: { base: string; registration: Registra
                     </div>
                     {provider === 'keycloak' && <KeycloakSettings registration={registration} />}
                     {provider === 'entra' && <EntraSettings registration={registration} />}
+                    {provider === 'zitadel' && <ZitadelSettings registration={registration} />}
+                    {provider === 'auth0' && <Auth0Settings registration={registration} />}
+                    {provider === 'okta' && <OktaSettings registration={registration} />}
+                    {provider === 'google' && <GoogleSettings />}
                     {provider === 'other' && <OtherSettings registration={registration} />}
-                    {provider === 'unsupported' && <Unsupported />}
                     <p className="notice">
                         Access policies match a top-level claim of the ID token: a text or a list of texts. A nested
                         claim, such as Keycloak's <code>realm_access.roles</code>, cannot be used.
                     </p>
                 </div>
             </Panel>
-            <Panel id="pair" title="2. Name the issuer and the client id">
-                <Form
-                    action={`${base}/identity-provider/pair`}
-                    method="post"
-                    className="flex flex-col items-start gap-4"
-                >
-                    {({ errors, processing }) => (
-                        <>
-                            <TextField
-                                name="issuer"
-                                label="Issuer"
-                                autoComplete="off"
-                                description="https, port 443, no port, query or fragment; exactly as the tokens name it."
-                                error={errors['issuer']}
-                            />
-                            <TextField
-                                name="client_id"
-                                label="Client id"
-                                autoComplete="off"
-                                description="The client id of the registration, with no secret."
-                                error={errors['client_id']}
-                            />
-                            <SubmitButton busy={processing}>Continue to the test sign-in</SubmitButton>
-                        </>
-                    )}
-                </Form>
-            </Panel>
+            {provider !== 'google' && (
+                <Panel id="pair" title="2. Name the issuer and the client ids">
+                    <Form
+                        key={`${provider}-${fields}`}
+                        action={`${base}/identity-provider/pair`}
+                        method="post"
+                        className="flex flex-col items-start gap-4"
+                    >
+                        {({ errors, processing }) => (
+                            <>
+                                <TextField
+                                    name="issuer"
+                                    label="Issuer"
+                                    autoComplete="off"
+                                    description="https, port 443, no port, query or fragment; exactly as the tokens name it."
+                                    error={errors['issuer']}
+                                />
+                                <TextField
+                                    name="client_id"
+                                    label={browserLabel}
+                                    autoComplete="off"
+                                    description="The client id of the registration the browser signs in with, with no secret."
+                                    error={errors['client_id']}
+                                />
+                                {provider === 'okta' && (
+                                    <label className="flex items-center gap-2">
+                                        <input
+                                            type="checkbox"
+                                            checked={oktaSpaHasDevice}
+                                            onChange={(event) => setOktaSpaHasDevice(event.target.checked)}
+                                        />
+                                        My single-page app has the device grant and the loopback redirect: use it for
+                                        the CLI too
+                                    </label>
+                                )}
+                                {provider === 'other' && (
+                                    <label className="flex items-center gap-2">
+                                        <input
+                                            type="checkbox"
+                                            checked={otherNeedsMore}
+                                            onChange={(event) => setOtherNeedsMore(event.target.checked)}
+                                        />
+                                        My provider needs another client for the CLI
+                                    </label>
+                                )}
+                                {fields === 'native' && (
+                                    <NativeClientField
+                                        label={
+                                            provider === 'auth0'
+                                                ? 'Native application client id'
+                                                : 'Native app client id'
+                                        }
+                                        error={errors['device_client_id'] ?? errors['loopback_client_id']}
+                                    />
+                                )}
+                                {fields === 'separate' && (
+                                    <>
+                                        <TextField
+                                            name="device_client_id"
+                                            label="Client id for oxabl-cache login (device grant)"
+                                            autoComplete="off"
+                                            required={false}
+                                            description="Leave it empty when the client above has the device grant."
+                                            error={errors['device_client_id']}
+                                        />
+                                        <TextField
+                                            name="loopback_client_id"
+                                            label="Client id for oxabl-cache join (loopback redirect)"
+                                            autoComplete="off"
+                                            required={false}
+                                            description="Leave it empty when the client above has the loopback redirect."
+                                            error={errors['loopback_client_id']}
+                                        />
+                                    </>
+                                )}
+                                <SubmitButton busy={processing}>Continue to the test sign-in</SubmitButton>
+                            </>
+                        )}
+                    </Form>
+                </Panel>
+            )}
         </>
     );
 }
@@ -387,6 +731,7 @@ function TestStep({ base, step }: { base: string; step: Extract<Step, { step: 't
                     <dd>
                         <code>{step.client_id}</code>
                     </dd>
+                    <FlowRows flows={step.flows} />
                 </dl>
                 {failure !== null && (
                     <p className="notice error" role="alert">
@@ -404,13 +749,92 @@ function TestStep({ base, step }: { base: string; step: Extract<Step, { step: 't
     );
 }
 
+/**
+ * The secrets of the flows' own clients, typed now and sent once with the tenant: never kept in the
+ * session, never shown again. One field serves both flows when they share a client.
+ */
+function SecretFields({
+    flows,
+    secrets,
+    setSecrets,
+}: {
+    flows: FlowIds;
+    secrets: FlowSecrets;
+    setSecrets: (secrets: FlowSecrets) => void;
+}) {
+    const shared = flows.device !== null && flows.device === flows.loopback;
+    const fields: { key: keyof FlowIds; id: string; label: string }[] = [];
+    if (shared && flows.device !== null) {
+        fields.push({ key: 'device', id: flows.device, label: 'Client secret of the CLI client' });
+    } else {
+        if (flows.device !== null) {
+            fields.push({ key: 'device', id: flows.device, label: 'Client secret of the CLI sign-in client' });
+        }
+        if (flows.loopback !== null) {
+            fields.push({ key: 'loopback', id: flows.loopback, label: 'Client secret of the join client' });
+        }
+    }
+    if (fields.length === 0) {
+        return null;
+    }
+
+    return (
+        <div className="flex w-full flex-col gap-3" data-state="flow-secrets">
+            <p className="notice">
+                Leave these empty for a public client. Type a secret only when your provider documents it as not
+                confidential, as Google does for an installed app's client: the cache server gives it to anyone who
+                reads your tenant's sign-in settings. Never type a web application client's secret. The secret goes to
+                the cache server once, with the tenant; if the tenant is not created, type it again.
+            </p>
+            {fields.map((field) => (
+                <Field key={field.key} className="flex w-full flex-col gap-1">
+                    <FieldLabel>
+                        {field.label} (<code>{field.id}</code>), optional
+                    </FieldLabel>
+                    <Input
+                        type="password"
+                        value={secrets[field.key]}
+                        onValueChange={(value) =>
+                            setSecrets(shared ? { device: value, loopback: value } : { ...secrets, [field.key]: value })
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                        maxLength={256}
+                    />
+                </Field>
+            ))}
+        </div>
+    );
+}
+
+type FlowSecrets = Record<keyof FlowIds, string>;
+
+/** The confirmation's body: the claim when the issuer needs one, and each secret typed. */
+function confirmation(step: Extract<Step, { step: 'preview' }>, claim: string, secrets: FlowSecrets) {
+    const body: Record<string, string> = {};
+    if (step.needs_claim) {
+        body['required_claim'] = claim;
+    }
+    if (step.flows.device !== null && secrets.device !== '') {
+        body['device_client_secret'] = secrets.device;
+    }
+    if (step.flows.loopback !== null && secrets.loopback !== '') {
+        body['loopback_client_secret'] = secrets.loopback;
+    }
+    return body;
+}
+
 function PreviewStep({ base, step }: { base: string; step: Extract<Step, { step: 'preview' }> }) {
     const [claim, setClaim] = useState(step.organization_claims[0] ?? '');
+    const [secrets, setSecrets] = useState<FlowSecrets>({ device: '', loopback: '' });
     const [busy, setBusy] = useState(false);
     const create = (): void => {
         setBusy(true);
-        router.post(`${base}/identity-provider/tenant`, step.needs_claim ? { required_claim: claim } : {}, {
-            onFinish: () => setBusy(false),
+        router.post(`${base}/identity-provider/tenant`, confirmation(step, claim, secrets), {
+            onFinish: () => {
+                setBusy(false);
+                setSecrets({ device: '', loopback: '' });
+            },
         });
     };
 
@@ -438,6 +862,7 @@ function PreviewStep({ base, step }: { base: string; step: Extract<Step, { step:
                     <dd>
                         <code>{step.client_id}</code>
                     </dd>
+                    <FlowRows flows={step.flows} />
                 </dl>
                 <h2>Claims for access policies</h2>
                 {step.claims.usable.length === 0 ? (
@@ -478,6 +903,13 @@ function PreviewStep({ base, step }: { base: string; step: Extract<Step, { step:
                             with the value in this token.
                         </p>
                     </div>
+                )}
+                <SecretFields flows={step.flows} secrets={secrets} setSecrets={setSecrets} />
+                {(step.flows.device !== null || step.flows.loopback !== null) && (
+                    <p>
+                        The tenant waits for your first <code>oxabl-cache login</code> and <code>oxabl-cache join</code>{' '}
+                        with the CLI's client ids, within 24 hours: only a sign-in of yours proves them.
+                    </p>
                 )}
                 <div className="flex flex-wrap gap-4">
                     <Button data-variant="solid" disabled={busy || (step.needs_claim && claim === '')} onClick={create}>

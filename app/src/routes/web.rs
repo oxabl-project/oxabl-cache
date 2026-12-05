@@ -2,8 +2,8 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    access_policies, cache, caches, owner, sessions, sign_in, sign_in_callback, sign_in_proof, sign_in_proof_token,
-    sign_in_settings, welcome,
+    access_policies, cache, caches, owner, sessions, sign_in, sign_in_callback, sign_in_clients, sign_in_proof,
+    sign_in_proof_token, sign_in_settings, welcome,
 };
 use crate::http::member::MemberSession;
 use crate::http::middleware::throttle_sign_in;
@@ -42,6 +42,8 @@ pub fn member_routes(route: &mut Router) {
         route.put("/settings/sign-in", sign_in_settings::update);
         route.delete("/settings/sign-in", sign_in_settings::destroy);
         route.delete("/settings/sign-in/proof", sign_in_proof::destroy);
+        route.put("/settings/sign-in/clients/{flow}", sign_in_clients::update);
+        route.delete("/settings/sign-in/clients/{flow}", sign_in_clients::destroy);
         route.post("/settings/sign-in/access-policies", access_policies::store);
         route.delete("/settings/sign-in/access-policies/{name}", access_policies::destroy);
         route.middleware(throttle_sign_in).group(|route| {

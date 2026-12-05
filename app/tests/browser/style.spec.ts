@@ -196,7 +196,7 @@ const PAGES: readonly (readonly [string, (page: Page, app: RunningApp, world: Wo
             await world.setClientId('3f2c1d4e-8a7b-4c6d-9e0f-1a2b3c4d5e6f');
             await page.goto(cachePage(app, cache));
             await unlock(page, passphrase);
-            await page.getByLabel('Client id from the identity provider').fill('another-client');
+            await page.getByLabel('Loopback client id from the identity provider').fill('another-client');
             await expect(page.locator('[data-state=still-differs]')).toBeVisible();
         },
     ],

@@ -1,5 +1,6 @@
 import { usePage } from '@inertiajs/react';
 import AccessPoliciesPanel from '../parts/AccessPoliciesPanel';
+import FlowClientsPanel from '../parts/FlowClientsPanel';
 import ProofConfirmation from '../parts/ProofConfirmation';
 import SignInPairPanel from '../parts/SignInPairPanel';
 import type { AccessPolicy, CacheChoice, Issuer, Panel, SignInPair, WaitingProof } from '../parts/settings';
@@ -49,6 +50,7 @@ export default function SignInSettings({ tenant, sign_in, issuers, policies, cac
             )}
             {proof !== null && <ProofConfirmation proof={proof} />}
             <SignInPairPanel signIn={sign_in} issuers={issuers} />
+            {sign_in.status === 'ready' && sign_in.value !== null && <FlowClientsPanel pair={sign_in.value} />}
             <AccessPoliciesPanel policies={policies} issuers={issuers} caches={caches} />
         </div>
     );

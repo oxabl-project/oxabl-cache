@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::client::{CacheClient, Limits, decode_json};
 use super::error::Error;
 use super::ids::TenantId;
+use super::tenant::ClientSecret;
 use crate::config::billing::PlanLimits;
 use crate::config::mode::{AppMode, OperatorToken, ServerUrl};
 
@@ -58,6 +59,33 @@ pub struct AdminProof {
     pub id_token: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required_claim: Option<ClaimCondition>,
+    /// The device and loopback flows' own client ids, which wait for the first administrator's
+    /// first sign-in with each. Left out when neither flow has one.
+    #[serde(skip_serializing_if = "NamedClients::is_empty")]
+    pub clients: NamedClients,
+}
+
+/// `admin.clients`: a flow's own client id, with the installed-app secret the admin gave.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct NamedClients {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<NamedClient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loopback: Option<NamedClient>,
+}
+
+impl NamedClients {
+    pub fn is_empty(&self) -> bool {
+        self.device.is_none() && self.loopback.is_none()
+    }
+}
+
+/// One flow's client id and its secret. `Debug` hides the secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NamedClient {
+    pub client_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<ClientSecret>,
 }
 
 impl fmt::Debug for AdminProof {
@@ -67,6 +95,7 @@ impl fmt::Debug for AdminProof {
             .field("issuer", &self.issuer)
             .field("client_id", &self.client_id)
             .field("required_claim", &self.required_claim)
+            .field("clients", &self.clients)
             .finish_non_exhaustive()
     }
 }
