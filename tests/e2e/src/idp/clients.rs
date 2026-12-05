@@ -1,7 +1,8 @@
 //! An issuer with a list of clients, as an issuer that needs one client per kind of app
 //! has: each client allows the code grant, the device grant or both, may have a secret, and
 //! lists its redirect addresses. One person signs in, with the same subject at every client
-//! unless the issuer gives pairwise subjects. Every request to the authorization, device and
+//! unless the issuer gives pairwise subjects. An issuer may mint as Zitadel does: `aud` lists
+//! every client of the issuer and a project id, and `azp` names the client. Every request to the authorization, device and
 //! token endpoints is recorded as it came, with whether it carried a `client_secret`.
 
 use super::keys::SigningKey;
@@ -32,11 +33,16 @@ pub struct Client {
 pub struct Person {
     pub key: Arc<SigningKey>,
     pub subject: String,
-    /// Extra claims of every ID token, such as `groups`.
+    /// Extra claims of every ID token, such as `groups`. They replace the minted ones, and a
+    /// `null` removes one, such as `azp`.
     pub claims: Value,
     /// Gives each client its own subject, `<subject>.<client id>`, as an issuer with
     /// pairwise subjects does.
     pub pairwise: bool,
+    /// Mints as Zitadel does for one project with this id: `aud` is the id of every client,
+    /// then the project id, and `azp` is the client the token is for. `None` mints `aud` as
+    /// the client id and no `azp`.
+    pub project: Option<String>,
 }
 
 /// One request to the authorization, device or token endpoint.
@@ -224,9 +230,16 @@ impl ClientGrants {
         };
         let mut claims = tokens::generic(issuer, &client.id, &subject);
         let object = claims.as_object_mut().expect("object");
+        if let Some(project) = &self.person.project {
+            let mut audience: Vec<Value> = self.clients.iter().map(|c| json!(c.id)).collect();
+            audience.push(json!(project));
+            object.insert("aud".into(), Value::Array(audience));
+            object.insert("azp".into(), json!(client.id));
+        }
         if let Some(extra) = self.person.claims.as_object() {
             object.extend(extra.clone());
         }
+        object.retain(|_, value| !value.is_null());
         object.insert("jti".into(), json!(crate::random::hex(16)));
         if let Some(nonce) = started.nonce {
             object.insert("nonce".into(), json!(nonce));

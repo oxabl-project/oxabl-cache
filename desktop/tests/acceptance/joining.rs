@@ -239,6 +239,7 @@ fn an_invite_with_flow_client_ids_signs_in_with_the_device_client_and_its_secret
                 subject: "alice".to_owned(),
                 claims: json!({}),
                 pairwise: false,
+                project: None,
             },
             vec![
                 client(CLIENT_ID, true, false, None),

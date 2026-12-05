@@ -27,14 +27,6 @@ import {
 } from './support/zitadel';
 import { approveDevice, deviceGrant, loopbackIdToken, zitadelLogin } from './support/zitadel-flows';
 
-/**
- * Whether the cache server under test accepts an ID token whose `aud` holds several entries, one
- * of them the client id. Zitadel puts the client id of every application of the project and the
- * project's id in `aud`, so a server that accepts one audience only refuses every Zitadel token
- * (test 4). The tests of the flows through the server run only when this is set.
- */
-const SERVER_ACCEPTS_AUDIENCE_ARRAY = process.env['IDP_SPIKE_AUDIENCE_ARRAY'] === '1';
-
 /** What each step found, one line each, for the report. */
 const RESULTS =
     process.env['IDP_SPIKE_ZITADEL_RESULTS'] ??
@@ -68,15 +60,13 @@ const test = base.extend<object, { stack: ZitadelStack }>({
             const stack = await startStack(zitadelSetup);
             try {
                 await stack.idp.configure(settings(stack));
-                if (SERVER_ACCEPTS_AUDIENCE_ARRAY) {
-                    const { idToken } = await loopbackIdToken(stack.idp.ca, browser, stack.idp.clientId());
-                    await stack.asAdmin('POST', '/v1/tenant/oidc/issuers', {
-                        issuer: ISSUER,
-                        shape: 'custom',
-                        id_claims: ['sub'],
-                    });
-                    await stack.setSignIn(idToken);
-                }
+                const { idToken } = await loopbackIdToken(stack.idp.ca, browser, stack.idp.clientId());
+                await stack.asAdmin('POST', '/v1/tenant/oidc/issuers', {
+                    issuer: ISSUER,
+                    shape: 'custom',
+                    id_claims: ['sub'],
+                });
+                await stack.setSignIn(idToken);
                 await use(stack);
             } finally {
                 await stack.stop();
@@ -163,26 +153,34 @@ test('3 the audience lists every client id of the project and the project id; th
     );
 });
 
-test('4 the cache server refuses a Zitadel ID token as proof of the sign-in', async ({ stack, browser }) => {
-    test.skip(SERVER_ACCEPTS_AUDIENCE_ARRAY, 'the server under test accepts an audience array');
-    const { idToken } = await loopbackIdToken(stack.idp.ca, browser, stack.idp.clientId());
-    await stack.asAdmin('POST', '/v1/tenant/oidc/issuers', { issuer: ISSUER, shape: 'custom', id_claims: ['sub'] });
-    const refused = await fetch(`${stack.serverUrl}/v1/tenant/sign-in`, {
-        method: 'PUT',
-        headers: { authorization: `Bearer ${stack.adminToken}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ issuer: ISSUER, client_id: stack.idp.clientId(), id_token: idToken }),
-    });
+test('4 the cache server takes a Zitadel ID token only for the client its azp names', async ({ stack, browser }) => {
+    const main = stack.idp.clientId();
+    const other = await stack.idp.addApplication('oxabl-other-app', userAgentSettings(stack));
+    const forOther = (await loopbackIdToken(stack.idp.ca, browser, other.clientId)).idToken;
+    const claims = claimsOf(forOther);
+    expect(claims['aud'], 'a token for another application of the project holds this client id too').toContain(main);
+    expect(claims['azp']).toBe(other.clientId);
+    const signIn = (idToken: string) =>
+        fetch(`${stack.serverUrl}/v1/tenant/sign-in`, {
+            method: 'PUT',
+            headers: { authorization: `Bearer ${stack.adminToken}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ issuer: ISSUER, client_id: main, id_token: idToken }),
+        });
+    const refused = await signIn(forOther);
     const body = await refused.text();
-    record('sign-in proof with a Zitadel ID token', `${String(refused.status)} ${body}`);
-    expect(refused.status).toBe(403);
+    record('sign-in proof with a token whose azp is another application', `${String(refused.status)} ${body}`);
+    expect(refused.status, 'azp names another application: no proof').toBe(403);
     expect(body).toContain('the ID token does not prove the issuer and client id');
     const opened = await fetch(`${stack.serverUrl}/v1/auth/oidc`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ tenant: stack.tenant, id_token: idToken }),
+        body: JSON.stringify({ tenant: stack.tenant, id_token: forOther }),
     });
-    record('member sign-in with a Zitadel ID token', `${String(opened.status)} ${await opened.text()}`);
-    expect(opened.status, 'no member session either').toBeGreaterThanOrEqual(400);
+    record('member sign-in with a token whose azp is another application', `${String(opened.status)}`);
+    expect(opened.status, 'and no session').toBe(401);
+    const proved = await signIn((await loopbackIdToken(stack.idp.ca, browser, main)).idToken);
+    record('sign-in proof with a token whose azp is the client id', `${String(proved.status)}`);
+    expect(proved.status, 'azp names the client id: the proof holds').toBe(204);
 });
 
 /** One registration of a loopback redirect address and the addresses a client then tries. */
@@ -396,8 +394,6 @@ test.describe('each setting of the registration is needed', () => {
     });
 });
 
-// The tests below run the flows through the cache server and need it to accept the audience array.
-
 const readerPolicy = (name: string, caches: string[]) =>
     sharedReaderPolicy(ISSUER, name, 'groups', READER_ROLE, caches);
 
@@ -424,11 +420,6 @@ const ownerRepository = (
 let cli: { owner: Person; cache: string; toml: string } | undefined;
 
 test.describe('the flows through the cache server', () => {
-    test.skip(
-        !SERVER_ACCEPTS_AUDIENCE_ARRAY,
-        'the server under test takes one audience only (IDP_SPIKE_AUDIENCE_ARRAY is not set)',
-    );
-
     test('9 an access policy matches the groups claim', async ({ stack }) => {
         await stack.asAdmin('POST', '/v1/tenant/access-policies', readerPolicy('readers', [stack.caches['Docs site']]));
         record('access policy', `groups=${READER_ROLE} was accepted`);

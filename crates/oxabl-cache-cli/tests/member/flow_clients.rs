@@ -193,6 +193,16 @@ impl Flows {
     /// The issuer signs `ADMIN` in at every client the tests name; the device and loopback
     /// clients need their secrets.
     fn serve_clients(&self) {
+        self.serve(None, json!({}));
+    }
+
+    /// [`Self::serve_clients`], minting as Zitadel does for one project (every client id and
+    /// the project id in `aud`, the client in `azp`), then applying `changes` to every token.
+    fn serve_project(&self, changes: Value) {
+        self.serve(Some("project-acme"), changes);
+    }
+
+    fn serve(&self, project: Option<&str>, changes: Value) {
         let default = format!("oxabl-cache:{}", self.world.tenant);
         let mut clients = vec![
             client(BROWSER, true, false, None),
@@ -208,13 +218,17 @@ impl Flows {
         ] {
             clients.push(client(id, true, true, None));
         }
+        let mut claims = json!({"groups": ["/staff"], "preferred_username": ADMIN});
+        let object = claims.as_object_mut().expect("object");
+        object.extend(changes.as_object().expect("object").clone());
         self.idp.clients(
             PREFIX,
             SignedIn {
                 key: self.key.clone(),
                 subject: ADMIN.to_owned(),
-                claims: json!({"groups": ["/staff"], "preferred_username": ADMIN}),
+                claims,
                 pairwise: false,
+                project: project.map(str::to_owned),
             },
             clients,
         );
@@ -266,6 +280,11 @@ impl Flows {
         let mut env = env.to_vec();
         env.push(("BROWSER", &browser));
         self.person.cli_with(&args, &env)
+    }
+
+    /// The exchanges the server has logged.
+    fn exchanges(&self) -> usize {
+        self.world.server.log().matches("/v1/auth/oidc").count()
     }
 
     fn requests(&self) -> Vec<ClientRequest> {
@@ -610,6 +629,93 @@ async fn approve_and_the_owner_vault_use_the_loopback_client_id() {
     assert_eq!(
         pass["requests"][0]["decision"], "approved",
         "a join token of the loopback client passes the owner's check: {pass}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn login_and_join_take_an_audience_array_only_when_azp_names_their_client() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Flows::start().await;
+    env.set_flow("device", DEVICE, DEVICE_SECRET).await;
+    env.set_flow("loopback", LOOPBACK, LOOPBACK_SECRET).await;
+    env.write_login(&format!(
+        "client_id = \"{BROWSER}\"\ndevice_client_id = \"{DEVICE}\"\nloopback_client_id = \"{LOOPBACK}\"\n"
+    ));
+    let refusals = |own: &str| {
+        [
+            (
+                "an aud array without azp, its client id first",
+                json!({"aud": [own, BROWSER, "project-acme"], "azp": null}),
+            ),
+            (
+                "an azp naming its client id, which aud does not hold",
+                json!({"aud": [BROWSER, "project-acme"], "azp": own}),
+            ),
+            (
+                "an aud array whose azp is another application of the project",
+                json!({"azp": BROWSER}),
+            ),
+            (
+                "its client id alone, azp naming another client",
+                json!({"aud": own, "azp": BROWSER}),
+            ),
+            ("an aud that is a number", json!({"aud": 7})),
+            (
+                "an aud array with a member that is not a string",
+                json!({"aud": [own, 7]}),
+            ),
+        ]
+    };
+    for (command, own) in [("login", DEVICE), ("join", LOOPBACK)] {
+        for (what, changes) in refusals(own) {
+            env.serve_project(changes);
+            let before = env.exchanges();
+            let refused = if command == "login" {
+                env.login(&[], &[])
+            } else {
+                env.join(&[], &[])
+            };
+            assert_eq!(refused.code, 1, "{command}, {what}: {refused}");
+            assert!(
+                refused.stderr.contains("audience"),
+                "{command}, {what}: {refused}"
+            );
+            assert_eq!(
+                env.exchanges(),
+                before,
+                "{command}, {what}: the ID token never left the process"
+            );
+        }
+    }
+
+    env.serve_project(json!({}));
+    let logged_in = env.login(&[], &[]).ok().json();
+    assert_eq!(logged_in["logged_in"], true, "{logged_in}");
+    assert_eq!(env.last_client("device").as_deref(), Some(DEVICE));
+    let joined = env.join(&[], &[]).ok().json();
+    assert!(
+        joined["request"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("j_")),
+        "{joined}"
+    );
+    assert_eq!(env.last_client("authorize").as_deref(), Some(LOOPBACK));
+    let pass = env
+        .owner
+        .cli(&[
+            "approve",
+            "--admit",
+            "groups=/staff",
+            "--ca-file",
+            &env.ca_file,
+        ])
+        .ok()
+        .json();
+    assert_eq!(
+        pass["requests"][0]["decision"], "approved",
+        "the owner's check takes an aud array whose azp is the loopback client: {pass}"
     );
 }
 

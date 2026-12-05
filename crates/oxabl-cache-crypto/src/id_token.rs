@@ -9,6 +9,7 @@ use aws_lc_rs::signature::{
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use oxabl_cache_format::audience::{Claim, issued_to};
 use serde_json::{Map, Value};
 
 /// Largest token accepted.
@@ -240,14 +241,26 @@ fn seconds(claims: &Map<String, Value>, name: &str) -> Option<Option<i64>> {
     }
 }
 
-fn audience_is(claims: &Map<String, Value>, audience: &str) -> bool {
-    match claims.get("aud") {
-        Some(Value::String(aud)) => aud == audience,
-        Some(Value::Array(list)) => {
-            matches!(list.as_slice(), [Value::String(aud)] if aud == audience)
-        }
-        _ => false,
+fn claim(value: Option<&Value>) -> Claim<'_> {
+    match value {
+        None => Claim::Absent,
+        Some(Value::String(text)) => Claim::String(text),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()
+            .map_or(Claim::Other, Claim::Strings),
+        Some(_) => Claim::Other,
     }
+}
+
+/// Whether the token was issued to `audience`, by the rule of
+/// [`oxabl_cache_format::audience`].
+fn audience_is(claims: &Map<String, Value>, audience: &str) -> bool {
+    issued_to(&claim(claims.get("aud")), &claim(claims.get("azp")), |id| {
+        id == audience
+    })
+    .is_some()
 }
 
 fn scalars(claims: &Map<String, Value>) -> Vec<(String, String)> {
@@ -281,7 +294,8 @@ fn members(claims: &Map<String, Value>) -> Vec<(String, String)> {
 }
 
 /// Verifies `token`: an RS256, ES256 or EdDSA signature by one of `keys`, `iss` exactly
-/// `issuer`, `aud` exactly `audience`, and `iat` at most `max_age_secs` before `now`. An
+/// `issuer`, issued to `audience` (`aud` holds it, and `azp` is it when `aud` has several
+/// members or `azp` is present), and `iat` at most `max_age_secs` before `now`. An
 /// expired token passes: the question is what the person signed then, not whether the
 /// token still opens a session. Every refusal is a short reason.
 pub fn verify(
