@@ -23,11 +23,14 @@ pub fn hook_routes(route: &mut Router) {
         .middleware(throttle_stripe_events);
 }
 
-/// The billing page and its actions, under `/orgs/{org}`, for owners and billing.
+/// The billing page and its actions, under `/orgs/{org}`, for owners and billing. The two writes
+/// need a recent re-authentication.
 pub fn organization_routes(route: &mut Router) {
     route.middleware(page::billing_manager).group(|route| {
         route.get("/billing", page::show);
-        route.post("/billing/plan", page::store);
-        route.post("/billing/portal", page::portal);
+        route.middleware(page::recently_confirmed).group(|route| {
+            route.post("/billing/plan", page::store);
+            route.post("/billing/portal", page::portal);
+        });
     });
 }

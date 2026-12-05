@@ -49,6 +49,7 @@ fn idempotency_key(request: &Request) -> String {
 async fn choose(app: &Application, team: &Team, user: &app::models::User, plan: &str) -> TestResponse {
     app.post(team.path("/billing/plan"))
         .acting_as(user)
+        .with_session(confirmed(user))
         .form([("plan", plan)])
         .await
 }
@@ -194,6 +195,7 @@ async fn with_a_subscription_a_plan_change_opens_the_portals_confirmation(app: A
         .assert_redirect_to(PORTAL_URL);
     app.post(team.path("/billing/portal"))
         .acting_as(&team.billing)
+        .with_session(confirmed(&team.billing))
         .await
         .assert_redirect_to(PORTAL_URL);
 
@@ -279,6 +281,7 @@ async fn a_plan_below_the_stored_bytes_is_said_and_needs_the_persons_word(app: A
 
     app.post(team.path("/billing/plan"))
         .acting_as(&team.owner)
+        .with_session(confirmed(&team.owner))
         .form([("plan", "small"), ("below_usage", "1")])
         .await
         .assert_redirect_to(CHECKOUT_URL);
@@ -289,6 +292,122 @@ async fn a_plan_below_the_stored_bytes_is_said_and_needs_the_persons_word(app: A
         .expect("a query")
         .expect("the entry");
     assert_eq!(started.details["below_usage"], json!(true));
+}
+
+/// A session whose confirmation is `age` seconds old, with or without a second factor.
+fn confirmed_ago(user: &app::models::User, age: i64, second_factor: bool) -> Value {
+    json!({"account_confirmed": {
+        "user_id": user.id,
+        "at": laravel::now().timestamp().as_second() - age,
+        "second_factor": second_factor,
+    }})
+}
+
+async fn write(
+    app: &Application,
+    team: &Team,
+    user: &app::models::User,
+    path: &str,
+    session: Option<Value>,
+) -> TestResponse {
+    let request = app.post(team.path(path)).acting_as(user);
+    let request = match session {
+        Some(session) => request.with_session(session),
+        None => request,
+    };
+    request.form([("plan", "team")]).await
+}
+
+#[laravel::test(app = billed)]
+async fn billing_writes_without_a_recent_confirmation_send_nothing_to_stripe_and_ask_for_one(app: Application) {
+    let http = stripe();
+    let team = Team::new("Example Works", None).await;
+    with_customer(&team).await;
+    let page = team.path("/billing");
+
+    for path in ["/billing/plan", "/billing/portal"] {
+        for session in [None, Some(confirmed_ago(&team.owner, 11 * 60, true))] {
+            write(&app, &team, &team.owner, path, session)
+                .await
+                .assert_redirect_to("/confirm-password");
+        }
+    }
+    http.assert_nothing_sent();
+
+    // The page itself stays open without a confirmation.
+    app.get(&page)
+        .acting_as(&team.billing)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Billing");
+
+    // After the password, the person is back on the billing page, and the write goes on.
+    let refused = write(&app, &team, &team.billing, "/billing/plan", None).await;
+    refused.assert_redirect_to("/confirm-password");
+    let confirmation = app
+        .post("/confirm-password")
+        .acting_as(&team.billing)
+        .with_cookies_from(&refused)
+        .form([("password", "password")])
+        .await;
+    confirmation.assert_redirect_to(&page);
+    app.post(team.path("/billing/plan"))
+        .acting_as(&team.billing)
+        .with_cookies_from(&confirmation)
+        .form([("plan", "team")])
+        .await
+        .assert_redirect_to(CHECKOUT_URL);
+    assert!(
+        http.sent().iter().any(|request| to(request, "/v1/checkout/sessions")),
+        "the confirmed write reached Stripe"
+    );
+}
+
+#[laravel::test(app = billed)]
+async fn with_two_factor_sign_in_billing_writes_need_the_code_too(app: Application) {
+    let http = stripe();
+    let team = Team::new("Example Works", None).await;
+    with_customer(&team).await;
+    let owner = crate::two_factor::turned_on(&team.owner).await;
+
+    for path in ["/billing/plan", "/billing/portal"] {
+        write(&app, &team, &owner, path, Some(confirmed_ago(&owner, 0, false)))
+            .await
+            .assert_redirect_to("/confirm-password");
+    }
+    http.assert_nothing_sent();
+
+    // The password and then the code bring the owner back to the billing page.
+    let refused = write(&app, &team, &owner, "/billing/portal", None).await;
+    let password = app
+        .post("/confirm-password")
+        .acting_as(&owner)
+        .with_cookies_from(&refused)
+        .form([("password", "password")])
+        .await;
+    password.assert_redirect_to("/confirm-password/two-factor");
+    let code = app
+        .post("/confirm-password/two-factor")
+        .acting_as(&owner)
+        .with_cookies_from(&password)
+        .form([("code", crate::two_factor::code_now(crate::two_factor::SECRET))])
+        .await;
+    code.assert_redirect_to(team.path("/billing"));
+    app.post(team.path("/billing/portal"))
+        .acting_as(&owner)
+        .with_cookies_from(&code)
+        .await
+        .assert_redirect_to(PORTAL_URL);
+    write(
+        &app,
+        &team,
+        &owner,
+        "/billing/plan",
+        Some(confirmed_ago(&owner, 0, true)),
+    )
+    .await
+    .assert_redirect_to(CHECKOUT_URL);
 }
 
 #[laravel::test(app = billed)]
@@ -305,6 +424,7 @@ async fn only_owners_and_billing_reach_billing(app: Application) {
         choose(&app, &team, user, "team").await.assert_status(status);
         app.post(team.path("/billing/portal"))
             .acting_as(user)
+            .with_session(confirmed(user))
             .await
             .assert_status(status);
     }
@@ -509,6 +629,7 @@ async fn every_call_to_stripe_names_the_api_version_whose_shapes_the_app_reads(a
         .assert_redirect_to(PORTAL_URL);
     app.post(team.path("/billing/portal"))
         .acting_as(&team.owner)
+        .with_session(confirmed(&team.owner))
         .await
         .assert_redirect_to(PORTAL_URL);
     app.post(team.path("/deletion"))

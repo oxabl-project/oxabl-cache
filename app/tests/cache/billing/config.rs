@@ -5,7 +5,7 @@ use laravel::http::client;
 use laravel::testing::prelude::*;
 
 use super::support::{CUSTOMER, STRIPE_KEY, plans};
-use crate::hosted::{OPERATOR_TOKEN, Team};
+use crate::hosted::{OPERATOR_TOKEN, Team, confirmed};
 
 fn with(name: &str, value: &str) -> Result<Application, String> {
     app::testing::configure()
@@ -97,6 +97,7 @@ async fn a_tests_loopback_address_is_where_the_calls_go(app: Application) {
 
     app.post(team.path("/billing/plan"))
         .acting_as(&team.owner)
+        .with_session(confirmed(&team.owner))
         .form([("plan", "team")])
         .await
         .assert_redirect_to("http://127.0.0.1:12111/checkout/cs_1");
