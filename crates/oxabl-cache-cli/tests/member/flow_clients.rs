@@ -645,7 +645,14 @@ async fn login_and_join_take_an_audience_array_only_when_azp_names_their_client(
     ));
     let refusals = |own: &str| {
         [
-            ("an aud array without azp", json!({"azp": null})),
+            (
+                "an aud array without azp, its client id first",
+                json!({"aud": [own, BROWSER, "project-acme"], "azp": null}),
+            ),
+            (
+                "an azp naming its client id, which aud does not hold",
+                json!({"aud": [BROWSER, "project-acme"], "azp": own}),
+            ),
             (
                 "an aud array whose azp is another application of the project",
                 json!({"azp": BROWSER}),
@@ -669,8 +676,8 @@ async fn login_and_join_take_an_audience_array_only_when_azp_names_their_client(
                 env.login(&[], &[])
             } else {
                 env.join(&[], &[])
-            }
-            .exits(1);
+            };
+            assert_eq!(refused.code, 1, "{command}, {what}: {refused}");
             assert!(
                 refused.stderr.contains("audience"),
                 "{command}, {what}: {refused}"
