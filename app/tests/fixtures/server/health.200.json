@@ -1,0 +1,13 @@
+{
+  "body": {
+    "gc_leader": true,
+    "metadata": "ok",
+    "store": "ok"
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/admin/v1/health",
+  "status": 200
+}

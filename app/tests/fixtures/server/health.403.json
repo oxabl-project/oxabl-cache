@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "the operator token lacks the scope",
+      "request_id": "3j3rd3p618v3wgd4frp0rf9ac3",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/admin/v1/health",
+  "status": 403
+}

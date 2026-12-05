@@ -16,8 +16,8 @@ use serde_json::json;
 
 use crate::cache::{AdminClient, TenantId};
 use crate::models::{
-    AuditAction, AuditEntry, DeletedOrganization, Invitation, Membership, Organization, OrganizationStatus,
-    OrganizationUsage,
+    AuditAction, AuditEntry, BillingOverride, DeletedOrganization, Invitation, Membership, Organization,
+    OrganizationStatus, OrganizationUsage,
 };
 
 /// Days after the server's `suspended_at` when the sweep deletes the tenant: the server's hold of
@@ -43,6 +43,10 @@ pub async fn remove(organization: &Organization) -> laravel::Result<()> {
             .await?;
         AuditEntry::query()
             .filter(AuditEntry::organization_id.eq(organization.id))
+            .delete()
+            .await?;
+        BillingOverride::query()
+            .filter(BillingOverride::organization_id.eq(organization.id))
             .delete()
             .await?;
         Invitation::query()

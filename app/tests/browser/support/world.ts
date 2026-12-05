@@ -147,6 +147,8 @@ export interface World {
     readonly exchange: (tenant: string, idToken: string) => Promise<number>;
     /** Every tenant's name and status, read on the operator listener. */
     readonly tenants: () => Promise<readonly { name: string; status: string; hard_bytes: number | null }[]>;
+    /** A new tenant named `name`, made on the operator listener with the server's defaults. Returns its id. */
+    readonly newTenant: (name: string) => Promise<string>;
     readonly stop: () => Promise<void>;
 }
 
@@ -533,7 +535,7 @@ export async function startWorld(parallelIndex: number): Promise<World> {
             '/admin/v1/operator-tokens',
             {
                 name: 'app',
-                scopes: ['tenants:read', 'tenants:write', 'tenants:delete', 'usage'],
+                scopes: ['tenants:read', 'tenants:write', 'tenants:delete', 'usage', 'health'],
             },
         )) as { token: string };
         const signInWith = async (
@@ -799,6 +801,12 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                         tenants: { name: string; status: string; hard_bytes: number | null }[];
                     }
                 ).tenants,
+            newTenant: async (name) =>
+                (
+                    (await call(started.listening.admin, started.operator, 'POST', '/admin/v1/tenants', { name })) as {
+                        id: string;
+                    }
+                ).id,
             stop: stopAll,
         };
     } catch (error) {

@@ -5,6 +5,7 @@ import { makeOwner, newOwnedCache } from './support/owner';
 import { mailedLink, newEmail, verifiedAccount } from './support/accounts';
 import { invite, newOrganization } from './support/organizations';
 import { confirmPassword } from './support/wizard';
+import { operatorAccount } from './support/console';
 
 const HEADERS = {
     'cross-origin-opener-policy': 'same-origin',
@@ -115,6 +116,20 @@ policyTest('every page of the hosted service carries the headers and one nonce',
     }
     expect(nonces.size, 'a new nonce for every request').toBe(pages.length + accountPages.length);
 });
+
+policyTest(
+    'every page of the operator console carries the headers and one nonce',
+    async ({ page, hostedApp, world }) => {
+        const tenant = await world.newTenant(`policy-${String(Date.now())}`);
+        await operatorAccount(page, hostedApp);
+        const pages = ['/console', '/console?status=suspended', `/console/tenants/${tenant}`, '/console/health'];
+        const nonces = new Set<string>();
+        for (const path of pages) {
+            nonces.add(await expectPolicy(page, `${hostedApp.origin}${path}`));
+        }
+        expect(nonces.size, 'a new nonce for every request').toBe(pages.length);
+    },
+);
 
 policyTest(
     'the cache page carries the headers and its own nonce, and may reach the tenant’s identity provider',

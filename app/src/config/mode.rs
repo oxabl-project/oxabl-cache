@@ -2,8 +2,10 @@ use std::convert::Infallible;
 use std::fmt;
 use std::str::FromStr;
 
-use laravel::config::Section;
+use laravel::config::{Env, Section};
 use laravel::http::client::reqwest::Url;
+
+use crate::cache::TenantId;
 
 /// What this install of the app is, read from the environment at start.
 ///
@@ -15,8 +17,14 @@ pub struct AppMode {
     #[env("HOSTED", default = false)]
     pub hosted: bool,
 
+    /// The operator console at `/console`. Off, each of its paths is the 404 fallback.
     #[env("OPERATOR_CONSOLE", default = false)]
     pub operator_console: bool,
+
+    /// Self-hosted: the tenant whose administrators use the operator console, after the member
+    /// sign-in there. Required when the console is on in a self-hosted install, else unused.
+    #[env(with = operator_tenant_from_env)]
+    pub operator_tenant: Option<TenantId>,
 
     /// The address the app calls. It may be an internal one.
     #[env("CACHE_SERVER_URL")]
@@ -29,6 +37,18 @@ pub struct AppMode {
     /// A scoped operator token, for the operator console and the hosted service.
     #[env("OXABL_OPERATOR_TOKEN")]
     pub operator_token: Option<OperatorToken>,
+}
+
+/// `OPERATOR_TENANT`, which a self-hosted install with the console on cannot start without: the
+/// console has no other way to know whose administrators are its operators.
+fn operator_tenant_from_env(env: &Env) -> Option<TenantId> {
+    let console = env.get::<bool>("OPERATOR_CONSOLE").unwrap_or(false);
+    let hosted = env.get::<bool>("HOSTED").unwrap_or(false);
+    if console && !hosted {
+        let _: String = env.require("OPERATOR_TENANT");
+    }
+
+    env.get("OPERATOR_TENANT")
 }
 
 /// The origin of a cache server: `http` or `https`, a host, an optional port, and nothing else.
