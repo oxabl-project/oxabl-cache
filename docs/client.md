@@ -63,6 +63,8 @@ impl Config {
     pub fn with_state_dir(self, dir: std::path::PathBuf) -> Config;
     /// A PEM bundle trusted in addition to the system roots (a private CA).
     pub fn with_ca_file(self, path: std::path::PathBuf) -> Config;
+    /// The program name in the `User-Agent` of every request (default `client`).
+    pub fn with_program(self, program: &str) -> Config;
     /// Supplies the passphrase of an identity file; `None` from the callback is an error.
     pub fn with_passphrase(self, ask: impl Fn() -> Option<SecretString> + Send + Sync + 'static) -> Config;
 }
@@ -278,6 +280,18 @@ personal namespace.
   pack's URL once, through `urls`.
 - A PUT forwards only the headers the server signed (`if-none-match`,
   `content-md5`, `x-amz-*`).
+- Every request carries `User-Agent: oxabl-cache/<version> (<program>; +https://github.com/oxabl-project/oxabl-cache)`.
+  `<version>` is the version of the client crate. `<program>` is the name the caller sets with
+  `Config::with_program`, `TenantTarget::with_program` or `InitRequest::with_program`: the
+  command line sends `cli`, the desktop app `desktop`, and a library user that sets nothing
+  `client`. Only letters, digits, `.`, `_` and `-` are kept, at most 32, so a name cannot break
+  the header. It names no host and no person. Every HTTP client of the library is built in one place, so the
+  header goes to the server, to the identity provider (discovery, device code, token) and to the
+  CI token endpoint, and also to the object store through presigned URLs. The signature of a
+  presigned URL covers the host and the headers the server lists, never the `User-Agent`, so
+  adding it does not break a signature. It matters there because the store (Cloudflare R2, for
+  one) sits behind an edge whose rules can flag a request with no or a default library
+  `User-Agent`. The server's own calls to an identity provider are not made by this client.
 
 | Bound | Value |
 | --- | --- |
