@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test as base, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test as base, type Browser, type BrowserContext } from '@playwright/test';
 import { BINARY, environment, newPerson, run, start, type Person } from './support/cli';
 import {
     claimsOf,
@@ -12,7 +12,13 @@ import {
     loopbackIdToken,
 } from './support/flows';
 import { confirmPassword, openWizard } from '../browser/support/wizard';
-import { CLIENT_ID, ISSUER, ORIGIN, USER, type ClientSettings } from './support/keycloak';
+import { CLIENT_ID, ISSUER, ORIGIN, USER, keycloakSetup, type ClientSettings, type Keycloak } from './support/keycloak';
+import {
+    ownerRepository as sharedOwnerRepository,
+    readerPolicy as sharedReaderPolicy,
+    watchPolicy,
+    type Tenant,
+} from './support/shared';
 import { startStack, type Stack } from './support/stack';
 
 /** What each step found, one line each, for the report. */
@@ -22,41 +28,27 @@ function record(step: string, outcome: string): void {
     appendFileSync(RESULTS, `${step}: ${outcome}\n`);
 }
 
-const POLICY_MESSAGE = /content security policy|trusted ?type|trustedscript|refused to|violat/i;
+type KeycloakStack = Stack<Keycloak>;
 
-/** Every sign that the page broke its own policy: the browser suite's rule, for this page. */
-function watchPolicy(page: Page): string[] {
-    const found: string[] = [];
-    page.on('console', (message) => {
-        if (POLICY_MESSAGE.test(message.text())) {
-            found.push(`console ${message.type()}: ${message.text()}`);
-        }
-    });
-    page.on('pageerror', (error) => found.push(`page error: ${error.message}`));
-    page.on('requestfailed', (request) => {
-        if (/BLOCKED_BY_CSP/.test(request.failure()?.errorText ?? '')) {
-            found.push(`request blocked by CSP: ${request.url()}`);
-        }
-    });
-    void page.addInitScript(() => {
-        document.addEventListener('securitypolicyviolation', (event) => {
-            console.error(
-                `securitypolicyviolation: ${event.effectiveDirective} blocked ${event.blockedURI || 'inline'}`,
-            );
-        });
-    });
-    return found;
-}
+/** The client's settings for this app: what the wizard's text tells the owner to enter. */
+const clientSettings = (stack: KeycloakStack, overrides: Partial<ClientSettings> = {}): ClientSettings => ({
+    redirectUris: [`${stack.appOrigin}/sign-in/callback`, 'http://127.0.0.1/*'],
+    webOrigins: [stack.appOrigin],
+    pkce: 'S256',
+    deviceGrant: true,
+    publicClient: true,
+    ...overrides,
+});
 
-const test = base.extend<object, { stack: Stack }>({
+const test = base.extend<object, { stack: KeycloakStack }>({
     stack: [
         async ({ browser }, use) => {
             mkdirSync(path.dirname(RESULTS), { recursive: true });
             writeFileSync(RESULTS, '');
-            const stack = await startStack();
+            const stack = await startStack(keycloakSetup);
             try {
-                await stack.keycloak.configure(stack.clientSettings());
-                const { idToken } = await loopbackIdToken(stack.keycloak.ca, browser);
+                await stack.idp.configure(clientSettings(stack));
+                const { idToken } = await loopbackIdToken(stack.idp.ca, browser);
                 await stack.asAdmin('POST', '/v1/tenant/oidc/issuers', {
                     issuer: ISSUER,
                     shape: 'custom',
@@ -74,16 +66,11 @@ const test = base.extend<object, { stack: Stack }>({
 
 test.describe.configure({ mode: 'serial' });
 
-const readerPolicy = (name: string, claim: string, value: string, caches: string[]) => ({
-    name,
-    issuer: ISSUER,
-    claim,
-    value,
-    grants: caches.map((cache) => ({ cache, scopes: ['read'] })),
-});
+const readerPolicy = (name: string, claim: string, value: string, caches: string[]) =>
+    sharedReaderPolicy(ISSUER, name, claim, value, caches);
 
 test('1 the ID token carries no group or role claim until a mapper is added', async ({ stack, browser }) => {
-    const { idToken, redirectUri } = await loopbackIdToken(stack.keycloak.ca, browser);
+    const { idToken, redirectUri } = await loopbackIdToken(stack.idp.ca, browser);
     const claims = claimsOf(idToken);
     record('default ID token claims', Object.keys(claims).sort().join(' '));
     record('loopback redirect', `${redirectUri} was accepted by the registration "http://127.0.0.1/*"`);
@@ -94,8 +81,8 @@ test('1 the ID token carries no group or role claim until a mapper is added', as
         expect(claims, `no ${name} claim by default`).not.toHaveProperty(name);
     }
 
-    await stack.keycloak.addClaimMappers();
-    const mapped = claimsOf((await loopbackIdToken(stack.keycloak.ca, browser)).idToken);
+    await stack.idp.addClaimMappers();
+    const mapped = claimsOf((await loopbackIdToken(stack.idp.ca, browser)).idToken);
     record(
         'mapped ID token claims',
         `groups=${JSON.stringify(mapped['groups'])} roles=${JSON.stringify(mapped['roles'])}`,
@@ -153,8 +140,8 @@ test('3 the app signs a member in through the browser, under the page lock-down'
 });
 
 test('4 the browser sign-in fails without the web origin', async ({ stack, browser }) => {
-    const without: ClientSettings = stack.clientSettings({ webOrigins: [] });
-    await stack.keycloak.updateClient(without);
+    const without: ClientSettings = clientSettings(stack, { webOrigins: [] });
+    await stack.idp.updateClient(without);
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     const page = await context.newPage();
     const failed: string[] = [];
@@ -173,75 +160,28 @@ test('4 the browser sign-in fails without the web origin', async ({ stack, brows
         `the sign-in fails; failed requests: ${failed.join(' | ')}; page: ${(await page.locator('main').innerText()).replace(/\s+/g, ' ').slice(0, 200)}`,
     );
     await context.close();
-    await stack.keycloak.updateClient(stack.clientSettings());
+    await stack.idp.updateClient(clientSettings(stack));
 });
 
-/** A tenant the harness acts in as its administrator. */
-interface Tenant {
-    readonly id: string;
-    readonly clientId: string;
-    /** The directory name of the owner's machine. */
-    readonly owner: string;
-    /** A call to the cache server as a tenant administrator. */
-    readonly asAdmin: (method: string, route: string, body?: unknown) => Promise<unknown>;
-}
-
-const mainTenant = (stack: Stack): Tenant => ({
+const mainTenant = (stack: KeycloakStack): Tenant => ({
     id: stack.tenant,
     clientId: CLIENT_ID,
     owner: 'owner',
     asAdmin: stack.asAdmin,
 });
 
-/** An owner's repository: the owner's identity, a cache the owner's key signs, and `[login]`. */
-async function ownerRepository(
-    stack: Stack,
+const ownerRepository = (
+    stack: KeycloakStack,
     withClientId: boolean,
     tenant: Tenant = mainTenant(stack),
     login?: string,
-): Promise<{ owner: Person; cache: string; toml: string }> {
-    const owner = newPerson(stack.dir, tenant.owner, stack.caFile);
-    const made = JSON.parse(
-        run(owner, ['identity', 'new', '--file', path.join(owner.dir, 'identity')], ['--json']),
-    ) as { signing_key_hex: string };
-    const cache = (
-        (await tenant.asAdmin('POST', '/v1/tenant/caches', {
-            display_name: 'CLI codebase',
-            owner_keys: [made.signing_key_hex],
-        })) as {
-            id: string;
-        }
-    ).id;
-    await tenant.asAdmin(
-        'POST',
-        '/v1/tenant/access-policies',
-        readerPolicy('cli-readers', 'groups', '/oxabl-readers', [cache]),
+) =>
+    sharedOwnerRepository(
+        { ...stack, issuer: ISSUER, group: { claim: 'groups', value: '/oxabl-readers' } },
+        withClientId,
+        tenant,
+        login,
     );
-    const token = (
-        (await tenant.asAdmin('POST', '/v1/tenant/tokens', {
-            name: 'owner',
-            scopes: ['read', 'cache:admin'],
-            caches: [cache],
-        })) as {
-            token: string;
-        }
-    ).token;
-    const tokenFile = path.join(owner.dir, 'token');
-    writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
-    const init = JSON.parse(
-        run(
-            owner,
-            ['init', '--server', stack.serverUrl, '--tenant', tenant.id, '--cache', cache, '--label', 'owner'],
-            ['--json', '--token-file', tokenFile],
-        ),
-    ) as { cache_toml: string };
-    const table =
-        login ?? `\n[login]\nissuer = "${ISSUER}"\n${withClientId ? `client_id = "${tenant.clientId}"\n` : ''}`;
-    const toml = `${init.cache_toml}${table}`;
-    owner.writeCacheToml(toml);
-    writeFileSync(path.join(owner.dir, 'token-path'), tokenFile);
-    return { owner, cache, toml };
-}
 
 let cli: { owner: Person; cache: string; toml: string } | undefined;
 
@@ -286,7 +226,7 @@ test('5 oxabl-cache join: loopback redirect, PKCE required, the ID token filed, 
     await context.close();
 });
 
-async function loginAndReadCaches(stack: Stack, browser: Browser, name: string): Promise<BrowserContext> {
+async function loginAndReadCaches(stack: KeycloakStack, browser: Browser, name: string): Promise<BrowserContext> {
     const person = newPerson(stack.dir, name, stack.caFile);
     person.writeCacheToml(cli?.toml ?? '');
     const login = start(person, ['login']);
@@ -315,7 +255,7 @@ async function loginAndReadCaches(stack: Stack, browser: Browser, name: string):
 }
 
 test('6 oxabl-cache login by device grant works while the client requires PKCE', async ({ stack, browser }) => {
-    await stack.keycloak.updateClient(stack.clientSettings({ pkce: 'S256' }));
+    await stack.idp.updateClient(clientSettings(stack, { pkce: 'S256' }));
     const context = await loginAndReadCaches(stack, browser, 'device-pkce');
     await context.close();
 });
@@ -324,7 +264,7 @@ test('7 oxabl-cache login by device grant works when PKCE is not required, and t
     stack,
     browser,
 }) => {
-    await stack.keycloak.updateClient(stack.clientSettings({ pkce: 'off' }));
+    await stack.idp.updateClient(clientSettings(stack, { pkce: 'off' }));
     const context = await loginAndReadCaches(stack, browser, 'device');
 
     const app = await context.newPage();
@@ -336,7 +276,7 @@ test('7 oxabl-cache login by device grant works when PKCE is not required, and t
 });
 
 test('8 a claim nested in an object matches no policy', async ({ stack, browser }) => {
-    await stack.keycloak.addNestedRolesMapper();
+    await stack.idp.addNestedRolesMapper();
     const nested = (await stack.asAdmin('POST', '/v1/tenant/caches', {
         display_name: 'Nested',
         owner_keys: ['07'.repeat(32)],
@@ -348,7 +288,7 @@ test('8 a claim nested in an object matches no policy', async ({ stack, browser 
         '/v1/tenant/access-policies',
         readerPolicy('nested', 'realm_access.roles', 'reader', [nested.id]),
     );
-    const { idToken } = await loopbackIdToken(stack.keycloak.ca, browser);
+    const { idToken } = await loopbackIdToken(stack.idp.ca, browser);
     const claims = claimsOf(idToken);
     expect(claims['realm_access'], 'the ID token nests the roles under realm_access').toHaveProperty('roles');
     const opened = (await (
@@ -370,10 +310,10 @@ test('8 a claim nested in an object matches no policy', async ({ stack, browser 
 });
 
 test('9 a device grant with a PKCE challenge works while the client requires PKCE', async ({ stack, browser }) => {
-    await stack.keycloak.updateClient(stack.clientSettings({ pkce: 'S256' }));
-    const without = await deviceGrant(stack.keycloak.ca, browser, false);
+    await stack.idp.updateClient(clientSettings(stack, { pkce: 'S256' }));
+    const without = await deviceGrant(stack.idp.ca, browser, false);
     expect(without.authorizationStatus, 'no challenge: refused').toBe(400);
-    const sent = await deviceGrant(stack.keycloak.ca, browser, true);
+    const sent = await deviceGrant(stack.idp.ca, browser, true);
     expect(sent.authorizationStatus).toBe(200);
     const idToken = String(sent.token?.['id_token']);
     const claims = claimsOf(idToken);
@@ -426,7 +366,7 @@ test('10 the wizard creates a tenant from a registration at Keycloak, and login 
         'http://127.0.0.1/*',
     ]);
     expect(webOrigins, 'the page shows the web origin').toEqual([hosted.origin]);
-    await stack.keycloak.addClient(WIZARD_CLIENT_ID, {
+    await stack.idp.addClient(WIZARD_CLIENT_ID, {
         redirectUris,
         webOrigins,
         pkce: 'S256',
@@ -434,7 +374,7 @@ test('10 the wizard creates a tenant from a registration at Keycloak, and login 
         publicClient: true,
     });
     // The page tells the owner to add the group claim for access policies.
-    await stack.keycloak.addClaimMappers(WIZARD_CLIENT_ID);
+    await stack.idp.addClaimMappers(WIZARD_CLIENT_ID);
     await page.getByLabel('Issuer', { exact: true }).fill(ISSUER);
     await page.getByLabel('Client id', { exact: true }).fill(WIZARD_CLIENT_ID);
     await page.getByRole('button', { name: 'Continue to the test sign-in' }).click();
@@ -465,7 +405,7 @@ test('10 the wizard creates a tenant from a registration at Keycloak, and login 
     record('wizard against Keycloak', `tenant ${tenant} created for ${id}; the owner's cache session reads /caches`);
 
     // The owner is the tenant's administrator at Keycloak's own ID token.
-    const { idToken } = await loopbackIdToken(stack.keycloak.ca, browser, { clientId: WIZARD_CLIENT_ID });
+    const { idToken } = await loopbackIdToken(stack.idp.ca, browser, { clientId: WIZARD_CLIENT_ID });
     const opened = await fetch(`${stack.serverUrl}/v1/auth/oidc`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -525,11 +465,11 @@ test('10 the wizard creates a tenant from a registration at Keycloak, and login 
 
 test.describe('each setting of the registration is needed', () => {
     test.afterEach(async ({ stack }) => {
-        await stack.keycloak.updateClient(stack.clientSettings());
+        await stack.idp.updateClient(clientSettings(stack));
     });
 
     test('A no redirect address: the browser sign-in stops at Keycloak', async ({ stack, browser }) => {
-        await stack.keycloak.updateClient(stack.clientSettings({ redirectUris: [] }));
+        await stack.idp.updateClient(clientSettings(stack, { redirectUris: [] }));
         const context = await browser.newContext({ ignoreHTTPSErrors: true });
         const page = await context.newPage();
         await page.goto(`${stack.app.origin}/sign-in?tenant=${stack.tenant}`);
@@ -540,9 +480,7 @@ test.describe('each setting of the registration is needed', () => {
     });
 
     test('B no loopback address: join stops at Keycloak', async ({ stack, browser }) => {
-        await stack.keycloak.updateClient(
-            stack.clientSettings({ redirectUris: [`${stack.app.origin}/sign-in/callback`] }),
-        );
+        await stack.idp.updateClient(clientSettings(stack, { redirectUris: [`${stack.app.origin}/sign-in/callback`] }));
         const person = newPerson(stack.dir, 'no-loopback', stack.caFile);
         person.writeCacheToml(cli?.toml ?? '');
         const joining = start(person, ['join']);
@@ -560,7 +498,7 @@ test.describe('each setting of the registration is needed', () => {
     });
 
     test('C no device grant: login is refused', async ({ stack }) => {
-        await stack.keycloak.updateClient(stack.clientSettings({ deviceGrant: false }));
+        await stack.idp.updateClient(clientSettings(stack, { deviceGrant: false }));
         const person = newPerson(stack.dir, 'no-device', stack.caFile);
         person.writeCacheToml(cli?.toml ?? '');
         const ended = await start(person, ['login']).done;
@@ -569,7 +507,7 @@ test.describe('each setting of the registration is needed', () => {
     });
 
     test('D a confidential client: the token request fails without a secret', async ({ stack, browser }) => {
-        await stack.keycloak.updateClient(stack.clientSettings({ publicClient: false }));
+        await stack.idp.updateClient(clientSettings(stack, { publicClient: false }));
         const context = await browser.newContext({ ignoreHTTPSErrors: true });
         const page = await context.newPage();
         const statuses: number[] = [];

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { startApp, type RunningApp } from '../../browser/support/app';
-import { CLIENT_ID, HOST, ISSUER, startKeycloak, type ClientSettings, type Keycloak } from './keycloak';
+import type { Idp, IdpSetup } from './idp';
 
 const APP_DIR = path.resolve(import.meta.dirname, '../../..');
 export const REPO_TARGET = path.join(APP_DIR, '../target/debug');
@@ -13,10 +13,10 @@ const START_TIMEOUT_MS = 30_000;
 /** The caches of the tenant, by name. */
 export const CACHE_NAMES = ['Docs site', 'Monorepo main'] as const;
 
-export interface Stack {
+export interface Stack<I extends Idp> {
     readonly dir: string;
     readonly caFile: string;
-    readonly keycloak: Keycloak;
+    readonly idp: I;
     readonly serverUrl: string;
     readonly tenant: string;
     readonly adminToken: string;
@@ -27,11 +27,11 @@ export interface Stack {
      * `tenants:read` and `tenants:write`, as the service holds it. `stop` stops it too.
      */
     readonly startHostedApp: () => Promise<RunningApp>;
-    /** The client's settings for this app: what the wizard's text tells the owner to enter. */
-    readonly clientSettings: (overrides?: Partial<ClientSettings>) => ClientSettings;
+    /** The origin of the app: the registration's redirect address and web origin. */
+    readonly appOrigin: string;
     /** A call to the cache server with the tenant admin's token. */
     readonly asAdmin: (method: string, route: string, body?: unknown) => Promise<unknown>;
-    /** Sets the tenant's sign-in to the Keycloak realm and the client, proved by an ID token. */
+    /** Sets the tenant's sign-in to the provider's issuer and client, proved by an ID token. */
     readonly setSignIn: (idToken: string) => Promise<void>;
     readonly stop: () => Promise<void>;
 }
@@ -136,23 +136,27 @@ function exited(process: ChildProcess): Promise<void> {
 
 /**
  * Starts everything the spike needs besides the browser: the test authority and its DNS (the
- * browser world's process, used for nothing else), Keycloak behind TLS, a cache server, a tenant,
- * and the app. The tenant has no sign-in yet: `setSignIn` sets it once an ID token exists.
+ * browser world's process, used for nothing else), the provider behind TLS, a cache server, a
+ * tenant, and the app. The tenant has no sign-in yet: `setSignIn` sets it once an ID token exists.
  */
-export async function startStack(): Promise<Stack> {
+export async function startStack<I extends Idp>(setup: IdpSetup<I>): Promise<Stack<I>> {
     const scratch = process.env['IDP_SPIKE_DIR'] ?? tmpdir();
     mkdirSync(scratch, { recursive: true });
     const dir = mkdtempSync(path.join(scratch, 'oxabl-idp-spike-'));
     const certificates = path.join(dir, 'certs');
     mkdirSync(certificates);
-    const world = spawn(path.join(REPO_TARGET, 'oxabl-cache-app-browser-world'), [certificates, HOST, '127.0.0.1'], {
-        stdio: ['pipe', 'pipe', 'inherit'],
-    });
+    const world = spawn(
+        path.join(REPO_TARGET, 'oxabl-cache-app-browser-world'),
+        [certificates, setup.host, '127.0.0.1'],
+        {
+            stdio: ['pipe', 'pipe', 'inherit'],
+        },
+    );
     const stopWorld = async () => {
         world.stdin?.end();
         await exited(world);
     };
-    let keycloak: Keycloak | undefined;
+    let idp: I | undefined;
     let cacheServer: ChildProcess | undefined;
     let app: RunningApp | undefined;
     const hostedApps: RunningApp[] = [];
@@ -165,7 +169,7 @@ export async function startStack(): Promise<Stack> {
             cacheServer.kill('SIGTERM');
             await exited(cacheServer);
         }
-        keycloak?.stop();
+        idp?.stop();
         await stopWorld();
         rmSync(dir, { recursive: true, force: true });
     };
@@ -174,68 +178,66 @@ export async function startStack(): Promise<Stack> {
             .ready;
         // The container's user reads the key; the files live in this run's directory only.
         chmodSync(ready.key_file, 0o644);
-        keycloak = await startKeycloak(ready.certificate_file, ready.key_file, readFileSync(ready.ca_file));
+        const started = await setup.start(ready.certificate_file, ready.key_file, readFileSync(ready.ca_file));
+        idp = started;
 
-        const started = await startServer(dir, ready);
-        cacheServer = started.server;
-        const created = (await call(started.adminUrl, started.operator, 'POST', '/admin/v1/tenants', {
+        const server = await startServer(dir, ready);
+        cacheServer = server.server;
+        const created = (await call(server.adminUrl, server.operator, 'POST', '/admin/v1/tenants', {
             name: 'acme',
         })) as {
             id: string;
         };
         const tenant = created.id;
         const adminToken = (
-            (await call(started.adminUrl, started.operator, 'POST', `/admin/v1/tenants/${tenant}/tokens`, {
+            (await call(server.adminUrl, server.operator, 'POST', `/admin/v1/tenants/${tenant}/tokens`, {
                 name: 'admin',
             })) as { token: string }
         ).token;
         const caches: Record<string, string> = {};
         for (const name of CACHE_NAMES) {
-            const cache = (await call(started.publicUrl, adminToken, 'POST', '/v1/tenant/caches', {
+            const cache = (await call(server.publicUrl, adminToken, 'POST', '/v1/tenant/caches', {
                 display_name: name,
                 owner_keys: ['07'.repeat(32)],
             })) as { id: string };
             caches[name] = cache.id;
         }
-        app = await startApp(started.publicUrl);
+        app = await startApp(server.publicUrl);
         const appOperator = (
-            (await call(started.adminUrl, started.operator, 'POST', '/admin/v1/operator-tokens', {
+            (await call(server.adminUrl, server.operator, 'POST', '/admin/v1/operator-tokens', {
                 name: 'app',
                 scopes: ['tenants:read', 'tenants:write'],
             })) as { token: string }
         ).token;
         const appOrigin = app.origin;
         const asAdmin = (method: string, route: string, body?: unknown) =>
-            call(started.publicUrl, adminToken, method, route, body);
+            call(server.publicUrl, adminToken, method, route, body);
 
         return {
             dir,
             caFile: ready.ca_file,
-            keycloak,
-            serverUrl: started.publicUrl,
+            idp: started,
+            serverUrl: server.publicUrl,
             tenant,
             adminToken,
-            caches: caches as Stack['caches'],
+            caches: caches as Stack<I>['caches'],
             app,
             startHostedApp: async () => {
-                const hosted = await startApp(started.publicUrl, {
+                const hosted = await startApp(server.publicUrl, {
                     hosted: true,
                     env: { OXABL_OPERATOR_TOKEN: appOperator },
                 });
                 hostedApps.push(hosted);
                 return hosted;
             },
-            clientSettings: (overrides = {}) => ({
-                redirectUris: [`${appOrigin}/sign-in/callback`, 'http://127.0.0.1/*'],
-                webOrigins: [appOrigin],
-                pkce: 'S256',
-                deviceGrant: true,
-                publicClient: true,
-                ...overrides,
-            }),
+            appOrigin,
             asAdmin,
             setSignIn: async (idToken) => {
-                await asAdmin('PUT', '/v1/tenant/sign-in', { issuer: ISSUER, client_id: CLIENT_ID, id_token: idToken });
+                await asAdmin('PUT', '/v1/tenant/sign-in', {
+                    issuer: setup.issuer,
+                    client_id: setup.clientId(started),
+                    id_token: idToken,
+                });
             },
             stop: stopAll,
         };
