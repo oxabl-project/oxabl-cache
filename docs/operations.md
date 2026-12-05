@@ -51,7 +51,11 @@ publish.
   issuers and change the sign-in only once every node runs it, because a node of the previous
   release registers an issuer without its stored default audience. Likewise, a node of the
   release before required claims and administrator invitations ignores both: set a required
-  claim and send invitations only once every node runs that release.
+  claim and send invitations only once every node runs that release. The release that
+  brings flow client ids adds a table and rewrites no row: every existing sign-in keeps its
+  client id for every flow. A node of the previous release ignores flow client ids, so name
+  them only once every node runs it, and roll out the server before an app release that
+  sends `admin.clients` at tenant creation.
 
 ## Configuration
 
@@ -653,6 +657,18 @@ operator API (`request_id`, `tenant`, `principal`, `via`). `via` is:
   /admin/v1/tenants` with `admin` that created the tenant (a retry writes none);
 - `operator` with `operator`, after a `POST /admin/v1/tenants/{t}/admins` that bound a
   new administrator (201; a 200 for the same subject writes none).
+
+An `admin_bound` line after tenant creation or the admins route also lists the flow
+client ids named with it, as `device_client_id` and `loopback_client_id`.
+`sign_in_client_changed` is written for each change of a flow's own client id through
+`PUT` or `DELETE /v1/tenant/sign-in/clients/{flow}` (`request_id`, `tenant`, `principal`,
+`flow`, `client_id`, `null` after a DELETE, and `secret_set`). No line ever holds a
+client secret. `sign_in_client_not_completed` (`tenant`, `reason`) is written when a
+token for a pending flow client id completed nothing: `reason` says that it named
+another person than the administrator who named the client id (on an IdP whose subjects
+differ per client, such as Entra ID, the client id can never be completed: use one client
+for every flow there), or that another tenant holds the client id (it is now `held`;
+settle it with the dispute route).
 
 Every new administrator also raises an `admin.bound` event for the event sink, in the
 same transaction as the binding (protocol.md, "Event sink").
