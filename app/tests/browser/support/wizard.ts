@@ -24,8 +24,8 @@ export async function confirmPassword(page: Page, app: RunningApp): Promise<void
 }
 
 /** A new account with a new organization, recently confirmed, on the wizard's first step. Returns the organization's id. */
-export async function openWizard(page: Page, app: RunningApp): Promise<string> {
-    await verifiedAccount(page, app);
+export async function openWizard(page: Page, app: RunningApp, email?: string): Promise<string> {
+    await verifiedAccount(page, app, email);
     const id = await newOrganization(page, app, 'Wizard Works');
     await confirmPassword(page, app);
     await page.goto(`${app.origin}/orgs/${id}/identity-provider`);
@@ -51,8 +51,13 @@ export async function testSignIn(page: Page, world: World, clientId: string, sub
 }
 
 /** A new account with a new organization whose tenant the wizard created. Returns the organization's id. */
-export async function organizationWithTenant(page: Page, app: RunningApp, world: World): Promise<string> {
-    const id = await openWizard(page, app);
+export async function organizationWithTenant(
+    page: Page,
+    app: RunningApp,
+    world: World,
+    email?: string,
+): Promise<string> {
+    const id = await openWizard(page, app, email);
     await testSignIn(page, world, await namePair(page, world), `owner-${randomUUID()}`);
     await page.getByRole('button', { name: 'Create the tenant' }).click();
     await expect(page.locator('[data-state=done]')).toBeVisible();

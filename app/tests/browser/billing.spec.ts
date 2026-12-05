@@ -1,4 +1,5 @@
 import { expect, policyTest, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET } from './support/fixtures';
+import { logIn, newEmail, PASSWORD } from './support/accounts';
 import { organizationWithTenant } from './support/wizard';
 
 const TEAM_BYTES = 53687091200;
@@ -6,13 +7,28 @@ const TEAM_BYTES = 53687091200;
 policyTest(
     'an owner picks a plan through Checkout, and Stripe’s event sets its limits on the tenant',
     async ({ page, hostedApp: app, world, stripe }) => {
-        const id = await organizationWithTenant(page, app, world);
+        const email = newEmail();
+        const id = await organizationWithTenant(page, app, world, email);
+        // A new session has no recent confirmation.
+        await page.context().clearCookies();
+        await logIn(page, app, email);
+        await expect(page).toHaveURL(`${app.origin}/account`);
         await page.goto(`${app.origin}/orgs/${id}`);
         await page.getByRole('navigation', { name: 'Organization' }).getByRole('link', { name: 'billing' }).click();
         await expect(page).toHaveURL(`${app.origin}/orgs/${id}/billing`);
         await expect(page.getByRole('heading', { name: 'Billing', level: 1 })).toBeVisible();
         const plan = page.getByRole('region', { name: 'Plan', exact: true });
         await expect(plan.getByText('Starter', { exact: true })).toBeVisible();
+
+        // A write without a recent confirmation sends nothing to Stripe: the password, once, brings the owner back.
+        const untouched = stripe.calls.length;
+        await page.getByRole('button', { name: 'Choose Team' }).click();
+        await expect(page).toHaveURL(`${app.origin}/confirm-password`);
+        expect(stripe.calls.length).toBe(untouched);
+        await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+        await page.getByRole('button', { name: 'Confirm' }).click();
+        await expect(page).toHaveURL(`${app.origin}/orgs/${id}/billing`);
+        expect(stripe.calls.length).toBe(untouched);
 
         // Stripe refuses once: the page says so, and the app logs it without the key.
         stripe.refuseNext();
