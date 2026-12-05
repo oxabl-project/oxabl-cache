@@ -6,6 +6,24 @@ export type Panel<T> = { status: 'ready'; value: T } | { status: 'failed'; messa
 export interface SignInPair {
     issuer: string;
     client_id: string;
+    /** Each flow's client; `null` from a server older than flow client ids. */
+    clients: SignInClients | null;
+}
+
+export type Flow = 'device' | 'loopback';
+
+export interface SignInClients {
+    device: SignInClient;
+    loopback: SignInClient;
+}
+
+/** A flow's client id, whether the server accepts it yet, and whether it has a secret (never the secret). */
+export interface SignInClient {
+    client_id: string;
+    state: 'active' | 'pending' | 'held';
+    /** Unix seconds, while the id waits for the first sign-in with it. */
+    pending_until: number | null;
+    secret_set: boolean;
 }
 
 export interface Issuer {

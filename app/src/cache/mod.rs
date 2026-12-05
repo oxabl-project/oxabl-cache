@@ -11,7 +11,10 @@ mod owner;
 mod protocol;
 mod tenant;
 
-pub use admin::{AdminClient, AdminProof, ClaimCondition, CreatedTenant, NewTenant, Provisioning, UsageRow};
+pub use admin::{
+    AdminClient, AdminProof, ClaimCondition, CreatedTenant, NamedClient, NamedClients, NewTenant, Provisioning,
+    UsageRow,
+};
 pub use cache_toml::{CacheToml, Login};
 pub use client::{CacheClient, Limits};
 pub use error::{Error, Refusal};
@@ -20,10 +23,14 @@ pub use owner::{
     JOIN_LIST_BYTES_MAX, JoinBatch, JoinDecision, JoinRequest, ROSTER_BYTES_MAX, Roster, StoredVault, VAULT_BYTES_MAX,
     VaultWritten,
 };
-pub use protocol::{CacheInfo, CacheSummary, GRANTS_MAX, Grant, LoginConfig, Me, NewSession, Quota, Store};
+pub use protocol::{
+    CacheInfo, CacheSummary, Flow, FlowState, GRANTS_MAX, Grant, LoginClient, LoginClients, LoginConfig, Me,
+    NewSession, Quota, Store,
+};
 pub use tenant::{
-    AccessPolicy, AdminCache, ApiToken, Issuer, NewAccessPolicy, NewSignIn, PolicyGrant, PrincipalGrant, RequiredClaim,
-    SavedPolicy, SignInIssuer, User, WorkloadPolicy,
+    AccessPolicy, AdminCache, ApiToken, ClientSecret, FlowSet, Issuer, NewAccessPolicy, NewFlowClient, NewSignIn,
+    PolicyGrant, PrincipalGrant, RequiredClaim, SavedPolicy, SecretChange, SignInClient, SignInClients, SignInIssuer,
+    User, WorkloadPolicy,
 };
 
 use crate::config::mode::AppMode;

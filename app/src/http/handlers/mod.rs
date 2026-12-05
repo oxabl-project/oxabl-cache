@@ -5,6 +5,7 @@ pub mod owner;
 pub mod sessions;
 pub mod sign_in;
 pub mod sign_in_callback;
+pub mod sign_in_clients;
 pub mod sign_in_proof;
 pub mod sign_in_proof_token;
 pub mod sign_in_settings;

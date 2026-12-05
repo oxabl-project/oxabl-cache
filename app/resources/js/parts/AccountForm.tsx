@@ -17,6 +17,7 @@ interface TextFieldProps {
     error?: string | undefined;
     description?: string;
     defaultValue?: string;
+    required?: boolean;
 }
 
 /** One labelled input of an account form, with the server's message for it. */
@@ -28,6 +29,7 @@ export function TextField({
     error,
     description,
     defaultValue,
+    required = true,
 }: TextFieldProps) {
     return (
         <Field name={name} invalid={error === undefined ? undefined : true} className="flex w-full flex-col gap-1">
@@ -39,7 +41,7 @@ export function TextField({
                 defaultValue={defaultValue}
                 spellCheck={false}
                 maxLength={255}
-                required
+                required={required}
             />
             {description !== undefined && (
                 <FieldDescription className="notice text-code">{description}</FieldDescription>

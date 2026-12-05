@@ -150,3 +150,51 @@ test('a member who is not a tenant admin gets a 403 page', async ({ page, app, w
     expect(response?.status()).toBe(403);
     await expect(page.getByText('This needs a tenant admin. Your account is not one.')).toBeVisible();
 });
+
+test('a tenant admin names a client for the CLI, which waits for a sign-in, and clears it', async ({
+    page,
+    app,
+    world,
+}) => {
+    await signInAsAdmin(page, app, world);
+    const clientId = `native-${randomUUID()}`;
+    const secret = `fake-settings-client-secret-${randomUUID()}`;
+    const bodies: string[] = [];
+    page.on('response', (response) => {
+        if (response.url().startsWith(app.origin) && !response.url().includes('/build/')) {
+            void response
+                .text()
+                .then((text) => bodies.push(text))
+                .catch(() => undefined);
+        }
+    });
+    await page.getByRole('link', { name: 'Sign-in settings' }).click();
+    const flows = page.getByRole('region', { name: 'Clients of the CLI' });
+    const device = flows.getByRole('group', { name: 'CLI sign-in client (device grant)' });
+    await expect(device.locator('[data-flow-state=active]')).toBeVisible();
+
+    await device.getByRole('textbox', { name: 'Id of the device client' }).fill(clientId);
+    await device.getByLabel('Client secret, optional').fill(secret);
+    await device.getByRole('button', { name: 'Save the device client' }).click();
+
+    await expect(page.getByText(`The CLI sign-in (device) client id ${clientId} waits for your first`)).toBeVisible();
+    await expect(device.getByText(clientId, { exact: true })).toBeVisible();
+    await expect(device.locator('[data-flow-state=pending]')).toContainText('until');
+    await expect(device.getByText('set (never shown)')).toBeVisible();
+    const config = (await world.loginConfig(world.tenant)) as {
+        clients: Record<string, { client_id: string; client_secret?: string }>;
+    };
+    expect(config.clients['device']).toEqual({ client_id: clientId, state: 'pending', client_secret: secret });
+
+    await device.getByRole('button', { name: 'Use the sign-in client id' }).click();
+
+    await expect(page.getByText('The CLI sign-in (device) client id is cleared')).toBeVisible();
+    await expect(device.locator('[data-flow-state=active]')).toBeVisible();
+    await expect(device.getByText(clientId)).toHaveCount(0);
+    expect(secret.length).toBeGreaterThanOrEqual(20);
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of bodies) {
+        expect(body.includes(secret), 'the secret in a response').toBe(false);
+    }
+    expect(app.log().includes(secret), 'the secret in the app log').toBe(false);
+});

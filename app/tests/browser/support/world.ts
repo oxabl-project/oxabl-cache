@@ -1,5 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer, request, type Server } from 'node:https';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -47,6 +48,33 @@ export interface IdentityProvider {
     ) => Promise<void>;
     /** The query strings of the authorization requests the browser sent to an issuer. */
     readonly authorizations: (issuer?: IssuerChoice) => Promise<URLSearchParams[]>;
+    /** A third issuer, which needs one client per kind of app; it serves only after `useClients`. */
+    readonly clientsIssuer: string;
+    /** Makes the third issuer serve this client list, signing `subject` in at every client. */
+    readonly useClients: (subject: string, clients: readonly ProviderClient[]) => Promise<void>;
+    /** The third issuer's authorization, device and token requests, in order. */
+    readonly clientRequests: () => Promise<readonly ClientRequest[]>;
+    /**
+     * A device sign-in at the third issuer, as `oxabl-cache login` runs it (PKCE S256, the secret only
+     * in the token request): the ID token, or the provider's error.
+     */
+    readonly deviceSignIn: (clientId: string, secret: string | null) => Promise<{ id_token?: string; error?: string }>;
+}
+
+/** One client registration at the third issuer. */
+export interface ProviderClient {
+    readonly id: string;
+    readonly code: boolean;
+    readonly device: boolean;
+    readonly secret?: string;
+    /** The redirect addresses the code grant accepts, each a prefix; empty for any loopback address. */
+    readonly redirects: readonly string[];
+}
+
+export interface ClientRequest {
+    readonly endpoint: 'authorize' | 'device' | 'token';
+    readonly client_id: string | null;
+    readonly secret: boolean;
 }
 
 /** How a stored join request is changed behind the owner's back, as a lying server would. */
@@ -69,7 +97,10 @@ export interface World {
     readonly tenant: string;
     /** The tenant's default audience, the client id of its sign-in when the world starts. */
     readonly defaultClientId: string;
-    /** Sets the tenant's sign-in pair back to the default issuer and client id when a test changed it. */
+    /**
+     * Sets the tenant's sign-in pair back to the default issuer and client id when a test changed it,
+     * and clears the flows' own client ids.
+     */
     readonly restoreSignIn: () => Promise<void>;
     /** Registers the provider's second issuer for the tenant, once its token endpoint is known. */
     readonly registerSecondIssuer: () => Promise<void>;
@@ -110,6 +141,10 @@ export interface World {
     readonly openVault: (sealed: string, passphrase: string) => Promise<{ high_water: number; client_id: string }>;
     /** Sets a cache's quota in the server's metadata, as uploads and commits would. */
     readonly setUsage: (name: string, usage: { hard: number; live: number; pending: number }) => void;
+    /** `GET /v1/auth/login-config` for a tenant, as `oxabl-cache login` reads it before it has a session. */
+    readonly loginConfig: (tenant: string) => Promise<Record<string, unknown>>;
+    /** `POST /v1/auth/oidc` for a tenant: the status, as `oxabl-cache login` gets it. */
+    readonly exchange: (tenant: string, idToken: string) => Promise<number>;
     /** Every tenant's name and status, read on the operator listener. */
     readonly tenants: () => Promise<readonly { name: string; status: string; hard_bytes: number | null }[]>;
     readonly stop: () => Promise<void>;
@@ -118,6 +153,7 @@ export interface World {
 interface Ready {
     readonly issuer: string;
     readonly second_issuer: string;
+    readonly clients_issuer: string;
     readonly token_name: string;
     readonly dns: string;
     readonly idp: string;
@@ -177,6 +213,62 @@ async function startProvider(dir: string, name: string, address: string) {
         return answer;
     };
     return { world, ready, ask };
+}
+
+/** Posts a form to the provider directly, as a CLI does: no browser, no CORS front. */
+function postToProvider(ready: Ready, name: string, route: string, form: Record<string, string>): Promise<unknown> {
+    const [host, port] = ready.idp.split(':');
+    const body = new URLSearchParams(form).toString();
+    return new Promise((resolve, reject) => {
+        const sent = request(
+            {
+                host,
+                port: Number(port),
+                servername: name,
+                ca: readFileSync(ready.ca_file),
+                method: 'POST',
+                path: route,
+                headers: {
+                    host: name,
+                    'content-type': 'application/x-www-form-urlencoded',
+                    'content-length': String(Buffer.byteLength(body)),
+                },
+            },
+            (answer) => {
+                const parts: Buffer[] = [];
+                answer.on('data', (chunk: Buffer) => parts.push(chunk));
+                answer.on('end', () => resolve(JSON.parse(Buffer.concat(parts).toString('utf8')) as unknown));
+            },
+        );
+        sent.on('error', reject);
+        sent.end(body);
+    });
+}
+
+/** The device grant at the third issuer, approved at once by the fake provider. */
+async function deviceSignIn(ready: Ready, name: string, clientId: string, secret: string | null) {
+    const prefix = new URL(ready.clients_issuer).pathname;
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const started = (await postToProvider(ready, name, `${prefix}/device`, {
+        client_id: clientId,
+        scope: 'openid profile email',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+    })) as { device_code?: string; error?: string };
+    if (started.device_code === undefined) {
+        return { error: started.error ?? 'no device code' };
+    }
+    const form: Record<string, string> = {
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        device_code: started.device_code,
+        client_id: clientId,
+        code_verifier: verifier,
+    };
+    if (secret !== null) {
+        form['client_secret'] = secret;
+    }
+    return (await postToProvider(ready, name, `${prefix}/token`, form)) as { id_token?: string; error?: string };
 }
 
 /** The discovery document with its token endpoint moved to the provider's second origin. */
@@ -525,9 +617,16 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                 const current = (await call(started.listening.public, made.admin, 'GET', '/v1/tenant/sign-in')) as {
                     issuer: string;
                     client_id: string;
+                    clients?: Record<'device' | 'loopback', { client_id: string }>;
                 };
                 if (current.issuer !== issuer || current.client_id !== made.clientId) {
                     await setSignIn(started.listening, made.admin, issuer, made.clientId, provider.ask);
+                }
+                for (const flow of ['device', 'loopback'] as const) {
+                    const own = current.clients?.[flow].client_id;
+                    if (own !== undefined && own !== current.client_id) {
+                        await call(server, made.admin, 'DELETE', `/v1/tenant/sign-in/clients/${flow}`);
+                    }
                 }
             },
             registerSecondIssuer: async () => {
@@ -641,6 +740,14 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                     };
                     return answer.authorizations.map((query) => new URLSearchParams(query));
                 },
+                clientsIssuer: provider.ready.clients_issuer,
+                useClients: async (subject, clients) => {
+                    await askFor<{ ok: boolean }>(provider.ask, { clients: { subject, clients } });
+                },
+                clientRequests: async () =>
+                    (await askFor<{ client_requests: ClientRequest[] }>(provider.ask, { client_requests: true }))
+                        .client_requests,
+                deviceSignIn: async (clientId, secret) => deviceSignIn(provider.ready, name, clientId, secret),
             },
             asAdmin: async (method, route, body) => call(started.listening.public, made.admin, method, route, body),
             grant: async (subject, cache, scopes) => {
@@ -674,6 +781,17 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                 } finally {
                     database.close();
                 }
+            },
+            loginConfig: async (tenant) =>
+                (await call(server, '', 'GET', `/v1/auth/login-config?tenant=${tenant}`)) as Record<string, unknown>,
+            exchange: async (tenant, idToken) => {
+                const response = await fetch(`${server}/v1/auth/oidc`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ tenant, id_token: idToken }),
+                });
+                await response.text();
+                return response.status;
             },
             tenants: async () =>
                 (

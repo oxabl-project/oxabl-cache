@@ -9,7 +9,8 @@ use serde_json::json;
 
 use super::{WIZARD_PATH, WIZARD_PENDING, WIZARD_PROOF, WizardPending, WizardProof};
 use crate::cache::{
-    AdminClient, AdminProof, CacheClient, ClaimCondition, CreatedTenant, Error, NewTenant, Provisioning,
+    AdminClient, AdminProof, CacheClient, ClaimCondition, ClientSecret, CreatedTenant, Error, NamedClient,
+    NamedClients, NewTenant, Provisioning,
 };
 use crate::config::billing::Billing;
 use crate::hosted::organizations::Current;
@@ -45,12 +46,50 @@ const SIGN_IN_AGAIN: &str = "The tenant is created and you are its first adminis
                              start a cache session.";
 const SIGNED_IN: &str = "The tenant is created. You are its first administrator and signed in to its caches.";
 
+const SECRET_SHAPE: &str = "A client secret is 1 to 256 printable ASCII characters, without spaces. Nothing was sent: \
+                            type the secrets again.";
+const SECRET_WITHOUT_CLIENT: &str = "A client secret belongs to a flow with its own client id, and this sign-in has \
+                                     none for that flow. Nothing was sent.";
+
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Confirmation {
     /// The claim that names the organization at a shared issuer; its value comes from the token.
     #[validate(max_length(128))]
     pub required_claim: Option<String>,
+    /// The installed-app secret of the device flow's own client, when the provider gives one. It
+    /// goes to the cache server with the tenant and is kept nowhere: never flashed (`app.rs`),
+    /// never in the session.
+    pub device_client_secret: Option<String>,
+    /// The same for the loopback flow's own client.
+    pub loopback_client_secret: Option<String>,
+}
+
+/// The flows' own client ids with the secrets the owner typed now, or why they cannot go.
+fn named_clients(proof: &WizardProof, confirmation: &Confirmation) -> Result<NamedClients, &'static str> {
+    let named = |id: &Option<String>, secret: Option<&str>| -> Result<Option<NamedClient>, &'static str> {
+        let secret = secret.filter(|secret| !secret.is_empty());
+        let Some(client_id) = id else {
+            return match secret {
+                Some(_) => Err(SECRET_WITHOUT_CLIENT),
+                None => Ok(None),
+            };
+        };
+        let client_secret = match secret {
+            Some(secret) if super::rules::client_secret_refusal(secret).is_some() => return Err(SECRET_SHAPE),
+            other => other.map(ClientSecret::new),
+        };
+
+        Ok(Some(NamedClient {
+            client_id: client_id.clone(),
+            client_secret,
+        }))
+    };
+
+    Ok(NamedClients {
+        device: named(&proof.flows.device, confirmation.device_client_secret.as_deref())?,
+        loopback: named(&proof.flows.loopback, confirmation.loopback_client_secret.as_deref())?,
+    })
 }
 
 fn back(current: &Current, notice: Notice) -> laravel::Result<HttpResponse> {
@@ -73,6 +112,7 @@ fn test_again(
             proof.user_id,
             proof.issuer.clone(),
             proof.client_id.clone(),
+            proof.flows.clone(),
         ),
     );
 
@@ -115,6 +155,13 @@ pub async fn store(
             }
         },
     };
+    let clients = match named_clients(&proof, &confirmation) {
+        Ok(clients) => clients,
+        Err(message) => {
+            session.put(WIZARD_PROOF, &proof);
+            return back(&current, Notice::error(message));
+        }
+    };
     // The organization's plan's limits; without plans configured, the server's defaults.
     let limits = laravel::config()
         .section::<Billing>()
@@ -128,6 +175,7 @@ pub async fn store(
             client_id: proof.client_id.clone(),
             id_token: proof.id_token.clone(),
             required_claim: required_claim.clone(),
+            clients,
         },
     };
 
@@ -172,6 +220,8 @@ pub async fn store(
         "issuer": request.admin.issuer,
         "client_id": request.admin.client_id,
         "required_claim": request.admin.required_claim.as_ref().map(|condition| &condition.claim),
+        "device_client_id": proof.flows.device,
+        "loopback_client_id": proof.flows.loopback,
     });
     let set_limits = request.limits.as_ref().map(serde_json::to_string).transpose()?;
     record(
