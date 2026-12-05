@@ -13,7 +13,9 @@ An account belongs to a person of the hosted service: a name, an email and a way
 | `/verify-email` | The one page an account reaches until it opens the link of its verification mail, with "send a new link". |
 | `/forgot-password`, `/reset-password/{token}`, `/reset-password` | A reset link by email, and the form that sets the new password. |
 | `/account` | The account's name, its password, the providers it logs in with and its organizations. |
-| `/confirm-password` | A re-authentication for the actions that need one. |
+| `/confirm-password`, `/confirm-password/two-factor` | A re-authentication for the actions that need one, with the second factor when the account has two-factor sign-in. |
+| `/two-factor-challenge` | The second factor of a log-in, for an account with two-factor sign-in. |
+| `/account/two-factor` | Two-factor sign-in: its setup, its recovery codes, and turning it off. |
 | `/auth/{provider}/redirect`, `/auth/{provider}/callback` | Social login with Google, GitHub or Microsoft. |
 
 **Passwords** have at least 12 characters and are hashed with bcrypt (`BCRYPT_ROUNDS`). The framework has no check against breached or common passwords, and the service calls no outside one. A wrong email and a wrong password get the same answer.
@@ -28,7 +30,7 @@ An account belongs to a person of the hosted service: a name, an email and a way
 - A subject that is not bound makes a new account only when the provider marks the email verified and no account has that email. When one does, the log-in is refused with a message to log in to that account and link the provider from `/account`. An email is never enough to link an account, and an email the provider does not mark verified is trusted for nothing.
 - Linking and unlinking a provider happen on `/account`, after a re-authentication. One provider identity links to one account, and an account links one identity of each provider. The last way to log in (no password and one provider) cannot be unlinked.
 
-**Re-authentication.** `/confirm-password` takes the password, or for an account without one a fresh log-in with a provider linked to it (Google and Microsoft are asked to sign the person in again; GitHub has no such parameter). It lasts ten minutes, for that account only. The `require_recent_auth` middleware (`app/src/hosted/accounts/recent.rs`) guards the routes that need it and sends the person to `/confirm-password` otherwise.
+**Re-authentication.** `/confirm-password` takes the password, or for an account without one a fresh log-in with a provider linked to it (Google and Microsoft are asked to sign the person in again; GitHub has no such parameter). An account with two-factor sign-in then gives its code at `/confirm-password/two-factor`. It lasts ten minutes, for that account only. A confirmation without the second factor does not count for an account that has two-factor sign-in, so one made before it was turned on stops counting. The `require_recent_auth` middleware (`app/src/hosted/accounts/recent.rs`) guards the routes that need it and sends the person to `/confirm-password` otherwise; the identity provider wizard, the deletion of an organization and the console's writes check the same confirmation.
 
 **Sessions.** `SESSION_DRIVER=database` and `SESSION_ENCRYPT=true`. Sign-up and log-in give the session a new id and a new CSRF token. Log-out ends the whole browser session, every organization's cache session in it too, after asking the cache server to revoke each one. Every form is a CSRF-protected post.
 
@@ -36,7 +38,25 @@ An account belongs to a person of the hosted service: a name, an email and a way
 
 **Mail.** The verification and reset mails are the framework's, short and plain. Locally and in tests the `log` mailer writes them to the log. Production sets `MAIL_MAILER=resend` and `RESEND_API_KEY` in its environment.
 
-Not yet: two-factor authentication, and deleting an account, which belongs to the organization teardown.
+**Two-factor sign-in.** An account may turn on a second factor: a code of an authenticator app (TOTP, RFC 6238: HMAC-SHA-1, six digits, 30-second steps), with ten recovery codes (`app/src/hosted/accounts/two_factor/`). It is optional, except for an operator of the console ([below](#the-operator-console)). The framework has no two-factor support of its own; the app uses its encrypted columns, its throttles and its session.
+
+- **Where it is asked.** At every log-in of the account, with the password or through any provider, and at every re-authentication. A log-in whose first factor passed gets a new session id, which holds only the account's id and the time: no account is logged in, and the person reaches only `/two-factor-challenge`. The right code within five minutes logs the account in; later, the person logs in again.
+- **The code.** The code of the current step, or of the step before or after it, is accepted, and only when its step is later than the last one the account accepted: a code never works twice, and an older one never works after a newer one. Recovery codes are typed in the same field. A wrong code of any kind gets "The code is wrong." and nothing more.
+- **Throttles.** Each code check counts against the client's address (`ACCOUNT_ATTEMPTS_PER_MINUTE`, as the other account forms) and each wrong code against the account, from any address: 5 a minute and 20 an hour. A refusal is the 429 page, even for a right code.
+- **Setup.** `/account/two-factor` needs a recent re-authentication. "Set up" makes a new 160-bit secret and shows it as text and as a QR code of its `otpauth://` address: an SVG image the server draws (`GET /account/two-factor/qr.svg`, `Cache-Control: no-store`), with no script or style, so the page policy needs no change. The app's code turns it on. The answer shows the ten recovery codes once; reopening its address goes back to the settings. After that, no page, prop, flash, session or log shows the secret or a code.
+- **Storage.** The secret is encrypted with the app's key (`APP_KEY`, the framework's encrypted columns) in `users.two_factor_secret`. `users.two_factor_last_step` keeps the last accepted step. Recovery codes (20 base32 characters, 100 bits) are kept only as their SHA-256 in `two_factor_recovery_codes`, and each works once.
+- **Changes.** New recovery codes replace the old ones; turning it off removes the secret and the codes. Both need a re-authentication with the second factor.
+- **A lost phone.** A recovery code logs in once. Without one, the deployer resets the account; nothing is reset by email:
+
+```sh
+oxabl-cache-app account:mfa-reset ada@example.com --reason "lost phone; identity checked on a call"
+```
+
+The reset turns two-factor sign-in off; the person then logs in with the password or a provider and may set it up again. Self-hosted, the command refuses.
+
+**Account audit.** `account_audit` keeps each change of two-factor sign-in: `two_factor.enabled`, `two_factor.disabled`, `two_factor.recovery_codes_made`, `two_factor.recovery_code_used` (actor `account`) and `two_factor.reset` (actor `console`, with the reason). A row holds the account and its email, never a secret or a code. The app never changes or deletes a row.
+
+Not yet: deleting an account, which belongs to the organization teardown.
 
 ## Organizations
 
@@ -92,7 +112,7 @@ The tables are `organizations` (public id, name, `tenant_id`, `status`, `delete_
 
 An organization has no tenant on the cache server until its owner finishes the identity provider wizard at `/orgs/{org}/identity-provider` (`app/src/hosted/identity_provider/`). The wizard creates the tenant with the owner's own sign-in as proof, so a tenant never exists without its sign-in pair and its first administrator.
 
-**Who and when.** Only an owner of the organization, after a re-authentication in the last ten minutes (`/confirm-password`), and only while the organization has no tenant. An admin, billing or member gets 403 on each wizard route; someone outside the organization gets 404. Afterwards the page shows the tenant's sign-in pair and each flow's client id with its state, read from `GET /v1/auth/login-config`, and points to `/orgs/{org}/settings/sign-in`, where a tenant admin changes them.
+**Who and when.** Only an owner of the organization, after a re-authentication in the last ten minutes (`/confirm-password`, with the second factor when the owner has [two-factor sign-in](#accounts)), and only while the organization has no tenant. An admin, billing or member gets 403 on each wizard route; someone outside the organization gets 404. Afterwards the page shows the tenant's sign-in pair and each flow's client id with its state, read from `GET /v1/auth/login-config`, and points to `/orgs/{org}/settings/sign-in`, where a tenant admin changes them.
 
 | Step | What happens |
 | --- | --- |
@@ -169,7 +189,7 @@ The organization's home shows this month's stored bytes (as byte-days: the sum o
 
 ## Deleting an organization
 
-An owner deletes the organization at `/orgs/{org}/deletion`, after a re-authentication in the last ten minutes and with the organization's name typed exactly. An admin, billing or member gets 403; someone outside the organization gets 404.
+An owner deletes the organization at `/orgs/{org}/deletion`, after a re-authentication in the last ten minutes (with the second factor when the owner has two-factor sign-in) and with the organization's name typed exactly. An admin, billing or member gets 403; someone outside the organization gets 404.
 
 - **Without a tenant**, the organization goes at once with its memberships, invitations, audit rows and usage, in one transaction. The audit rows go with it, so the app keeps a `deleted_organizations` row (the public id, the tenant id and the time, no name and no person) and logs the deletion.
 - **With a tenant**, the app sends `PATCH /admin/v1/tenants/{t}` `{"status": "suspended"}`. The server stamps `suspended_at` when the tenant goes from active to suspended and returns it. In one transaction the app marks the organization `deleting`, sets `delete_after` to that `suspended_at` plus 31 days, revokes the open invitations and writes the audit row `organization.deleting`. The owner's own cache session of the organization is dropped. If the server does not suspend the tenant, nothing changes and the page says why (a 403 names `tenants:write`).
@@ -260,7 +280,7 @@ The operator console at `/console` is for the people who run the service (`app/s
 | `DELETE /console/tenants/{tenant}/overrides/{kind}` | Hosted only: clear an override of `status` or `limits`. |
 | `/console/health` | The server's health (`GET /admin/v1/health`): the metadata store, the object store, and whether this server leads the garbage collection. In the hosted service, the Stripe panel. |
 
-**Who may use it.** In the hosted service, an account with the operator role and a verified email; a guest goes to `/log-in`, and any other account gets 403. Every write (status, limits, an override) also needs a re-authentication in the last ten minutes, as the identity provider wizard does: without one the app sends the person to `/confirm-password` and back to the tenant's page, and sends nothing to the server. Self-hosted, a write needs a cache session signed in in the last ten minutes, the same window: an older session sends nothing, and the person goes to the operator tenant's sign-in (`/sign-in?tenant=<OPERATOR_TENANT>`) and, after it, to the tenant's page; see also [operations.md](operations.md#the-operator-console). Reads need no fresh sign-in. Both modes throttle the console to 120 requests a minute from one address.
+**Who may use it.** In the hosted service, an account with the operator role, a verified email and [two-factor sign-in](#accounts) on; a guest goes to `/log-in`, and any other account gets 403. An operator without two-factor sign-in gets 403 with "Set up two-factor sign-in first" and a link to `/account/two-factor`. Every write (status, limits, an override) also needs a re-authentication in the last ten minutes, with the second factor, as the identity provider wizard does: without one the app sends the person to `/confirm-password` and back to the tenant's page, and sends nothing to the server. Self-hosted, a write needs a cache session signed in in the last ten minutes, the same window: an older session sends nothing, and the person goes to the operator tenant's sign-in (`/sign-in?tenant=<OPERATOR_TENANT>`) and, after it, to the tenant's page; see also [operations.md](operations.md#the-operator-console). Reads need no fresh sign-in. Both modes throttle the console to 120 requests a minute from one address.
 
 **The operator role.** Only the deployer's console commands grant and revoke it; no page does. Each change is written to the console audit:
 
@@ -270,7 +290,7 @@ oxabl-cache-app operator:revoke ada@example.com [--reason "left the team"]
 oxabl-cache-app operator:list
 ```
 
-`operator:grant` refuses an account whose email is not verified, and an email no account has. Self-hosted, all three refuse: there the console's operators are the operator tenant's administrators on the cache server.
+`operator:grant` refuses an account whose email is not verified, and an email no account has. It warns when the account has no two-factor sign-in, and `operator:list` marks such an operator: the console refuses it until it turns it on. Self-hosted, all three refuse: there the console's operators are the operator tenant's administrators on the cache server.
 
 **Scopes.** The console uses `OXABL_OPERATOR_TOKEN` with `tenants:read` (the list and one tenant), `tenants:write` (suspend, resume, limits), `usage` (this month's usage) and `health` (the health page). A call the token's scopes do not allow is refused by the server with 403, and the page says which scope is missing in place of that panel, never the token. Without `CACHE_SERVER_URL` or the token, each panel says the console has no server to call.
 
