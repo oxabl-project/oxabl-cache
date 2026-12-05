@@ -151,6 +151,7 @@ fn clients(idp: &Idp, key: &Arc<SigningKey>, command: &Value) -> Value {
             "groups": ["/oxabl-readers", "/oxabl-admins"],
         }),
         pairwise: false,
+        project: None,
     };
     idp.clients(CLIENTS_ISSUER_PATH, person, registered);
     json!({"ok": true})
