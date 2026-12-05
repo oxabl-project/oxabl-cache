@@ -371,11 +371,6 @@ function OtherSettings({ registration }: { registration: Registration }) {
 function ZitadelSettings({ registration }: { registration: Registration }) {
     return (
         <div className="flex flex-col gap-3" data-provider="zitadel">
-            <p className="notice error" role="alert" data-state="zitadel-audience">
-                Not usable yet: Zitadel puts every application's client id of the project in the ID token's audience,
-                and the cache server accepts one audience. The test sign-in fails until the server accepts an audience
-                list.
-            </p>
             <p>
                 In your project, create one application of type Native. Its client ID is the one you enter below. It
                 serves the browser sign-in, <code>oxabl-cache login</code> and <code>oxabl-cache join</code>:
