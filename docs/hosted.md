@@ -292,6 +292,6 @@ With billing configured, the health page reads Stripe and says what it finds. It
 
 - `GET /v1/webhook_endpoints`: an endpoint must point at `<APP_URL>/hooks/stripe`, be enabled, send events in the API version the app pins (`2026-06-24.dahlia`), and enable the six events the app handles (or `*`). The panel names each missing event, and the addresses of the endpoints when none is the app's.
 - The account's default API version: the `Stripe-Version` Stripe answers to a request that names none (one `GET /v1/webhook_endpoints?limit=1`, the only call without the pinned version). An endpoint made without an `api_version` sends events in it.
-- `GET /v1/billing_portal/configurations?is_default=true`: the customer portal must allow plan changes, and offer each paid plan's price.
+- `GET /v1/billing_portal/configurations?is_default=true&expand[]=data.features.subscription_update.products`: the customer portal must allow plan changes, and offer each paid plan's price. Stripe leaves the portal's products out of the answer unless the request expands them; when they are still missing, the price finding is unknown, not a problem.
 
 Each finding is OK, a problem, or unknown. A restricted key that may not read something leaves that finding unknown and names the permission to give it ("Webhook Endpoints: Read", "Customer portal: Read"); the page still works. Without billing configured the panel says so and calls nothing.

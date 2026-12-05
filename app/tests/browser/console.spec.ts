@@ -103,6 +103,9 @@ policyTest(
             'Problem: The endpoint does not enable invoice.payment_failed.',
         );
         await expect(checks.locator('[data-check=portal][data-state=ok]')).toBeVisible();
+        await expect(checks.locator('[data-check=portal_prices]')).toHaveText(
+            "OK: The portal offers every paid plan's price.",
+        );
         await expect(checks.getByRole('cell', { name: 'we_browserEndpoint' })).toBeVisible();
         const calls = stripe.calls.slice(before);
         expect(calls.length).toBeGreaterThan(0);

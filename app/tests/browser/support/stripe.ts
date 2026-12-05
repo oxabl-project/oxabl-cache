@@ -29,6 +29,7 @@ export interface StripeCall {
 
 /** The account's default API version, which Stripe names in `Stripe-Version` when a request names none. */
 export const DEFAULT_API_VERSION = '2026-06-24.dahlia';
+const PORTAL_PRODUCTS_EXPANSION = 'data.features.subscription_update.products';
 
 /** The deployment's plans in the browser tests. */
 export const PLANS = JSON.stringify([
@@ -120,7 +121,10 @@ export async function startStripe(): Promise<FakeStripe> {
                             features: {
                                 subscription_update: {
                                     enabled: true,
-                                    products: [{ product: 'prod_browserTeam', prices: ['price_browserTeam'] }],
+                                    // Stripe leaves the products out unless the request expands them.
+                                    ...(url.searchParams.getAll('expand[]').includes(PORTAL_PRODUCTS_EXPANSION)
+                                        ? { products: [{ product: 'prod_browserTeam', prices: ['price_browserTeam'] }] }
+                                        : {}),
                                 },
                             },
                         },

@@ -22,6 +22,8 @@ use crate::models::Organization;
 /// events in the same version: the shapes `super::events` reads are this version's.
 pub const API_VERSION: &str = "2026-06-24.dahlia";
 
+/// Without it Stripe leaves `products` out of a portal configuration.
+pub const PORTAL_PRODUCTS_EXPANSION: &str = "data.features.subscription_update.products";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -93,11 +95,11 @@ pub struct WebhookEndpoint {
 }
 
 /// The customer portal's default configuration: whether it allows plan changes, and the prices
-/// it offers for them.
+/// it offers for them. `prices` is `None` when Stripe left the portal's products out of the answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortalConfiguration {
     pub plan_changes: bool,
-    pub prices: Vec<String>,
+    pub prices: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -299,12 +301,15 @@ impl Stripe {
         Ok(version)
     }
 
-    /// The customer portal's default configuration
+    /// The customer portal's default configuration, with its products expanded: Stripe leaves them
+    /// out of the answer otherwise
     /// (`GET /v1/billing_portal/configurations?is_default=true`); `None` when the account has none.
     pub async fn portal_configuration(&self) -> Result<Option<PortalConfiguration>, StripeError> {
-        let request = self
-            .request(Method::GET, "/v1/billing_portal/configurations")
-            .query([("is_default", "true"), ("limit", "1")]);
+        let request = self.request(Method::GET, "/v1/billing_portal/configurations").query([
+            ("is_default", "true"),
+            ("limit", "1"),
+            ("expand[]", PORTAL_PRODUCTS_EXPANSION),
+        ]);
         let body = answer(request.send().await)?;
         let list: List<PortalWire> = serde_json::from_slice(&body).map_err(|_| StripeError::Malformed)?;
 
@@ -314,10 +319,7 @@ impl Stripe {
                 plan_changes: update.enabled,
                 prices: update
                     .products
-                    .unwrap_or_default()
-                    .into_iter()
-                    .flat_map(|product| product.prices)
-                    .collect(),
+                    .map(|products| products.into_iter().flat_map(|product| product.prices).collect()),
             }
         }))
     }
