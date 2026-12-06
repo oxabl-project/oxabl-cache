@@ -1,7 +1,7 @@
 # The cache server's configuration on Laravel Cloud (docs/hosting/deploy-cloud.md). It holds no
 # secret and no address of one deployment: each secret comes from the environment variable its
 # `*_env` key names, and the addresses come from OXABL_CACHED_* overrides set in the environment.
-# Start command: oxabl-cache-server --config deploy/cloud/server.toml serve
+# Start command: sh deploy/cloud/server.sh serve (it sets OXABL_DB_URL, see [metadata])
 #
 # Set in the Cloud environment:
 #   OXABL_CACHED_SERVER_PUBLIC_URL  https://<the server's custom domain>
@@ -10,7 +10,7 @@
 #   OXABL_CACHED_STORE_BUCKET       ${AWS_BUCKET}
 #   CLAIM_HASH_KEY, CACHE_EVENTS_SECRET, OXABL_METRICS_TOKEN (secrets)
 # Injected by Cloud: PORT, DATABASE_URL, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
-# Check it with the same variables: oxabl-cache-server --config deploy/cloud/server.toml check-config
+# Check it with the same variables: sh deploy/cloud/server.sh check-config
 
 [server]
 # No listen: the server binds [::]:$PORT, which Cloud's IPv6 startup probe reaches.
@@ -23,8 +23,10 @@ metrics_token_env = "OXABL_METRICS_TOKEN"
 terminated_upstream = true
 
 [metadata]
-# Cloud's Serverless Postgres: the direct string (no -pooler host, no parameters).
-url_env = "DATABASE_URL"
+# Cloud's Serverless Postgres: the direct string (no -pooler host, no parameters). Not
+# DATABASE_URL itself: inside Cloud its host name does not match the database's certificate.
+# server.sh rewrites the host to Neon's own name and exports the result as OXABL_DB_URL.
+url_env = "OXABL_DB_URL"
 
 [store]
 kind = "s3"

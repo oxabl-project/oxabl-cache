@@ -261,6 +261,10 @@ environment variables and has no secret files (Laravel Cloud) names each secret 
   prints one. `key_env` holds the PEM text of the TLS key.
 - `init` creates only the key files it names; a key from the environment is left to
   the operator.
+- On Laravel Cloud, `[metadata] url_env` names `OXABL_DB_URL`, not the injected `DATABASE_URL`:
+  inside Cloud the host of `DATABASE_URL` does not match the database's certificate, and
+  `deploy/cloud/server.sh` rewrites it before the server starts (hosting/deploy-cloud.md,
+  "The database host name"). Run the server's commands through that script there.
 - The permission warning below applies to files only. A value from the environment is
   readable in `/proc/<pid>/environ` by the process's user and root (security.md).
 - The server's values from the environment never print: their `Debug` form is
