@@ -23,4 +23,5 @@ webpki-root-certs.workspace = true
 
 [dev-dependencies]
 oxabl-cache-e2e.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

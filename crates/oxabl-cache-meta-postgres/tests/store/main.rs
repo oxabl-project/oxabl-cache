@@ -5,3 +5,4 @@ mod leader;
 mod migrations;
 mod scopes;
 mod support;
+mod tls;
