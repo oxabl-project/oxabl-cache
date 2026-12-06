@@ -2585,6 +2585,7 @@ dependencies = [
  "bytes",
  "oxabl-cache-core",
  "oxabl-cache-e2e",
+ "rcgen",
  "rustls",
  "tokio",
  "tokio-postgres",
