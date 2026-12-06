@@ -56,7 +56,7 @@ async fn a_verified_account_makes_an_organization_and_is_its_owner(app: Applicat
 async fn an_organization_needs_a_name(app: Application) {
     let ada = account("ada@example.test").await;
 
-    for name in ["", "   ", &"x".repeat(101)] {
+    for name in ["", "   "] {
         app.post("/orgs")
             .acting_as(&ada)
             .from("/orgs/create")
@@ -65,6 +65,85 @@ async fn an_organization_needs_a_name(app: Application) {
             .assert_redirect_back_with_errors(&["name"]);
     }
     app.assert_database_empty("organizations").await;
+}
+
+const LONGEST: &str = "a234567890123456789012345678901234567890123456789012345678901234";
+
+/// The cache server's tests run the same table on the name of a tenant.
+#[laravel::test(app = hosted)]
+async fn an_organization_name_is_letters_digits_and_a_little_punctuation(app: Application) {
+    let ada = account("ada@example.test").await;
+    let too_long = format!("{LONGEST}x");
+    let refused = [
+        too_long.as_str(),
+        "Acme  Inc",
+        ".acme",
+        "-acme",
+        "_acme",
+        "&acme",
+        "'acme",
+        "Acme\tInc",
+        "Acme\nInc",
+        "Ac\u{0}me",
+        "Acme\u{7f}x",
+        "Müller GmbH",
+        "Acme\u{a0}Inc",
+        "Acme (Canada)",
+        "acme/ci",
+        "acme\\ci",
+        "<b>",
+        "a;b",
+        "a:b",
+    ];
+    assert_eq!(LONGEST.len(), 64);
+    for name in refused {
+        let refusal = app
+            .post("/orgs")
+            .acting_as(&ada)
+            .from("/orgs/create")
+            .form([("name", name)])
+            .await;
+        refusal.assert_redirect_back_with_errors(&["name"]);
+        let message = refusal
+            .session("errors.default.name.0")
+            .and_then(|value| value.as_str());
+        assert_eq!(message, Some(Organization::NAME_RULE), "{name:?}");
+    }
+    app.assert_database_empty("organizations").await;
+
+    let accepted = [
+        "Acme",
+        "Acme Inc.",
+        "Smith & Sons, Ltd.",
+        "O'Brien-Lee",
+        "acme_ci",
+        "o_11yhcqdfck9s9s89m0jkjq4bc9",
+        "7",
+        LONGEST,
+    ];
+    for name in accepted {
+        let made = app.post("/orgs").acting_as(&ada).form([("name", name)]).await;
+        let organization = Organization::first_where(Organization::name.eq(name))
+            .await
+            .expect("a query")
+            .unwrap_or_else(|| panic!("{name:?} is refused"));
+        made.assert_redirect_to(organization.path());
+    }
+}
+
+#[laravel::test(app = hosted)]
+async fn an_organization_with_a_name_the_rule_refuses_keeps_it(app: Application) {
+    let ada = account("ada@example.test").await;
+    let old = organization(&ada, "Müller (Zürich) / old").await;
+
+    app.get(old.path())
+        .acting_as(&ada)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Organization")
+        .equals("organization.name", "Müller (Zürich) / old");
+    app.get("/orgs").acting_as(&ada).await.assert_redirect_to(old.path());
 }
 
 #[laravel::test(app = hosted)]
