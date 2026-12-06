@@ -40,6 +40,7 @@ mod shutdown_upload;
 mod store_root;
 mod support;
 mod teardown;
+mod tenant_names;
 mod tls_listener;
 
 use support::backend::Backend;

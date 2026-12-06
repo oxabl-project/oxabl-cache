@@ -15,4 +15,5 @@ mod roster;
 mod segment_rules;
 mod support;
 mod sweep;
+mod tenant_names;
 mod usage_ledger;

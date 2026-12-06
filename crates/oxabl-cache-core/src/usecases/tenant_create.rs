@@ -1,7 +1,7 @@
 //! Creating and suspending tenants.
 
 use crate::domain::event::{EventData, EventKind};
-use crate::domain::tenant::{Tenant, TenantStatus};
+use crate::domain::tenant::{Tenant, TenantStatus, check_name};
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
 use crate::ids::TenantId;
@@ -30,12 +30,11 @@ where
     A: PackAssembler,
     C: Clock,
 {
-    /// Creates a tenant (an operator action). A name is unique: a second tenant of
-    /// that name is `Conflict(Exists)`.
+    /// Creates a tenant (an operator action). A name is unique ignoring ASCII case: a
+    /// second tenant of that name is `Conflict(Exists)`. A name the rule refuses is a
+    /// bad request.
     pub async fn create_tenant(&self, spec: TenantSpec) -> Result<TenantId> {
-        if spec.name.is_empty() {
-            return Err(Error::bad_request("a tenant needs a name"));
-        }
+        check_name(&spec.name).map_err(Error::bad_request)?;
         let tenant = Tenant {
             id: TenantId::random(),
             name: spec.name,

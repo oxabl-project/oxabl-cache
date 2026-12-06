@@ -37,6 +37,23 @@ policyTest(
     },
 );
 
+policyTest(
+    'a name the rule refuses is a field error that states the rule, and nothing is made',
+    async ({ page, hostedApp: app }) => {
+        await verifiedAccount(page, app);
+        await page.goto(`${app.origin}/orgs/create`);
+        await page.getByLabel('Name').fill('Acme/ci');
+        await page.getByRole('button', { name: 'Create the organization' }).click();
+
+        await expect(page).toHaveURL(`${app.origin}/orgs/create`);
+        await expect(page.getByText('Use 1 to 64 characters: ASCII letters, digits, spaces')).toBeVisible();
+        await page.goto(`${app.origin}/orgs`);
+        await expect(page.getByText('You are in no organization yet.')).toBeVisible();
+
+        await newOrganization(page, app, "O'Brien & Sons, Ltd.");
+    },
+);
+
 policyTest('an invitation opened by another account names only its email', async ({ page, hostedApp: app }) => {
     await verifiedAccount(page, app);
     const id = await newOrganization(page, app, 'Quiet Works');

@@ -3,7 +3,7 @@
 
 use crate::config::AdminRule;
 use crate::domain::oidc::{Issuer, IssuerShape, SignIn, default_audience};
-use crate::domain::tenant::{Tenant, TenantStatus};
+use crate::domain::tenant::{Tenant, TenantStatus, check_name};
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::ids::TenantId;
@@ -23,7 +23,8 @@ where
 {
     /// In single-tenant mode, creates the tenant when it does not exist, registers the
     /// administrators' issuer and makes it the sign-in issuer when none is set, and
-    /// remembers the tenant. Running it again changes nothing. `None` in multi-tenant
+    /// remembers the tenant. Running it again changes nothing. The name rule applies only
+    /// when the tenant is created: a stored name is never checked. `None` in multi-tenant
     /// mode.
     pub async fn ensure_single_tenant(&self) -> Result<Option<TenantId>> {
         let Some(single) = self.config.single_tenant.clone() else {
@@ -43,6 +44,12 @@ where
                 let id = match existing {
                     Some(tenant) => tenant.id,
                     None => {
+                        check_name(&single.name).map_err(Error::bad_request)?;
+                        if tx.tenant_name_taken(&single.name)? {
+                            return Err(Error::bad_request(
+                                "another tenant already has this name in other letter case",
+                            ));
+                        }
                         let tenant = Tenant {
                             id: TenantId::random(),
                             name: single.name.clone(),

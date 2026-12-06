@@ -141,7 +141,7 @@ secret_file = "/etc/oxabl-cache/notify.secret"  # or secret_env; at least 32 cha
 
 [tenancy]                                     # optional; default mode = "multi"
 mode = "single"                               # one tenant; nobody types its id
-name = "default"                              # the tenant's name
+name = "default"                              # the tenant's name (protocol.md, "Tenant names")
 admin_issuer = "https://sso.example.com/realms/dev"  # also the sign-in issuer
 admin_claim = "groups"                        # default
 admin_value = "/oxabl-admins"                 # members administer the tenant
@@ -188,7 +188,7 @@ it, creating a workload policy or an access policy, or naming a `required_claim`
 501 `not_configured`, while the OIDC exchange still opens human sessions. An issuer that
 holds a required claim accepts no token while the key is missing.
 
-`[tenancy] mode = "single"` is for a self-hosted installation with one tenant. `init` and every start create the tenant named `name` when it does not exist, and, with `admin_issuer` and `admin_value`, register that issuer for the tenant and make it the sign-in issuer when none is set, with the tenant's default audience `oxabl-cache:<tenant id>` as its client id; running them again changes nothing. An IdP that generates its own client ids (Entra ID, Okta, Auth0) needs the tenant's client id set afterwards with `PUT /v1/tenant/sign-in` (protocol.md), which takes a fresh ID token for it. The Entra ID `common` and `organizations` issuers are refused as `admin_issuer`, as everywhere: name the issuer of your Entra tenant, `https://login.microsoftonline.com/<tenant id>/v2.0`. The sign-in and `GET /v1/auth/login-config` then need no tenant id. A person whose token from `admin_issuer` carries `admin_value` in `admin_claim` (a scalar claim, or a member of an array claim such as `groups`) is registered at first sign-in and gets `tenant:admin` for that sign-in; out of the group, the next sign-in gets no administration. No tenant admin token is minted. `name` and `admin_*` are refused in multi-tenant mode, and `admin_issuer` and `admin_value` go together.
+`[tenancy] mode = "single"` is for a self-hosted installation with one tenant. `init` and every start create the tenant named `name` when it does not exist (a `name` the [tenant name rule](protocol.md#tenant-names) refuses stops `init` or the start, only when it would create the tenant: a stored tenant of that name is used as it is), and, with `admin_issuer` and `admin_value`, register that issuer for the tenant and make it the sign-in issuer when none is set, with the tenant's default audience `oxabl-cache:<tenant id>` as its client id; running them again changes nothing. An IdP that generates its own client ids (Entra ID, Okta, Auth0) needs the tenant's client id set afterwards with `PUT /v1/tenant/sign-in` (protocol.md), which takes a fresh ID token for it. The Entra ID `common` and `organizations` issuers are refused as `admin_issuer`, as everywhere: name the issuer of your Entra tenant, `https://login.microsoftonline.com/<tenant id>/v2.0`. The sign-in and `GET /v1/auth/login-config` then need no tenant id. A person whose token from `admin_issuer` carries `admin_value` in `admin_claim` (a scalar claim, or a member of an array claim such as `groups`) is registered at first sign-in and gets `tenant:admin` for that sign-in; out of the group, the next sign-in gets no administration. No tenant admin token is minted. `name` and `admin_*` are refused in multi-tenant mode, and `admin_issuer` and `admin_value` go together.
 
 The server serves no web pages and has no `[dashboard]` section: a config that has one fails to load. The dashboard is the separate app in `app/` (see [dashboard.md](dashboard.md) and `app/README.md`), which calls this server like any other client. A headless install needs nothing in place of the section. To add the app, run it next to the server and point it at the server (`CACHE_SERVER_URL`, `CACHE_SERVER_PUBLIC_URL`); the server's configuration and metadata do not change. The redirect address of the sign-in client becomes `<app>/sign-in/callback`.
 
@@ -724,6 +724,7 @@ Settings and conventions:
 - `--ca-file` adds a CA to the system roots. `--json` gives machine-readable
   output.
 - `<t>` is a tenant id or name, resolved through `GET /admin/v1/tenants`.
+- `tenant create <name>` sends the name as it is. The server checks it against the [tenant name rule](protocol.md#tenant-names): a refused name is exit 1 with `bad_request` and the rule, and a name that differs from a tenant's only in ASCII case is exit 1 with `conflict`.
 - Sizes take binary units only (`20GiB`), or `none` to clear a limit.
 - `tenant quota` re-sends the current value of every flag left out.
 - `token create` accepts only `--scopes tenant:admin`.

@@ -140,10 +140,11 @@ impl TeardownTx for SqliteTx<'_> {
         Ok(changed == 1)
     }
 
+    // SQLite's lower() folds ASCII letters only.
     fn tenant_name_taken(&self, name: &str) -> Result<bool> {
         self.conn
             .query_row(
-                "SELECT EXISTS (SELECT 1 FROM tenants WHERE name = ?1)",
+                "SELECT EXISTS (SELECT 1 FROM tenants WHERE lower(name) = lower(?1))",
                 [name],
                 |row| row.get(0),
             )
