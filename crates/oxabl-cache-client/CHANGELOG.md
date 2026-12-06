@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-client-v0.4.0...oxabl-cache-client-v0.5.0) (2026-12-06)
+
+
+### Features
+
+* **client:** send a descriptive User-Agent on every request ([cca899c](https://github.com/oxabl-project/oxabl-cache/commit/cca899c142ee0566fd7ec9e83c60b7a30e63b6ba))
+* prepare the Laravel Cloud deploy and send a User-Agent from the client ([a68109c](https://github.com/oxabl-project/oxabl-cache/commit/a68109c8e00dd870dc3df15ad1bff7ff882bc498))
+
 ## [0.4.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-client-v0.3.0...oxabl-cache-client-v0.4.0) (2026-12-05)
 
 
