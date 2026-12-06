@@ -5,6 +5,9 @@ use oxabl_cache_core::ids::{CacheId, TenantId};
 use oxabl_cache_core::ports::metadata::TeardownTx;
 use oxabl_cache_core::{Error, Result};
 
+const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
+
 /// Tables holding rows of one cache, in foreign-key order.
 const CACHE_ROWS: &[&str] = &[
     "telemetry",
@@ -126,9 +129,13 @@ impl TeardownTx for PgTx<'_> {
         Ok(changed == 1)
     }
 
+    // translate() folds ASCII letters only; lower() would follow the database locale.
     fn tenant_name_taken(&self, name: &str) -> Result<bool> {
         self.query_one(
-            "SELECT EXISTS (SELECT 1 FROM tenants WHERE name = $1)",
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM tenants
+             WHERE translate(name, '{UPPER}', '{LOWER}') = translate($1, '{UPPER}', '{LOWER}'))"
+            ),
             args![name],
         )?
         .flag(0)

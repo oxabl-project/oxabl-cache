@@ -292,3 +292,25 @@ fn deleting_a_tenant_ends_its_access_at_once_and_frees_its_name_after_the_teardo
     assert_ne!(reborn["id"], json!(doomed.id), "a new tenant took the name");
     assert_eq!(kept.fetch_cache_info(&server).status(), 200);
 }
+
+#[test]
+fn a_tenant_name_the_server_refuses_is_a_refusal_that_states_the_rule() {
+    let server = Server::start("op-tenant-names", false);
+    for name in ["acme/ci", "Müller GmbH", " Acme", "Acme  Inc", ".acme"] {
+        let refused = run(&server, &["tenant", "create", name]);
+        assert_eq!(refused.code(), 1, "{name:?}: {}", refused.stderr());
+        assert!(
+            refused.stderr().contains("bad_request")
+                && refused.stderr().contains("1 to 64 characters"),
+            "{name:?}: {}",
+            refused.stderr()
+        );
+    }
+    let none = run(&server, &["--json", "tenant", "list"]).json();
+    assert_eq!(none["tenants"].as_array().expect("tenants").len(), 0);
+
+    assert_eq!(run(&server, &["tenant", "create", "Acme Inc."]).code(), 0);
+    let case = run(&server, &["tenant", "create", "ACME INC."]);
+    assert_eq!(case.code(), 1, "a name that differs in case is taken");
+    assert!(case.stderr().contains("conflict"), "{}", case.stderr());
+}

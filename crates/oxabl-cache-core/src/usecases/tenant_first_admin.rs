@@ -2,7 +2,7 @@
 
 use crate::domain::admin_invite::{AdminBound, AdminVia};
 use crate::domain::oidc::{Issuer, SignIn};
-use crate::domain::tenant::{Tenant, TenantStatus};
+use crate::domain::tenant::{Tenant, TenantStatus, check_name};
 use crate::engine::Engine;
 use crate::error::{Conflict, Error, Result};
 use crate::ids::{CredentialId, PrincipalId, TenantId};
@@ -40,9 +40,7 @@ where
         spec: TenantSpec,
         admin: AdminProof,
     ) -> Result<(Tenant, Option<PrincipalId>)> {
-        if spec.name.is_empty() {
-            return Err(Error::bad_request("a tenant needs a name"));
-        }
+        check_name(&spec.name).map_err(Error::bad_request)?;
         let id = TenantId::random();
         check_issuer_url(&admin.issuer)?;
         check_client_id(&id, &admin.client_id)?;
