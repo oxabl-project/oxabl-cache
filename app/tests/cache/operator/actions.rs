@@ -209,7 +209,9 @@ async fn one_tenant_shows_its_hold_its_usage_and_no_billing_without_an_organizat
         .equals("tenant.value.deletable_at", suspended_at + 30 * 86_400)
         .equals("usage.status", "ready")
         .equals("billing", Value::Null)
-        .equals("actions", serde_json::json!([]));
+        .equals("actions.rows", serde_json::json!([]))
+        .equals("actions.older", Value::Null)
+        .equals("actions.newest", true);
     app.get("/console/tenants/not-a-tenant")
         .acting_as(&user)
         .await
@@ -292,8 +294,8 @@ async fn a_suspension_and_a_resume_call_the_server_and_are_audited_with_the_reas
     let shown = app.get(&page).acting_as(&user).await;
     shown
         .assert_inertia()
-        .equals("actions.0.action", "tenant.resumed")
-        .equals("actions.1.reason", "abuse report 42");
+        .equals("actions.rows.0.action", "tenant.resumed")
+        .equals("actions.rows.1.reason", "abuse report 42");
     assert_no_secret("the tenant's page", &shown.text());
     assert_no_secret("the log", &logs.text());
 }

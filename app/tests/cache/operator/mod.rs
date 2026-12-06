@@ -6,6 +6,7 @@ mod access;
 mod actions;
 mod commands;
 mod overrides;
+mod paging;
 mod stripe;
 
 use app::models::{ConsoleAuditEntry, User};
