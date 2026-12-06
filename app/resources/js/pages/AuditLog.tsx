@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import { AccountNotices } from '../parts/AccountForm';
 import { formatTimestamp } from '../parts/format';
 import OrganizationNav from '../parts/OrganizationNav';
@@ -15,7 +16,10 @@ interface Entry {
 interface Props {
     organization: { id: string; name: string };
     entries: Entry[];
-    entries_max: number;
+    /** The cursor of the page older than this one; `null` on the oldest page. */
+    older: string | null;
+    /** `true` on the newest page, the default address. */
+    newest: boolean;
 }
 
 const ACTIONS: Readonly<Record<string, string>> = {
@@ -54,17 +58,19 @@ function detailsText(details: Record<string, unknown>): string {
     return parts.join(', ');
 }
 
-/** What was done in the organization, newest first. */
-export default function AuditLog({ organization, entries, entries_max }: Props) {
+/** What was done in the organization, newest first, one page at a time. */
+export default function AuditLog({ organization, entries, older, newest }: Props) {
+    const address = `/orgs/${organization.id}/audit-log`;
+
     return (
         <div className="flex max-w-5xl flex-col gap-8">
             <OrganizationNav id={organization.id} name={organization.name} manager />
             <h1>Audit log</h1>
             <AccountNotices />
-            <p className="notice">The last {entries_max} actions at most, newest first.</p>
+            <p className="notice">Every action, newest first, 50 to a page.</p>
             {entries.length === 0 ? (
                 <p className="notice" data-state="no-entry">
-                    Nothing is logged yet.
+                    {newest ? 'Nothing is logged yet.' : 'There is nothing older.'}
                 </p>
             ) : (
                 <div className="overflow-x-auto">
@@ -94,6 +100,12 @@ export default function AuditLog({ organization, entries, entries_max }: Props) 
                         </tbody>
                     </table>
                 </div>
+            )}
+            {(!newest || older !== null) && (
+                <nav aria-label="Pages" className="font-chrome text-chrome flex gap-4 uppercase">
+                    {older !== null && <Link href={`${address}?before=${older}`}>Older</Link>}
+                    {!newest && <Link href={address}>Newest</Link>}
+                </nav>
             )}
         </div>
     );

@@ -3,6 +3,7 @@
 //! of it exists.
 
 mod audit;
+mod audit_paging;
 mod invitations;
 mod modes;
 mod organizations;
