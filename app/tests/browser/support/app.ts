@@ -11,6 +11,8 @@ const START_TIMEOUT_MS = 20_000;
 
 export interface RunningApp {
     readonly origin: string;
+    /** The app's SQLite database file, for a test that needs rows the pages cannot make quickly. */
+    readonly database: string;
     /** What the app wrote to its log so far; the log mailer writes each mail there. */
     readonly log: () => string;
     /**
@@ -64,6 +66,7 @@ export async function startApp(cacheServer: string, options: AppOptions = {}): P
     const dir = mkdtempSync(path.join(tmpdir(), 'oxabl-app-'));
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
+    const database = path.join(dir, 'app.sqlite');
     const env = {
         ...process.env,
         APP_KEY: `base64:${randomBytes(32).toString('base64')}`,
@@ -71,7 +74,7 @@ export async function startApp(cacheServer: string, options: AppOptions = {}): P
         APP_DEBUG: 'false',
         APP_URL: origin,
         DB_CONNECTION: 'sqlite',
-        DATABASE_URL: `sqlite://${path.join(dir, 'app.sqlite')}?mode=rwc`,
+        DATABASE_URL: `sqlite://${database}?mode=rwc`,
         SESSION_DRIVER: 'database',
         SESSION_ENCRYPT: 'true',
         CACHE_SERVER_URL: cacheServer,
@@ -112,6 +115,7 @@ export async function startApp(cacheServer: string, options: AppOptions = {}): P
 
     return {
         origin,
+        database,
         log: () => logged.join(''),
         command: (args, extra = {}) =>
             execFileSync(path.join(DEBUG, 'oxabl-cache-app'), [...args], { ...run, env: { ...env, ...extra } }),

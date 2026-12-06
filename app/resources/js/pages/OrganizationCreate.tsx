@@ -15,7 +15,7 @@ export default function OrganizationCreate() {
                             name="name"
                             label="Name"
                             autoComplete="organization"
-                            description="Up to 100 characters. Members and invited people see it."
+                            description="Up to 64 characters: letters, digits, spaces and . , - _ & '. Members and invited people see it."
                             error={errors['name']}
                         />
                         <SubmitButton busy={processing}>Create the organization</SubmitButton>

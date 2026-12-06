@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 const PUBLIC_ID_PREFIX: &str = "o_";
 const PUBLIC_ID_BODY_CHARS: usize = 26;
 const CROCKFORD: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+const NAME_MAX: usize = 64;
 
 /// An organization of the hosted service. It will own one tenant of the cache server: `tenant_id`
 /// stays `None` until the tenant is provisioned, and `public_id` becomes the tenant's name.
@@ -78,6 +79,10 @@ pub struct DeletedOrganization {
 }
 
 impl Organization {
+    /// The rule for the name of a new organization, as the form shows it.
+    pub const NAME_RULE: &str = "Use 1 to 64 characters: ASCII letters, digits, spaces and . , - _ & '. Start with a \
+letter or a digit. Do not end with a space or put two spaces in a row.";
+
     /// A new random public id. The server needs a tenant name that is not empty and is unique;
     /// 122 random bits make a clash unlikely, and the unique index refuses one.
     pub fn new_public_id() -> String {
@@ -99,6 +104,21 @@ impl Organization {
         text.strip_prefix(PUBLIC_ID_PREFIX).is_some_and(|body| {
             body.len() == PUBLIC_ID_BODY_CHARS && body.bytes().all(|byte| CROCKFORD.contains(&byte))
         })
+    }
+
+    /// Checks the name of an organization that is about to be made. Existing organizations keep
+    /// their names. The cache server's rule for a tenant name is the same, so the two copies must
+    /// agree on one table of examples.
+    pub fn check_name(name: &str) -> Result<(), &'static str> {
+        let bytes = name.as_bytes();
+        let allowed = |byte: &u8| byte.is_ascii_alphanumeric() || b" .,-_&'".contains(byte);
+        let valid = !bytes.is_empty()
+            && bytes.len() <= NAME_MAX
+            && bytes.iter().all(allowed)
+            && bytes[0].is_ascii_alphanumeric()
+            && !name.ends_with(' ')
+            && !name.contains("  ");
+        if valid { Ok(()) } else { Err(Self::NAME_RULE) }
     }
 
     /// The organization's pages: `/orgs/{public_id}`.

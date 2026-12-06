@@ -66,6 +66,8 @@ mod store_root;
 mod support;
 #[path = "../single_node/teardown.rs"]
 mod teardown;
+#[path = "../single_node/tenant_names.rs"]
+mod tenant_names;
 #[path = "../single_node/tls_listener.rs"]
 mod tls_listener;
 

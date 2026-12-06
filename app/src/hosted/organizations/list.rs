@@ -53,7 +53,7 @@ pub async fn create() -> Page {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NewOrganization {
-    #[validate(required, max_length(100))]
+    #[validate(required)]
     name: String,
 }
 
@@ -63,8 +63,8 @@ pub async fn store(
     Valid(form): Valid<NewOrganization>,
 ) -> laravel::Result<Response> {
     let name = form.name.trim();
-    if name.is_empty() {
-        invalid!(name => "The name is required.");
+    if let Err(rule) = Organization::check_name(name) {
+        invalid!(name => rule);
     }
     let organization = db::transaction(async |_| {
         let organization = create!(Organization {

@@ -141,7 +141,7 @@ secret_file = "/etc/oxabl-cache/notify.secret"  # or secret_env; at least 32 cha
 
 [tenancy]                                     # optional; default mode = "multi"
 mode = "single"                               # one tenant; nobody types its id
-name = "default"                              # the tenant's name
+name = "default"                              # the tenant's name (protocol.md, "Tenant names")
 admin_issuer = "https://sso.example.com/realms/dev"  # also the sign-in issuer
 admin_claim = "groups"                        # default
 admin_value = "/oxabl-admins"                 # members administer the tenant
@@ -188,7 +188,7 @@ it, creating a workload policy or an access policy, or naming a `required_claim`
 501 `not_configured`, while the OIDC exchange still opens human sessions. An issuer that
 holds a required claim accepts no token while the key is missing.
 
-`[tenancy] mode = "single"` is for a self-hosted installation with one tenant. `init` and every start create the tenant named `name` when it does not exist, and, with `admin_issuer` and `admin_value`, register that issuer for the tenant and make it the sign-in issuer when none is set, with the tenant's default audience `oxabl-cache:<tenant id>` as its client id; running them again changes nothing. An IdP that generates its own client ids (Entra ID, Okta, Auth0) needs the tenant's client id set afterwards with `PUT /v1/tenant/sign-in` (protocol.md), which takes a fresh ID token for it. The Entra ID `common` and `organizations` issuers are refused as `admin_issuer`, as everywhere: name the issuer of your Entra tenant, `https://login.microsoftonline.com/<tenant id>/v2.0`. The sign-in and `GET /v1/auth/login-config` then need no tenant id. A person whose token from `admin_issuer` carries `admin_value` in `admin_claim` (a scalar claim, or a member of an array claim such as `groups`) is registered at first sign-in and gets `tenant:admin` for that sign-in; out of the group, the next sign-in gets no administration. No tenant admin token is minted. `name` and `admin_*` are refused in multi-tenant mode, and `admin_issuer` and `admin_value` go together.
+`[tenancy] mode = "single"` is for a self-hosted installation with one tenant. `init` and every start create the tenant named `name` when it does not exist (a `name` the [tenant name rule](protocol.md#tenant-names) refuses stops `init` or the start, only when it would create the tenant: a stored tenant of that name is used as it is), and, with `admin_issuer` and `admin_value`, register that issuer for the tenant and make it the sign-in issuer when none is set, with the tenant's default audience `oxabl-cache:<tenant id>` as its client id; running them again changes nothing. An IdP that generates its own client ids (Entra ID, Okta, Auth0) needs the tenant's client id set afterwards with `PUT /v1/tenant/sign-in` (protocol.md), which takes a fresh ID token for it. The Entra ID `common` and `organizations` issuers are refused as `admin_issuer`, as everywhere: name the issuer of your Entra tenant, `https://login.microsoftonline.com/<tenant id>/v2.0`. The sign-in and `GET /v1/auth/login-config` then need no tenant id. A person whose token from `admin_issuer` carries `admin_value` in `admin_claim` (a scalar claim, or a member of an array claim such as `groups`) is registered at first sign-in and gets `tenant:admin` for that sign-in; out of the group, the next sign-in gets no administration. No tenant admin token is minted. `name` and `admin_*` are refused in multi-tenant mode, and `admin_issuer` and `admin_value` go together.
 
 The server serves no web pages and has no `[dashboard]` section: a config that has one fails to load. The dashboard is the separate app in `app/` (see [dashboard.md](dashboard.md) and `app/README.md`), which calls this server like any other client. A headless install needs nothing in place of the section. To add the app, run it next to the server and point it at the server (`CACHE_SERVER_URL`, `CACHE_SERVER_PUBLIC_URL`); the server's configuration and metadata do not change. The redirect address of the sign-in client becomes `<app>/sign-in/callback`.
 
@@ -261,6 +261,10 @@ environment variables and has no secret files (Laravel Cloud) names each secret 
   prints one. `key_env` holds the PEM text of the TLS key.
 - `init` creates only the key files it names; a key from the environment is left to
   the operator.
+- On Laravel Cloud, `[metadata] url_env` names `OXABL_DB_URL`, not the injected `DATABASE_URL`:
+  inside Cloud the host of `DATABASE_URL` does not match the database's certificate, and
+  `deploy/cloud/server.sh` rewrites it before the server starts (hosting/deploy-cloud.md,
+  "The database host name"). Run the server's commands through that script there.
 - The permission warning below applies to files only. A value from the environment is
   readable in `/proc/<pid>/environ` by the process's user and root (security.md).
 - The server's values from the environment never print: their `Debug` form is
@@ -724,6 +728,7 @@ Settings and conventions:
 - `--ca-file` adds a CA to the system roots. `--json` gives machine-readable
   output.
 - `<t>` is a tenant id or name, resolved through `GET /admin/v1/tenants`.
+- `tenant create <name>` sends the name as it is. The server checks it against the [tenant name rule](protocol.md#tenant-names): a refused name is exit 1 with `bad_request` and the rule, and a name that differs from a tenant's only in ASCII case is exit 1 with `conflict`.
 - Sizes take binary units only (`20GiB`), or `none` to clear a limit.
 - `tenant quota` re-sends the current value of every flag left out.
 - `token create` accepts only `--scopes tenant:admin`.
@@ -785,7 +790,7 @@ In a self-hosted install the console's operators are the administrators of one t
 - A person signs in through the app's member sign-in of that tenant (`/sign-in?tenant=<OPERATOR_TENANT>`; a guest of the console is sent there). On every console request the app asks the server who the session is (`GET /v1/me` with the member's own session token) and lets the request through only when the server answers the operator tenant with `tenant_admin: true`. A member of another tenant, or one without a `tenant:admin` grant there, gets 403. A revoked grant counts from the next request. The app has no account system and no verifier of its own in this mode.
 - `OXABL_OPERATOR_TOKEN`: the console calls `/admin/v1` with this token, never with the member's. Give it only what the console calls: `oxabl-cache-admin operator-token create --scopes tenants:read,tenants:write,usage,health --name console`. A page whose call the token's scopes refuse says which scope is missing. `CACHE_SERVER_URL` must reach the admin routes: the admin listener, or the public listener with `[server] admin_on_public = true`.
 
-A self-hosted console write (suspend, resume, limits) needs a cache session signed in in the last ten minutes, as a hosted write needs a recent re-authentication. With an older session the app sends nothing to the server and sends the person to the operator tenant's sign-in (`/sign-in?tenant=<OPERATOR_TENANT>`), then back to the tenant's page. Reading needs no fresh sign-in. There is no billing, so the console records no override. Its audit rows (`console_audit`) are kept: there is no retention.
+A self-hosted console write (suspend, resume, limits) needs a cache session signed in in the last ten minutes, as a hosted write needs a recent re-authentication. With an older session the app sends nothing to the server and sends the person to the operator tenant's sign-in (`/sign-in?tenant=<OPERATOR_TENANT>`), then back to the tenant's page. Reading needs no fresh sign-in. There is no billing, so the console records no override. Its audit rows (`console_audit`) are kept: there is no retention. A tenant's page shows its console actions 50 at a time, newest first, and pages back to the first one.
 
 ## Usage and quotas
 

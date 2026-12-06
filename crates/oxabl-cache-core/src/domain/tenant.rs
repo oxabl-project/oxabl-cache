@@ -49,3 +49,23 @@ pub struct TenantLimits {
     /// Burst size of the request rate.
     pub burst: u32,
 }
+
+/// Longest tenant name, in characters.
+pub const NAME_MAX: usize = 64;
+
+/// The rule for the name of a new tenant, as text for an error message.
+pub const NAME_RULE: &str = "a tenant name is 1 to 64 characters: ASCII letters, digits, spaces and . , - _ & ', starting with a letter or a digit, with no space at the end and no two spaces in a row";
+
+/// Checks the name of a tenant that is about to be created. Existing tenants keep
+/// their names: nothing calls this on read, start or adoption.
+pub fn check_name(name: &str) -> Result<(), &'static str> {
+    let bytes = name.as_bytes();
+    let allowed = |byte: &u8| byte.is_ascii_alphanumeric() || b" .,-_&'".contains(byte);
+    let valid = !bytes.is_empty()
+        && bytes.len() <= NAME_MAX
+        && bytes.iter().all(allowed)
+        && bytes[0].is_ascii_alphanumeric()
+        && !name.ends_with(' ')
+        && !name.contains("  ");
+    if valid { Ok(()) } else { Err(NAME_RULE) }
+}
