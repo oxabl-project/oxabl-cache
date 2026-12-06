@@ -1,4 +1,4 @@
-import { Form } from '@inertiajs/react';
+import { Form, Link } from '@inertiajs/react';
 import { AccountNotices, SubmitButton, TextField } from '../parts/AccountForm';
 import { ConsoleNav, Failed, type Loaded, ReasonField, type TenantRow, type TenantUsage } from '../parts/console';
 import DataTable, { type Column } from '../parts/DataTable';
@@ -47,7 +47,15 @@ interface Props {
     /** The organization's billing state, when an organization owns the tenant. */
     billing: Billing | null;
     billing_configured: boolean;
-    actions: Action[];
+    actions: Actions;
+}
+
+interface Actions {
+    rows: Action[];
+    /** The cursor of the page older than this one; `null` on the oldest page. */
+    older: string | null;
+    /** `true` on the newest page, the default address. */
+    newest: boolean;
 }
 
 const COUNT = new Intl.NumberFormat('en');
@@ -315,10 +323,22 @@ export default function ConsoleTenant({ id, tenant, usage, billing, billing_conf
                 <DataTable
                     caption="Console actions"
                     columns={columns}
-                    rows={actions}
-                    empty="No operator has acted on this tenant from the console."
+                    rows={actions.rows}
+                    empty={
+                        actions.newest
+                            ? 'No operator has acted on this tenant from the console.'
+                            : 'There is nothing older.'
+                    }
                     rowKey={(row) => String(row.id)}
                 />
+                {(!actions.newest || actions.older !== null) && (
+                    <nav aria-label="Pages" className="font-chrome text-chrome flex gap-4 uppercase">
+                        {actions.older !== null && (
+                            <Link href={`/console/tenants/${id}?before=${actions.older}#actions-title`}>Older</Link>
+                        )}
+                        {!actions.newest && <Link href={`/console/tenants/${id}#actions-title`}>Newest</Link>}
+                    </nav>
+                )}
             </Panel>
         </div>
     );

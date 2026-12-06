@@ -18,12 +18,11 @@ use crate::config::mode::AppMode;
 use crate::hosted::billing::overrides;
 use crate::hosted::billing::rules::{effective_plan, subscription_over, suspension};
 use crate::hosted::usage;
+use crate::http::cursor::{self, CursorQuery, PAGE_SIZE};
 use crate::models::{BillingOverride, ConsoleAuditEntry, Organization};
 
 /// Tenants on one page of the list.
 pub const PAGE_TENANTS: usize = 50;
-/// The console actions one tenant's page shows, newest first.
-pub const ACTIONS_MAX: u64 = 50;
 /// The server holds a scoped delete for 30 days of suspension by its own clock.
 const DELETE_HOLD_SECONDS: i64 = 30 * 86_400;
 
@@ -347,15 +346,28 @@ struct ActionRow {
     reason: String,
 }
 
-async fn actions_on(tenant: &TenantId) -> laravel::Result<Vec<ActionRow>> {
-    let entries = ConsoleAuditEntry::query()
-        .filter(ConsoleAuditEntry::tenant_id.eq(tenant.as_str()))
-        .order_by(ConsoleAuditEntry::id.desc())
-        .limit(ACTIONS_MAX)
-        .get()
-        .await?;
+#[derive(Serialize)]
+struct Actions {
+    rows: Vec<ActionRow>,
+    /// The cursor of the page older than this one, when there is one.
+    older: Option<String>,
+    newest: bool,
+}
 
-    Ok(entries
+/// One page of the console's actions on a tenant, newest first, older than `before`.
+async fn actions_on(tenant: &TenantId, before: Option<i64>) -> laravel::Result<Actions> {
+    let mut read = ConsoleAuditEntry::query().filter(ConsoleAuditEntry::tenant_id.eq(tenant.as_str()));
+    if let Some(before) = before {
+        read = read.filter(ConsoleAuditEntry::id.lt(before));
+    }
+    let (entries, older) = cursor::split(
+        read.order_by(ConsoleAuditEntry::id.desc())
+            .limit(PAGE_SIZE + 1)
+            .get()
+            .await?,
+        |entry| entry.id,
+    );
+    let rows = entries
         .into_iter()
         .map(|entry| ActionRow {
             id: entry.id,
@@ -366,17 +378,40 @@ async fn actions_on(tenant: &TenantId) -> laravel::Result<Vec<ActionRow>> {
             after: entry.after,
             reason: entry.reason,
         })
-        .collect())
+        .collect();
+
+    Ok(Actions {
+        rows,
+        older,
+        newest: before.is_none(),
+    })
+}
+
+/// A cursor is the last row of an earlier page, so it is one of this tenant's rows.
+async fn check_cursor(tenant: &TenantId, before: Option<i64>) -> laravel::Result<()> {
+    let Some(before) = before else {
+        return Ok(());
+    };
+    let found = ConsoleAuditEntry::query()
+        .filter(ConsoleAuditEntry::tenant_id.eq(tenant.as_str()))
+        .filter(ConsoleAuditEntry::id.eq(before))
+        .first()
+        .await?;
+
+    found.map(|_| ()).ok_or_else(|| laravel::abort(404))
 }
 
 pub async fn show(
     _operator: Operator,
     provisioning: Inject<Provisioning>,
     Params(TenantAddress { tenant }): Params<TenantAddress>,
+    Query(query): Query<CursorQuery>,
 ) -> laravel::Result<Page> {
     let Ok(tenant) = tenant.parse::<TenantId>() else {
         return Err(laravel::abort(404));
     };
+    let before = cursor::parse(query.before.as_deref())?;
+    check_cursor(&tenant, before).await?;
     let read = async {
         let admin = configured(&provisioning)?;
         admin.tenant(&tenant).await.map_err(|error| {
@@ -419,7 +454,7 @@ pub async fn show(
             usage => usage,
             billing => billing,
             billing_configured => laravel::config().section::<Billing>().is_configured(),
-            actions => actions_on(&tenant).await?,
+            actions => actions_on(&tenant, before).await?,
         },
     ))
 }
