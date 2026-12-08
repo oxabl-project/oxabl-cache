@@ -9,6 +9,8 @@ You need:
 - the server URL, the tenant id and a tenant administrator's token, from the
   [operator](operator.md). If someone else holds that token, they run step 2 for you.
 
+In the web app a tenant administrator does steps 1 to 3 from the browser: the caches page creates the cache, and its page makes the owner key, keeps it in an owner vault and publishes the first roster (hosted.md, "The first cache"). That owner approves join requests on the cache's page. The commands below that sign as an owner (`approve`, `member add`, `onboard ci`) need an identity file, which a browser owner does not have.
+
 ## Roles and scopes
 
 A cache has four member roles. A role says what a member may sign. A token scope says what the server
