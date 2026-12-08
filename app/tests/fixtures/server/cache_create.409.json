@@ -1,0 +1,17 @@
+{
+  "body": {
+    "error": {
+      "code": "conflict",
+      "message": "exists",
+      "reason": "exists",
+      "request_id": "01ev6xwar70629nwf89y5tstvm",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/v1/tenant/caches",
+  "status": 409
+}

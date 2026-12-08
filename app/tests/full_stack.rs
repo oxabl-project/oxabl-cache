@@ -292,6 +292,54 @@ async fn the_apps_calls_work_against_a_real_server(_app: Application) {
     let published = client.roster(&owner, &ctx.cache).await.expect("roster");
     assert_eq!((published.version, published.bytes), (1, roster));
 
+    // The caches page creates a cache with a placeholder key and gives the admin the owner's
+    // scopes on it, which the next session holds.
+    let placeholder: OwnerKey = "07".repeat(32).parse().expect("an owner key");
+    let second = client
+        .create_cache(&admin, "full stack second", &placeholder)
+        .await
+        .expect("a new cache");
+    assert_ne!(second, ctx.cache);
+    let other: OwnerKey = "08".repeat(32).parse().expect("an owner key");
+    let taken = client
+        .create_cache(&admin, "full stack second", &other)
+        .await
+        .expect_err("the name again, with another key");
+    assert!(taken.is_conflict("exists"), "{taken:?}");
+    let by_member = client
+        .create_cache(&alice, "by a member", &placeholder)
+        .await
+        .expect_err("a member creates no cache");
+    assert!(by_member.is_forbidden(), "{by_member:?}");
+    let principal = client.me(&alice).await.expect("me").principal;
+    client
+        .put_grant(&admin, &principal, &second, &["read", "write:personal", "cache:admin"])
+        .await
+        .expect("the owner's scopes granted");
+    assert!(
+        !client
+            .me(&alice)
+            .await
+            .expect("me")
+            .caches
+            .iter()
+            .any(|cache| cache.id == second),
+        "a session keeps the grants it was opened with"
+    );
+    let next = client
+        .exchange(Some(&ctx.tenant), &ctx.alice_id_token)
+        .await
+        .expect("the next session");
+    let held = client.me(&next.token).await.expect("me");
+    assert!(
+        held.caches
+            .iter()
+            .any(|cache| cache.id == second && cache.scopes.iter().any(|scope| scope == "cache:admin")),
+        "{:?}",
+        held.caches
+    );
+    client.sign_out(&next.token).await.expect("signed out");
+
     // Sign-in settings: read, change with a proof, refuse an unregistered issuer, clear.
     let pair = client.sign_in(&admin).await.expect("sign-in");
     assert_eq!(

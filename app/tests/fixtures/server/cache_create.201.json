@@ -1,0 +1,11 @@
+{
+  "body": {
+    "id": "c_6mdd76707nr4hv2nek5yxmmk14"
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "POST",
+  "path": "/v1/tenant/caches",
+  "status": 201
+}

@@ -11,20 +11,29 @@ export interface OrganizationProp {
     has_tenant: boolean;
     /** Its owner deleted it: only its home, members and audit log stay open until the teardown. */
     deleting: boolean;
+    /** The person's cache session here was opened with `tenant:admin`. */
+    tenant_admin: boolean;
 }
 
 function organizationOf(value: unknown): OrganizationProp | null {
     if (typeof value !== 'object' || value === null) {
         return null;
     }
-    const { id, name, role, has_tenant: hasTenant, deleting } = value as Record<string, unknown>;
+    const {
+        id,
+        name,
+        role,
+        has_tenant: hasTenant,
+        deleting,
+        tenant_admin: tenantAdmin,
+    } = value as Record<string, unknown>;
     const known = role === 'owner' || role === 'admin' || role === 'billing' || role === 'member';
     return typeof id === 'string' &&
         typeof name === 'string' &&
         known &&
         typeof hasTenant === 'boolean' &&
         typeof deleting === 'boolean'
-        ? { id, name, role, has_tenant: hasTenant, deleting }
+        ? { id, name, role, has_tenant: hasTenant, deleting, tenant_admin: tenantAdmin === true }
         : null;
 }
 

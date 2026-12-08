@@ -42,6 +42,8 @@ export type WorkerRequest =
           readonly csrf: string;
       }
     | { readonly kind: 'repin'; readonly pair: SignInPair; readonly csrf: string }
+    /** A public key for a new cache, whose private half the worker drops at once. */
+    | { readonly kind: 'placeholder'; readonly tenant: string }
     | { readonly kind: 'lock' };
 
 export interface RequestMessage {
@@ -99,6 +101,8 @@ export type WorkerReply =
       }
     | { readonly kind: 'review'; readonly review: Review }
     | { readonly kind: 'approved'; readonly report: PassReport }
+    /** The placeholder key, as 64 lowercase hex characters. */
+    | { readonly kind: 'placeholder'; readonly key: string }
     | { readonly kind: 'locked' }
     | { readonly kind: 'failed'; readonly message: string };
 
@@ -199,6 +203,10 @@ function requestOf(source: Source): WorkerRequest | null {
             const csrf = text(source, 'csrf');
             return pair === null || csrf === null ? null : { kind: 'repin', pair, csrf };
         }
+        case 'placeholder': {
+            const tenant = text(source, 'tenant');
+            return tenant === null ? null : { kind: 'placeholder', tenant };
+        }
         default:
             return null;
     }
@@ -231,6 +239,8 @@ export function requestBytes(request: WorkerRequest): number {
             return request.jwks.length + JSON.stringify(request.chosen).length + pairBytes(request.expected);
         case 'repin':
             return pairBytes(request.pair);
+        case 'placeholder':
+            return request.tenant.length;
         case 'lock':
             return 0;
     }
@@ -355,6 +365,10 @@ function replyOf(source: Source): WorkerReply | null {
         case 'approved': {
             const report = reportOf(source['report']);
             return report === null ? null : { kind: 'approved', report };
+        }
+        case 'placeholder': {
+            const key = text(source, 'key');
+            return key === null || !/^[0-9a-f]{64}$/u.test(key) ? null : { kind: 'placeholder', key };
         }
         default:
             return null;

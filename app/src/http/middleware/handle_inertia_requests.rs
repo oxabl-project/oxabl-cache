@@ -23,7 +23,10 @@ impl inertia::Middleware for HandleInertiaRequests {
         }
         let account: Option<User> = request.user().await?;
         let organization = match (&account, place.organization()) {
-            (Some(account), Some(public_id)) => current_organization(account, public_id).await?,
+            (Some(account), Some(public_id)) => {
+                let tenant_admin = session.is_some_and(|session| Member::holds_tenant_admin(session, &place));
+                current_organization(account, public_id, tenant_admin).await?
+            }
             _ => None,
         };
 
@@ -41,8 +44,13 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 
 /// The organization of an `/orgs/{org}` page and the account's role in it, for the bar; `None`
-/// for someone who is not a member.
-async fn current_organization(account: &User, public_id: &str) -> laravel::Result<Option<serde_json::Value>> {
+/// for someone who is not a member. `tenant_admin` says whether the person's cache session here was
+/// opened with `tenant:admin`, so the bar may link the tenant's sign-in settings.
+async fn current_organization(
+    account: &User,
+    public_id: &str,
+    tenant_admin: bool,
+) -> laravel::Result<Option<serde_json::Value>> {
     let Some(organization) = Organization::first_where(Organization::public_id.eq(public_id)).await? else {
         return Ok(None);
     };
@@ -59,6 +67,7 @@ async fn current_organization(account: &User, public_id: &str) -> laravel::Resul
             "role": membership.role,
             "has_tenant": organization.tenant_id.is_some(),
             "deleting": organization.is_deleting(),
+            "tenant_admin": tenant_admin && organization.tenant_id.is_some(),
         })
     }))
 }

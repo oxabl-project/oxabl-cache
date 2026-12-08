@@ -104,12 +104,10 @@ pub async fn store(
         pending.tenant,
         pending.tenant_in_address,
         expires_at,
+        &exchanged.grants,
     )?;
 
-    let location = match place {
-        Place::Root => Member::take_return_to(&session, place.path("/caches")),
-        Place::Organization(_) => place.path("/caches"),
-    };
+    let location = Member::take_return_to(&session, &place, place.path("/caches"));
 
     Ok(Json(json!({ "location": location })).into_response())
 }

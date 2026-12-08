@@ -9,7 +9,7 @@ type State = 'ready' | 'not_set_up' | 'tenant_needed' | 'failed' | 'no_tenant';
 interface Props {
     state: State;
     tenant: string | null;
-    reason: 'expired' | 'signedout' | 'reauthenticate' | null;
+    reason: 'expired' | 'signedout' | 'reauthenticate' | 'owner_scope' | null;
     detail: string | null;
 }
 
@@ -17,6 +17,8 @@ const REASONS: Readonly<Record<string, string>> = {
     expired: 'Your session ended. Sign in again.',
     signedout: 'You are signed out.',
     reauthenticate: 'Sign in again to change a tenant: the console asks for a sign-in from the last 10 minutes.',
+    owner_scope:
+        "You hold the owner's scopes on the cache now. Sign in again: a session keeps the scopes it was opened with. The cache's page comes next.",
 };
 
 const TENANT_NEEDED =

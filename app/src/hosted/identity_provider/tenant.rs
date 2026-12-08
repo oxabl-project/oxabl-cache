@@ -372,6 +372,7 @@ async fn start_session(
         created.id.clone(),
         Some(created.id.clone()),
         expires_at,
+        &exchanged.grants,
     )?;
 
     Ok(true)

@@ -412,3 +412,65 @@ async fn a_removed_member_reaches_none_of_the_organizations_cache_pages(app: App
         .assert_status(404);
     http.assert_nothing_sent();
 }
+
+#[laravel::test(app = hosted)]
+async fn a_sign_in_goes_back_to_the_organizations_page_that_asked_for_it_and_to_no_other(app: Application) {
+    let world = World::new().await;
+    let _http = serve(&[Recorded::load("login_config.200"), Recorded::load("exchange.200")]);
+    let page = path(&world.first, &format!("/caches/{}", context().cache));
+    let cases = [
+        (page.clone(), page.clone()),
+        (path(&world.second, "/caches"), path(&world.first, "/caches")),
+        ("/account".to_owned(), path(&world.first, "/caches")),
+    ];
+
+    for (asked, expected) in cases {
+        let (started, state, nonce) = start(&app, &world, &world.first).await;
+        app.post(path(&world.first, "/sign-in/callback"))
+            .with_cookies_from(&started)
+            .with_session(json!({"member_sign_in_return_to": asked}))
+            .json(json!({"state": state, "id_token": id_token(&nonce)}))
+            .await
+            .assert_ok()
+            .assert_exact_json(json!({"location": expected}))
+            .assert_session_missing("member_sign_in_return_to");
+    }
+}
+
+#[laravel::test(app = hosted)]
+async fn the_bar_links_the_sign_in_settings_only_for_a_cache_session_opened_as_tenant_admin(app: Application) {
+    let world = World::new().await;
+    let admin_exchange = Recorded::load("exchange.200").with_body(|body| {
+        body["grants"]
+            .as_array_mut()
+            .expect("grants")
+            .push(json!({"cache": null, "scopes": ["tenant:admin"]}));
+    });
+    let cases = [(Recorded::load("exchange.200"), false), (admin_exchange, true)];
+
+    for (exchange, tenant_admin) in cases {
+        let http = serve(&[Recorded::load("login_config.200"), exchange]);
+        let (started, state, nonce) = start(&app, &world, &world.first).await;
+        let finished = app
+            .post(path(&world.first, "/sign-in/callback"))
+            .with_cookies_from(&started)
+            .json(json!({"state": state, "id_token": id_token(&nonce)}))
+            .await;
+        finished.assert_ok();
+        drop(http);
+
+        app.get(path(&world.first, "/members"))
+            .with_cookies_from(&finished)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("org.tenant_admin", tenant_admin);
+        // Another organization's bar knows nothing of this cache session.
+        app.get(path(&world.second, "/members"))
+            .with_cookies_from(&finished)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("org.tenant_admin", false);
+    }
+}

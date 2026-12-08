@@ -1301,6 +1301,57 @@ async fn record_the_answers_the_app_client_is_tested_with() {
     )
     .await;
 
+    // A tenant admin creates a second cache and grants a person the owner's scopes on it, as the
+    // caches page does. Last, so that no list recorded above holds the second cache.
+    let new_cache = "/v1/tenant/caches";
+    let second = json!({"display_name": "second", "owner_keys": ["07".repeat(32)]});
+    r.expect(
+        403,
+        "cache_create.403",
+        cache_admin,
+        "POST",
+        new_cache,
+        Body::Json(second.clone()),
+    )
+    .await;
+    let created = r
+        .expect(
+            201,
+            "cache_create.201",
+            r.admin(),
+            "POST",
+            new_cache,
+            Body::Json(second),
+        )
+        .await;
+    let second_id = created.json()["id"]
+        .as_str()
+        .expect("the new cache's id")
+        .to_owned();
+    let same_name = json!({"display_name": "second", "owner_keys": ["08".repeat(32)]});
+    r.expect(
+        409,
+        "cache_create.409",
+        r.admin(),
+        "POST",
+        new_cache,
+        Body::Json(same_name),
+    )
+    .await;
+    let owner_grant = json!({
+        "principal": principal, "cache": second_id,
+        "scopes": ["read", "write:personal", "cache:admin"],
+    });
+    r.expect(
+        204,
+        "grant_put.204",
+        r.admin(),
+        "PUT",
+        "/v1/tenant/grants",
+        Body::Json(owner_grant),
+    )
+    .await;
+
     let context = json!({
         "tenant": tenant, "cache": cache, "issuer": ISSUER, "client_id": CLIENT_ID, "join_request": id,
         "organization": ORGANIZATION, "wizard_client_id": WIZARD_CLIENT_ID,

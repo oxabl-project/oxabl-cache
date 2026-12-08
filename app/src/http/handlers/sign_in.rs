@@ -44,9 +44,12 @@ pub async fn show(
     if Member::is_signed_in(&session, &place) && query.reason.is_none() {
         return Ok(Response::new(inertia::location(place.path("/caches"))?));
     }
-    let reason = query
-        .reason
-        .filter(|reason| matches!(reason.as_str(), "expired" | "signedout" | "reauthenticate"));
+    let reason = query.reason.filter(|reason| {
+        matches!(
+            reason.as_str(),
+            "expired" | "signedout" | "reauthenticate" | "owner_scope"
+        )
+    });
     let tenant = match &place {
         Place::Organization(org) => match &org.tenant {
             Some(tenant) => Some(tenant.clone()),

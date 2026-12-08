@@ -2,6 +2,7 @@ pub mod access_policies;
 pub mod cache;
 pub mod caches;
 pub mod owner;
+pub mod owner_scope;
 pub mod sessions;
 pub mod sign_in;
 pub mod sign_in_callback;

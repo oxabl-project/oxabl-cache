@@ -29,6 +29,12 @@ const OTHER_CACHE = 'This vault belongs to another cache, so it is not used here
 const NO_VAULT_STORED = 'No owner vault is stored for you on this cache.';
 const NO_ROSTER = 'The cache has no roster yet.';
 const NOT_UNLOCKED = 'No vault is unlocked.';
+/**
+ * The cache a placeholder key is made for. The server takes no cache without an owner key, and an
+ * owner vault names its cache, so the first key of a new cache is one that nobody keeps.
+ */
+const PLACEHOLDER_CACHE = 'c_00000000000000000000000000';
+const PLACEHOLDER_ISSUER = 'https://placeholder.invalid';
 
 interface Unlocked {
     readonly vault: OwnerVault;
@@ -368,6 +374,9 @@ export function createSession(): (request: WorkerRequest) => Promise<WorkerReply
     };
 
     return async (request) => {
+        if (request.kind === 'placeholder') {
+            return placeholder(request.tenant);
+        }
         if (request.kind === 'lock') {
             lock();
             return { kind: 'locked' };
@@ -391,6 +400,16 @@ export function createSession(): (request: WorkerRequest) => Promise<WorkerReply
                 return repin(unlocked, request.pair, request.csrf);
         }
     };
+}
+
+/** A new owner's public key; its vault, passphrase and roster are freed unread. */
+function placeholder(tenant: string): WorkerReply {
+    const made = createOwner(tenant, PLACEHOLDER_CACHE, PLACEHOLDER_ISSUER, 'placeholder', null);
+    try {
+        return { kind: 'placeholder', key: made.signingKey };
+    } finally {
+        made.free();
+    }
 }
 
 /** Registers the new owner's key and publishes roster 1; the words of the step that failed, if one did. */

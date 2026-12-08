@@ -1,6 +1,7 @@
 //! `POST /caches/{cache}/owner/owner-keys`: registers the key of an owner the browser just made,
 //! so the server accepts the first roster it signs. Only a cache without a roster takes one this
-//! way: once members trust a roster, its owners change the keys with the CLI.
+//! way: once members trust a roster, its owners change the keys with the CLI. The key replaces the
+//! placeholder that this browser created the cache with, which nobody holds.
 
 use laravel::prelude::*;
 use laravel::routing::Params;
@@ -8,6 +9,7 @@ use laravel::validation::ValidRequest;
 
 use crate::cache::{CacheClient, OwnerKey};
 use crate::http::handlers::owner::{CacheAddress, cache_of, for_worker, message, relay};
+use crate::http::handlers::owner_scope::{forget_placeholder, placeholder_of};
 use crate::http::member::Member;
 
 /// The most owner keys a vault pins, and so a cache has.
@@ -24,6 +26,7 @@ pub struct NewOwnerKey {
 pub async fn store(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
+    session: Session,
     Params(CacheAddress { cache: address }): Params<CacheAddress>,
     input: ValidRequest<NewOwnerKey>,
 ) -> laravel::Result<Response> {
@@ -54,6 +57,8 @@ pub async fn store(
     if keys.contains(&key) {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
+    let placeholder = placeholder_of(&session, &cache);
+    keys.retain(|held| Some(held) != placeholder.as_ref());
     if keys.len() >= OWNER_KEYS_MAX {
         return Ok(message(
             StatusCode::CONFLICT,
@@ -63,7 +68,10 @@ pub async fn store(
     keys.push(key);
 
     match client.put_owner_keys(&member.token, &cache, &keys).await {
-        Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Ok(()) => {
+            forget_placeholder(&session, &cache);
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
         Err(error) => relay(error),
     }
 }

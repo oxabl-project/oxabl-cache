@@ -1,0 +1,163 @@
+import { randomBytes } from 'node:crypto';
+import type { Page } from '@playwright/test';
+import { expect, policyTest as test } from './support/fixtures';
+import { panel } from './support/flows';
+import { newSubject, signInWith } from './support/members';
+import { cachePage, ownerPanel } from './support/owner';
+import { namePair, openWizard, testSignIn } from './support/wizard';
+import type { World } from './support/world';
+
+const CACHE_ID = /\/caches\/(c_[0-9a-z]{26})$/u;
+const INSTALL = 'cargo install --locked --git https://github.com/oxabl-project/oxabl-cache oxabl-cache-cli';
+
+/** Creates a cache from the caches page and waits for the sign-in that gives the owner's scopes. */
+async function createCache(page: Page, name: string): Promise<void> {
+    await page.getByLabel('Cache name').fill(name);
+    await page.getByRole('button', { name: 'Create the cache' }).click();
+    await expect(page.getByText("You hold the owner's scopes on the cache now.")).toBeVisible({ timeout: 30_000 });
+}
+
+/** Signs in again as `subject` and waits for the new cache's page; returns its id. */
+async function signInAgain(page: Page, world: World, subject: string, name: string, clientId?: string) {
+    await world.idp.signInWith('echo', subject, clientId);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+    return CACHE_ID.exec(new URL(page.url()).pathname)?.[1] ?? '';
+}
+
+/** Makes the first owner on the cache's page and returns the owner's signing key, in hex. */
+async function makeFirstOwner(page: Page): Promise<string> {
+    await ownerPanel(page).getByRole('button', { name: 'Make the owner key' }).click();
+    await expect(page.getByTestId('new-passphrase')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'I have kept the passphrase' }).click();
+    await expect(ownerPanel(page).locator('[data-state=unlocked]')).toBeVisible();
+    return (await page.getByTestId('owner-signing-key').textContent()) ?? '';
+}
+
+test('a tenant admin creates a cache in the browser and its first owner key is its only one', async ({
+    page,
+    app,
+    world,
+}) => {
+    test.setTimeout(90_000);
+    const subject = await signInWith(page, app, world, [{ cache: null, scopes: ['tenant:admin'] }]);
+    const name = `First ${randomBytes(4).toString('hex')}`;
+    await expect(page.getByRole('region', { name: 'Your first cache' }), 'the tenant has caches').toHaveCount(0);
+
+    await createCache(page, name);
+    expect(new URL(page.url()).searchParams.get('reason')).toBe('owner_scope');
+    const cache = await signInAgain(page, world, subject, name);
+    expect(cache).toMatch(/^c_/u);
+    expect(page.url()).toBe(cachePage(app, cache));
+    const placeholder = (await world.asAdmin('GET', `/v1/tenant/caches/${cache}/owner-keys`)) as {
+        owner_keys: string[];
+    };
+    expect(placeholder.owner_keys, 'the cache was created with one placeholder key').toHaveLength(1);
+    await expect(panel(page, 'Next steps').getByText(INSTALL)).toBeVisible();
+
+    const signingKey = await makeFirstOwner(page);
+
+    const keys = (await world.asAdmin('GET', `/v1/tenant/caches/${cache}/owner-keys`)) as { owner_keys: string[] };
+    expect(keys.owner_keys, 'the first owner key replaced the placeholder').toEqual([signingKey]);
+    const roster = await world.roster(cache);
+    expect(roster.version).toBe(1);
+    expect(roster.members).toEqual([{ label: 'owner', role: 'owner' }]);
+    await page.reload();
+    await expect(page.getByTestId('cache-toml')).toContainText('min_roster_version = 1');
+});
+
+test('a tenant admin without the owner scopes on a cache with no owner takes them and makes the owner', async ({
+    page,
+    app,
+    world,
+}) => {
+    test.setTimeout(90_000);
+    const name = `Cache ${newSubject()}`;
+    const cache = await world.newCache(name);
+    const subject = await signInWith(page, app, world, [{ cache: null, scopes: ['tenant:admin'] }]);
+
+    // The cache's own page needs a scope on it; the caches page lists it for a tenant admin.
+    await page.getByRole('button', { name: `Take the owner's scopes on ${name}` }).click();
+    await expect(page.getByText("You hold the owner's scopes on the cache now.")).toBeVisible();
+    await world.idp.signInWith('echo', subject);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(cachePage(app, cache));
+    await expect(page.getByRole('button', { name: `Take the owner's scopes on ${name}` })).toHaveCount(0);
+
+    await makeFirstOwner(page);
+    expect((await world.roster(cache)).version).toBe(1);
+});
+
+test('a member who is not a tenant admin creates no cache and takes no owner scopes', async ({ page, app, world }) => {
+    const cache = await world.newCache(`Cache ${newSubject()}`);
+    await signInWith(page, app, world, [{ cache, scopes: ['read'] }]);
+
+    await expect(page.getByRole('region', { name: 'Create a cache' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Take the owner's scopes/u })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Sign-in settings' })).toHaveCount(0);
+    await page.goto(cachePage(app, cache));
+    await expect(ownerPanel(page).getByRole('button', { name: "Take the owner's scopes" })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Next steps' })).toHaveCount(0);
+    await expect(page.getByLabel('Cache name')).toHaveCount(0);
+});
+
+test('after the identity provider wizard, the owner finds the sign-in settings and creates the first cache', async ({
+    page,
+    hostedApp: app,
+    world,
+}) => {
+    test.setTimeout(120_000);
+    const id = await openWizard(page, app);
+    const base = `${app.origin}/orgs/${id}`;
+    const nav = page.getByRole('navigation', { name: 'Organization' });
+    await page.goto(base);
+    await expect(nav.getByRole('link', { name: 'caches' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'sign-in settings' }), 'no tenant yet').toHaveCount(0);
+    await page.goto(`${base}/identity-provider`);
+    const subject = `owner-${randomBytes(6).toString('hex')}`;
+    const clientId = await namePair(page, world);
+    await testSignIn(page, world, clientId, subject);
+    await page.getByRole('button', { name: 'Create the tenant' }).click();
+    await expect(page.locator('[data-state=done]')).toBeVisible();
+
+    const next = page.getByRole('region', { name: 'Next: your first cache' });
+    await expect(next.getByRole('link', { name: 'Create the first cache' })).toHaveAttribute(
+        'href',
+        `/orgs/${id}/caches`,
+    );
+    await page.goto(base);
+    await expect(nav.getByRole('link', { name: 'sign-in settings' })).toHaveAttribute(
+        'href',
+        `/orgs/${id}/settings/sign-in`,
+    );
+    await nav.getByRole('link', { name: 'sign-in settings' }).click();
+    await expect(page.getByRole('heading', { name: 'Sign-in settings', level: 1 })).toBeVisible();
+
+    await page.goto(`${base}/caches`);
+    await expect(page.locator('[data-state=no-cache]')).toHaveText(
+        'This account sees no cache yet. Create the first one below.',
+    );
+    const guide = page.getByRole('region', { name: 'Your first cache' });
+    await expect(guide.getByTestId('first-cache-guide').locator('li')).toHaveCount(7);
+    await expect(guide.getByText(INSTALL)).toBeVisible();
+    await expect(guide.getByRole('link', { name: 'sign-in settings' })).toHaveAttribute(
+        'href',
+        `/orgs/${id}/settings/sign-in`,
+    );
+
+    await createCache(page, 'First cache');
+    expect(new URL(page.url()).pathname).toBe(`/orgs/${id}/sign-in`);
+    const cache = await signInAgain(page, world, subject, 'First cache', clientId);
+    expect(page.url()).toBe(`${base}/caches/${cache}`);
+    await makeFirstOwner(page);
+    await page.reload();
+    await expect(panel(page, 'Owner public keys').locator('tbody tr')).toHaveCount(1);
+    await expect(page.getByTestId('cache-toml')).toContainText('min_roster_version = 1');
+
+    // Signed out of the cache session, the bar no longer offers the tenant's settings.
+    await page.goto(base);
+    await page.getByRole('button', { name: 'sign out' }).click();
+    await expect(page.getByText('You are signed out.')).toBeVisible();
+    await page.goto(base);
+    await expect(nav.getByRole('link', { name: 'sign-in settings' })).toHaveCount(0);
+});
