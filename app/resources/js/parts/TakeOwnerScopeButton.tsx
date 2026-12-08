@@ -9,9 +9,16 @@ function csrfToken(): string {
     return cookie === undefined ? '' : decodeURIComponent(cookie.slice('XSRF-TOKEN='.length));
 }
 
-/** Whether `location` is a path of this origin: one `/` first, and no second `/` or `\` after it. */
-function isOwnPath(location: string): boolean {
-    return location.startsWith('/') && !location.startsWith('//') && !location.startsWith('/\\');
+/**
+ * `location` as a path of this origin, or null. The URL parser drops tabs and newlines and reads `\`
+ * as `/`, so the resolved origin is compared, not the text.
+ */
+function ownPath(location: string): string | null {
+    if (!location.startsWith('/')) {
+        return null;
+    }
+    const url = new URL(location, window.location.origin);
+    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : null;
 }
 
 /**
@@ -46,14 +53,20 @@ export default function TakeOwnerScopeButton({ cache, name }: { cache: string; n
             });
             const body = (await response.json().catch(() => null)) as {
                 location?: unknown;
+                message?: unknown;
                 errors?: Record<string, unknown>;
             } | null;
             if (response.ok && typeof body?.location === 'string') {
-                if (!isOwnPath(body.location)) {
+                const path = ownPath(body.location);
+                if (path === null) {
                     setProblem('The app named an address outside itself. It was not followed.');
                     return;
                 }
-                window.location.assign(body.location);
+                window.location.assign(path);
+                return;
+            }
+            if (response.status === 401 && typeof body?.message === 'string') {
+                setProblem(body.message);
                 return;
             }
             const confirm = body?.errors?.['confirm'];

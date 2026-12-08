@@ -126,8 +126,9 @@ test('a recovery whose grant the server refuses lands on the caches page with it
     // The app's calls to the cache server do not pass the browser, so this test's app talks to the
     // server through a proxy that refuses the grant once.
     const proxy = await startRefusingProxy(world.server);
-    const app = await startApp(proxy.url);
+    let app: Awaited<ReturnType<typeof startApp>> | undefined;
     try {
+        app = await startApp(proxy.url);
         const name = `Cache ${newSubject()}`;
         const cache = await world.newCache(name);
         const subject = await signInWith(page, app, world, [{ cache: null, scopes: ['tenant:admin'] }]);
@@ -152,8 +153,7 @@ test('a recovery whose grant the server refuses lands on the caches page with it
         await page.getByRole('button', { name: 'Sign in' }).click();
         await expect(page).toHaveURL(cachePage(app, cache));
     } finally {
-        await app.stop();
-        await proxy.stop();
+        await Promise.allSettled([app?.stop(), proxy.stop()]);
     }
 });
 
@@ -172,6 +172,8 @@ test('the recovery button follows only an address of the app itself', async ({ p
     for (const location of [
         '//example.test/elsewhere',
         '/\\example.test/elsewhere',
+        '/\t/example.test/elsewhere',
+        '/\n\\example.test/elsewhere',
         'https://example.test/elsewhere',
     ]) {
         await page.route('**/caches/*/owner-scope', async (route) =>

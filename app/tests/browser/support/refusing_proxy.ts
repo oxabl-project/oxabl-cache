@@ -31,13 +31,19 @@ export async function startRefusingProxy(target: string): Promise<RefusingProxy>
                 headers: incoming.headers,
             },
             (answer) => {
+                answer.on('error', () => outgoing.destroy());
                 outgoing.writeHead(answer.statusCode ?? 502, answer.headers);
                 answer.pipe(outgoing);
             },
         );
         onward.on('error', () => {
-            outgoing.writeHead(502).end();
+            if (outgoing.headersSent) {
+                outgoing.destroy();
+            } else {
+                outgoing.writeHead(502).end();
+            }
         });
+        incoming.on('error', () => onward.destroy());
         incoming.pipe(onward);
     };
 
