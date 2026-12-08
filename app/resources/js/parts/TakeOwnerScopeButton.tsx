@@ -10,15 +10,21 @@ function csrfToken(): string {
 }
 
 /**
- * `location` as a path of this origin, or null. The URL parser drops tabs and newlines and reads `\`
- * as `/`, so the resolved origin is compared, not the text.
+ * `location` resolved on this origin, or null when it is not a plain path of it. The URL parser drops
+ * tabs and newlines, reads `\` as `/` and removes dot segments, so the resolved URL is checked and
+ * that same URL is followed; a resolved path that starts with `//` is refused too.
  */
-function ownPath(location: string): string | null {
+function ownUrl(location: string): URL | null {
     if (!location.startsWith('/')) {
         return null;
     }
-    const url = new URL(location, window.location.origin);
-    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : null;
+    let url: URL;
+    try {
+        url = new URL(location, window.location.origin);
+    } catch {
+        return null;
+    }
+    return url.origin === window.location.origin && !url.pathname.startsWith('//') ? url : null;
 }
 
 /**
@@ -57,12 +63,12 @@ export default function TakeOwnerScopeButton({ cache, name }: { cache: string; n
                 errors?: Record<string, unknown>;
             } | null;
             if (response.ok && typeof body?.location === 'string') {
-                const path = ownPath(body.location);
-                if (path === null) {
+                const url = ownUrl(body.location);
+                if (url === null) {
                     setProblem('The app named an address outside itself. It was not followed.');
                     return;
                 }
-                window.location.assign(path);
+                window.location.assign(url.href);
                 return;
             }
             if (response.status === 401 && typeof body?.message === 'string') {

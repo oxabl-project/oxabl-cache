@@ -127,6 +127,7 @@ test('a recovery whose grant the server refuses lands on the caches page with it
     // server through a proxy that refuses the grant once.
     const proxy = await startRefusingProxy(world.server);
     let app: Awaited<ReturnType<typeof startApp>> | undefined;
+    let failure: unknown = null;
     try {
         app = await startApp(proxy.url);
         const name = `Cache ${newSubject()}`;
@@ -152,8 +153,17 @@ test('a recovery whose grant the server refuses lands on the caches page with it
         await world.idp.signInWith('echo', subject);
         await page.getByRole('button', { name: 'Sign in' }).click();
         await expect(page).toHaveURL(cachePage(app, cache));
-    } finally {
-        await Promise.allSettled([app?.stop(), proxy.stop()]);
+    } catch (error) {
+        failure = error;
+    }
+    // Both always stop; the test's own failure wins over a failed stop.
+    const stopped = await Promise.allSettled([app?.stop(), proxy.stop()]);
+    if (failure !== null) {
+        throw failure;
+    }
+    const failed = stopped.find((result) => result.status === 'rejected');
+    if (failed !== undefined) {
+        throw failed.reason;
     }
 });
 
@@ -174,6 +184,11 @@ test('the recovery button follows only an address of the app itself', async ({ p
         '/\\example.test/elsewhere',
         '/\t/example.test/elsewhere',
         '/\n\\example.test/elsewhere',
+        '/.//example.test/elsewhere',
+        '/..//example.test/elsewhere',
+        '/./%2E%2E//example.test/elsewhere',
+        '/.//\\example.test/elsewhere',
+        '/./\t/example.test/elsewhere',
         'https://example.test/elsewhere',
     ]) {
         await page.route('**/caches/*/owner-scope', async (route) =>
@@ -185,6 +200,22 @@ test('the recovery button follows only an address of the app itself', async ({ p
         await page.unroute('**/caches/*/owner-scope');
     }
     expect(left, 'the browser asked for no address outside the app').toEqual([]);
+});
+
+test('the recovery button shows why when the session has ended', async ({ page, app, world }) => {
+    const name = `Cache ${newSubject()}`;
+    await world.newCache(name);
+    await signInWith(page, app, world, [{ cache: null, scopes: ['tenant:admin'] }]);
+
+    await page.route('**/caches/*/owner-scope', async (route) =>
+        route.fulfill({
+            status: 401,
+            json: { message: 'Sign in to the cache again.' },
+            contentType: 'application/json',
+        }),
+    );
+    await page.getByRole('button', { name: `Take the owner's scopes on ${name}` }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Sign in to the cache again.' })).toBeVisible();
 });
 
 test('the sign-in settings of a member who is not a tenant admin lead to the sign-in, and the sign-in back', async ({
