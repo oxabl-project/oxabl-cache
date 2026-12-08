@@ -119,7 +119,19 @@ pub async fn show(
         }
     };
     if !me.tenant_admin {
-        return Ok(Response::new(inertia::render("SignInSettingsDenied", props! {})));
+        // The page's sign-in link comes back here.
+        Member::return_after_sign_in(&session, &member.place, SETTINGS_PATH);
+        // At the root the sign-in needs the tenant the member's address named.
+        let tenant = member
+            .tenant_in_address
+            .as_ref()
+            .filter(|_| member.place == Place::Root)
+            .map(ToString::to_string);
+
+        return Ok(Response::new(inertia::render(
+            "SignInSettingsDenied",
+            props! { tenant => tenant },
+        )));
     }
 
     let (sign_in, issuers, policies) = task::join!(

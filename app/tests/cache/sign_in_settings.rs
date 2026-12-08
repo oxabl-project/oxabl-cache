@@ -277,8 +277,10 @@ async fn a_member_who_is_not_a_tenant_admin_is_told_to_sign_in_as_one_on_a_page_
         .with_session(member_session(TOKEN))
         .await
         .assert_ok()
+        .assert_session_has("member_sign_in_return_to", SETTINGS)
         .assert_inertia()
-        .component("SignInSettingsDenied");
+        .component("SignInSettingsDenied")
+        .equals("tenant", context().tenant.to_string().as_str());
     assert_eq!(http.sent().len(), 1, "only /v1/me");
 }
 

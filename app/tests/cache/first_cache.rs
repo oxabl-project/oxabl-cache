@@ -359,7 +359,6 @@ async fn the_sessions_own_placeholder_needs_no_confirmation_but_a_second_key_doe
 
 #[laravel::test]
 async fn what_the_server_cannot_say_about_the_cache_or_the_admin_grants_nothing(app: Application) {
-    let cache = context().cache;
     let keys = Recorded::load("owner_keys.200");
     let standing = Recorded::load("tenant_grants.200");
     let listing = admin_listing_roster(0);
@@ -382,7 +381,6 @@ async fn what_the_server_cannot_say_about_the_cache_or_the_admin_grants_nothing(
         .await
         .assert_invalid_messages(&[("owner_scope", "Your standing scopes could not be read")]);
     no_grants.assert_not_sent(grant_put);
-    let _ = cache;
 }
 
 #[laravel::test]
@@ -412,9 +410,67 @@ async fn a_recovery_the_server_refuses_says_so_on_the_caches_page(app: Applicati
         );
 }
 
+/// The button's request: JSON, no `X-Inertia`.
+fn take_scopes_as_json<'a>(
+    app: &'a Application,
+    body: Value,
+    session: Value,
+) -> impl std::future::Future<Output = TestResponse> + 'a {
+    let cache = context().cache;
+    async move {
+        app.post(format!("/caches/{cache}/owner-scope"))
+            .header("accept", "application/json")
+            .with_session(session)
+            .json(body)
+            .await
+    }
+}
+
+#[laravel::test]
+async fn the_buttons_recovery_the_server_refuses_keeps_its_notice_for_the_caches_page(app: Application) {
+    let http = recovery_server(admin_listing_roster(0), json!([PLACEHOLDER]), json!([]), 503);
+
+    let taken = take_scopes_as_json(&app, json!({}), session_with_placeholder()).await;
+    taken
+        .assert_ok()
+        .assert_exact_json(json!({"location": "/caches"}))
+        .assert_session_missing("member_sign_in_reason");
+    http.assert_sent(grant_put);
+    drop(http);
+
+    // The button sets the location itself, so this is the first page to load and it still has the flash.
+    let _listing = serve(&[me_as(false)]);
+    app.get("/caches")
+        .with_cookies_from(&taken)
+        .await
+        .assert_inertia()
+        .flash(
+            "notice",
+            json!({
+                "kind": "error",
+                "message": "The owner's scopes on codebase could not be granted \
+                            (the cache server answered 503: unavailable). Try again.",
+            }),
+        );
+}
+
+#[laravel::test]
+async fn the_buttons_recovery_that_succeeds_names_the_sign_in_in_a_body_and_not_a_redirect(app: Application) {
+    let tenant = context().tenant;
+    let cache = context().cache;
+    let http = recovery_server(admin_listing_roster(0), json!([PLACEHOLDER]), json!([]), 204);
+
+    take_scopes_as_json(&app, json!({}), session_with_placeholder())
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({"location": format!("/sign-in?reason=owner_scope&tenant={tenant}")}))
+        .assert_session_has("member_sign_in_return_to", format!("/caches/{cache}"))
+        .assert_session_has("member_sign_in_reason", "owner_scope");
+    http.assert_sent(grant_put);
+}
+
 #[laravel::test]
 async fn nobody_takes_the_owners_scopes_on_a_cache_with_a_roster_or_without_tenant_admin(app: Application) {
-    let cache = context().cache;
     let with_roster = serve(&[admin_listing_roster(1), Recorded::load("grant_put.204")]);
     take_scopes(&app, json!({"confirm_foreign_keys": true}), member_session(TOKEN))
         .await
@@ -434,7 +490,6 @@ async fn nobody_takes_the_owners_scopes_on_a_cache_with_a_roster_or_without_tena
         .await
         .assert_not_found();
     unknown.assert_sent_count(1);
-    let _ = cache;
 }
 
 #[laravel::test]
@@ -514,6 +569,34 @@ async fn the_first_owners_key_replaces_the_placeholder_the_cache_was_created_wit
 
     let mut expected = kept;
     expected.push(json!(OWNER_KEY));
+    http.assert_sent(|request| request.method().as_str() == "PUT" && request.data() == json!({"owner_keys": expected}));
+}
+
+#[laravel::test]
+async fn a_placeholder_held_for_another_cache_leaves_this_caches_keys_alone(app: Application) {
+    let cache = context().cache;
+    let other = "c_00000000000000000000000001";
+    let http = owner_keys_server();
+    let mut session = member_session(TOKEN);
+    session["placeholder_owner_keys"] = json!({ other: PLACEHOLDER });
+    let mut expected: Vec<Value> = Recorded::load("owner_keys.200").body.expect("a body")["owner_keys"]
+        .as_array()
+        .expect("keys")
+        .clone();
+    assert!(
+        expected.contains(&json!(PLACEHOLDER)),
+        "the recording holds the key that the other cache's placeholder names"
+    );
+    expected.push(json!(OWNER_KEY));
+
+    app.post(format!("/caches/{cache}/owner/owner-keys"))
+        .header("accept", "application/json")
+        .with_session(session)
+        .json(json!({"key": OWNER_KEY}))
+        .await
+        .assert_status(204)
+        .assert_session_has(&format!("placeholder_owner_keys.{other}"), PLACEHOLDER);
+
     http.assert_sent(|request| request.method().as_str() == "PUT" && request.data() == json!({"owner_keys": expected}));
 }
 

@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
+import { startApp } from './support/app';
 import { expect, policyTest as test } from './support/fixtures';
 import { panel } from './support/flows';
 import { newSubject, signInWith } from './support/members';
 import { cachePage, ownerPanel } from './support/owner';
+import { startRefusingProxy } from './support/refusing_proxy';
 import { namePair, openWizard, testSignIn } from './support/wizard';
 import type { World } from './support/world';
 
@@ -116,14 +118,89 @@ test('the cache page of a tenant admin without the owner scopes offers them, and
     await expect(take).toBeEnabled();
 });
 
-test('the sign-in settings of a member who is not a tenant admin lead to the sign-in', async ({ page, app, world }) => {
-    await signInWith(page, app, world, []);
+test('a recovery whose grant the server refuses lands on the caches page with its notice, and works on a retry', async ({
+    page,
+    world,
+}) => {
+    test.setTimeout(90_000);
+    // The app's calls to the cache server do not pass the browser, so this test's app talks to the
+    // server through a proxy that refuses the grant once.
+    const proxy = await startRefusingProxy(world.server);
+    const app = await startApp(proxy.url);
+    try {
+        const name = `Cache ${newSubject()}`;
+        const cache = await world.newCache(name);
+        const subject = await signInWith(page, app, world, [{ cache: null, scopes: ['tenant:admin'] }]);
+
+        proxy.refuseGrants(true);
+        const take = page.getByRole('button', { name: `Take the owner's scopes on ${name}` });
+        await take.click();
+        await page.getByRole('checkbox').click();
+        await take.click();
+        const notice = page.locator('[data-state=flash]');
+        await expect(notice).toContainText(`The owner's scopes on ${name} could not be granted`);
+        await expect(notice).toContainText('the cache server answered 503');
+        await expect(page).toHaveURL(`${app.origin}/caches`);
+        expect(proxy.refused(), 'the app asked for the grant and the server refused it').toBe(1);
+
+        proxy.refuseGrants(false);
+        await take.click();
+        await page.getByRole('checkbox').click();
+        await take.click();
+        await expect(page.getByText("You hold the owner's scopes on the cache now.")).toBeVisible();
+        await world.idp.signInWith('echo', subject);
+        await page.getByRole('button', { name: 'Sign in' }).click();
+        await expect(page).toHaveURL(cachePage(app, cache));
+    } finally {
+        await app.stop();
+        await proxy.stop();
+    }
+});
+
+test('the recovery button follows only an address of the app itself', async ({ page, app, world }) => {
+    const name = `Cache ${newSubject()}`;
+    await world.newCache(name);
+    await signInWith(page, app, world, [{ cache: null, scopes: ['tenant:admin'] }]);
+
+    const left: string[] = [];
+    await page.route(/^https?:\/\/example\.test\//u, async (route) => {
+        left.push(route.request().url());
+        await route.abort();
+    });
+    const before = page.url();
+    const take = page.getByRole('button', { name: `Take the owner's scopes on ${name}` });
+    for (const location of [
+        '//example.test/elsewhere',
+        '/\\example.test/elsewhere',
+        'https://example.test/elsewhere',
+    ]) {
+        await page.route('**/caches/*/owner-scope', async (route) =>
+            route.fulfill({ json: { location }, contentType: 'application/json' }),
+        );
+        await take.click();
+        await expect(page.getByRole('alert').filter({ hasText: 'outside itself' }), location).toBeVisible();
+        expect(page.url(), location).toBe(before);
+        await page.unroute('**/caches/*/owner-scope');
+    }
+    expect(left, 'the browser asked for no address outside the app').toEqual([]);
+});
+
+test('the sign-in settings of a member who is not a tenant admin lead to the sign-in, and the sign-in back', async ({
+    page,
+    app,
+    world,
+}) => {
+    const subject = await signInWith(page, app, world, []);
 
     await page.goto(`${app.origin}/settings/sign-in`);
     const denied = page.locator('[data-state=needs-tenant-admin]');
     await expect(denied).toContainText('Your cache session is not one');
     await denied.getByRole('link', { name: 'Sign in as a tenant administrator' }).click();
     await expect(page.getByRole('status')).toContainText('Sign in to the caches as a tenant administrator');
+    await world.idp.signInWith('echo', subject);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(`${app.origin}/settings/sign-in`);
+    await expect(page.locator('[data-state=needs-tenant-admin]')).toBeVisible();
 });
 
 test('the sign-in page says the owner scopes were taken only after a tenant admin took them', async ({ page, app }) => {

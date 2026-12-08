@@ -418,6 +418,22 @@ async fn a_removed_member_reaches_none_of_the_organizations_cache_pages(app: App
 }
 
 #[laravel::test(app = hosted)]
+async fn the_denied_settings_send_the_sign_in_back_to_the_organizations_own_settings(app: Application) {
+    let world = World::new().await;
+    let _http = serve(&[Recorded::load("me.200")]);
+
+    app.get(path(&world.first, "/settings/sign-in"))
+        .acting_as(&world.ada)
+        .with_session(two_sessions(&world))
+        .await
+        .assert_ok()
+        .assert_session_has("member_sign_in_return_to", path(&world.first, "/settings/sign-in"))
+        .assert_inertia()
+        .component("SignInSettingsDenied")
+        .equals("tenant", Value::Null);
+}
+
+#[laravel::test(app = hosted)]
 async fn a_sign_in_goes_back_to_the_organizations_page_that_asked_for_it_and_to_no_other(app: Application) {
     let world = World::new().await;
     let _http = serve(&[Recorded::load("login_config.200"), Recorded::load("exchange.200")]);

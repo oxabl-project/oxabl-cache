@@ -9,6 +9,11 @@ function csrfToken(): string {
     return cookie === undefined ? '' : decodeURIComponent(cookie.slice('XSRF-TOKEN='.length));
 }
 
+/** Whether `location` is a path of this origin: one `/` first, and no second `/` or `\` after it. */
+function isOwnPath(location: string): boolean {
+    return location.startsWith('/') && !location.startsWith('//') && !location.startsWith('/\\');
+}
+
 /**
  * A tenant admin takes the owner's scopes on a cache with no roster: the app grants them and sends
  * the admin to sign in again, since a session keeps the grants it was opened with. A cache that
@@ -23,13 +28,15 @@ export default function TakeOwnerScopeButton({ cache, name }: { cache: string; n
     const [agreed, setAgreed] = useState(false);
 
     // A plain request, not an Inertia visit: a cache's page answers a visit with a full page load,
-    // which would drop the warning and the checkbox.
+    // which would drop the warning and the checkbox. The app answers `{ location }` and the page
+    // goes there, so a flashed notice is kept for that page: a followed redirect would use it up.
     const take = async (): Promise<void> => {
         setBusy(true);
         setProblem(null);
         try {
             const response = await fetch(`${base}/caches/${encodeURIComponent(cache)}/owner-scope`, {
                 method: 'POST',
+                redirect: 'error',
                 headers: {
                     'Content-Type': 'application/json',
                     Accept: 'application/json',
@@ -37,17 +44,18 @@ export default function TakeOwnerScopeButton({ cache, name }: { cache: string; n
                 },
                 body: JSON.stringify({ confirm_foreign_keys: warning !== null && agreed }),
             });
-            const next = response.headers.get('x-inertia-location');
-            if (next !== null && next.startsWith('/')) {
-                window.location.assign(next);
+            const body = (await response.json().catch(() => null)) as {
+                location?: unknown;
+                errors?: Record<string, unknown>;
+            } | null;
+            if (response.ok && typeof body?.location === 'string') {
+                if (!isOwnPath(body.location)) {
+                    setProblem('The app named an address outside itself. It was not followed.');
+                    return;
+                }
+                window.location.assign(body.location);
                 return;
             }
-            // Without an Inertia header the app answers a success with a redirect to the sign-in.
-            if (response.redirected && new URL(response.url).origin === window.location.origin) {
-                window.location.assign(response.url);
-                return;
-            }
-            const body = (await response.json().catch(() => null)) as { errors?: Record<string, unknown> } | null;
             const confirm = body?.errors?.['confirm'];
             const first = Object.values(body?.errors ?? {})[0];
             const text = (value: unknown): string | null =>

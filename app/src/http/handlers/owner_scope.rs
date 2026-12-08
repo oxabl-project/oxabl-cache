@@ -6,7 +6,8 @@
 use laravel::inertia;
 use laravel::prelude::*;
 use laravel::routing::Params;
-use laravel::validation::{InvalidInput, invalid};
+use laravel::validation::{InvalidInput, ValidRequest, invalid};
+use serde_json::json;
 
 use crate::cache::{CacheClient, CacheId, Error, Me, OwnerKey};
 use crate::http::handlers::owner::{CacheAddress, cache_of};
@@ -36,7 +37,7 @@ pub async fn store(
     client: Inject<CacheClient>,
     session: Session,
     Params(CacheAddress { cache: address }): Params<CacheAddress>,
-    Valid(input): Valid<TakeScopes>,
+    input: ValidRequest<TakeScopes>,
 ) -> laravel::Result<Response> {
     let cache = cache_of(&address)?;
     let me = client.me(&member.token).await.map_err(refused)?;
@@ -78,16 +79,14 @@ pub async fn store(
         }
     }
 
-    take_owner_scope(
-        &client,
-        &member,
-        &session,
-        &me,
-        &cache,
-        &scopes,
-        Created::No(&listed.display_name),
-    )
-    .await
+    let taking = Taking {
+        cache: &cache,
+        scopes: &scopes,
+        name: Created::No(&listed.display_name),
+        answer: Answer::of(input.request()),
+    };
+
+    take_owner_scope(&client, &member, &session, &me, taking).await
 }
 
 fn invalid_error(field: &str, message: String) -> laravel::Error {
@@ -123,6 +122,39 @@ pub enum Created<'a> {
     No(&'a str),
 }
 
+/// How the browser reads the answer: an Inertia visit follows a location header, a plain JSON
+/// request reads `location` from the body, and anything else gets a redirect.
+#[derive(Clone, Copy)]
+pub enum Answer {
+    Inertia,
+    Json,
+}
+
+impl Answer {
+    pub fn of(request: &Request) -> Self {
+        if request.header("x-inertia").is_none() && request.wants_json() {
+            Self::Json
+        } else {
+            Self::Inertia
+        }
+    }
+
+    fn to(self, location: String) -> laravel::Result<Response> {
+        match self {
+            Self::Inertia => Ok(Response::new(inertia::location(location)?)),
+            Self::Json => Ok(Json(json!({ "location": location })).into_response()),
+        }
+    }
+}
+
+/// What `take_owner_scope` grants and how it answers.
+pub struct Taking<'a> {
+    pub cache: &'a CacheId,
+    pub scopes: &'a [String],
+    pub name: Created<'a>,
+    pub answer: Answer,
+}
+
 /// Grants the member `scopes` on `cache` and sends them to sign in again, back to the cache's
 /// page. When the grant fails, the caches page says so and offers it again.
 pub async fn take_owner_scope(
@@ -130,10 +162,14 @@ pub async fn take_owner_scope(
     member: &Member,
     session: &Session,
     me: &Me,
-    cache: &CacheId,
-    scopes: &[String],
-    name: Created<'_>,
+    taking: Taking<'_>,
 ) -> laravel::Result<Response> {
+    let Taking {
+        cache,
+        scopes,
+        name,
+        answer,
+    } = taking;
     let page = format!("/caches/{cache}");
     let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
     match client.put_grant(&member.token, &me.principal, cache, &scopes).await {
@@ -150,13 +186,13 @@ pub async fn take_owner_scope(
             };
             inertia::flash("notice", Notice::error(message))?;
 
-            return Ok(Response::new(inertia::location(member.place.path("/caches"))?));
+            return answer.to(member.place.path("/caches"));
         }
     }
     Member::return_after_sign_in(session, &member.place, &page);
     Member::explain_sign_in(session, OWNER_SCOPE_REASON);
 
-    Ok(Response::new(inertia::location(sign_in_again(member))?))
+    answer.to(sign_in_again(member))
 }
 
 /// The sign-in page, saying why. At the root it names the tenant the session's address named.

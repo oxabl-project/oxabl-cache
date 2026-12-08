@@ -6,11 +6,13 @@ use std::collections::BTreeMap;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::task;
-use laravel::validation::invalid;
+use laravel::validation::{ValidRequest, invalid};
 use serde::Serialize;
 
 use crate::cache::{AdminCache, CacheClient, CacheId, CacheSummary, Error, Me, OwnerKey};
-use crate::http::handlers::owner_scope::{Created, OWNER_SCOPES, remember_placeholder, take_owner_scope};
+use crate::http::handlers::owner_scope::{
+    Answer, Created, OWNER_SCOPES, Taking, remember_placeholder, take_owner_scope,
+};
 use crate::http::member::{Member, refused};
 
 /// Most caches whose pending join requests the list counts; the rest show no count.
@@ -140,7 +142,7 @@ pub async fn store(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
     session: Session,
-    Valid(input): Valid<NewCache>,
+    input: ValidRequest<NewCache>,
 ) -> laravel::Result<Response> {
     let name = input.display_name.trim();
     if name.is_empty() || name.chars().count() > DISPLAY_NAME_CHARS_MAX || name.chars().any(char::is_control) {
@@ -167,7 +169,14 @@ pub async fn store(
     remember_placeholder(&session, &cache, &key);
     let scopes: Vec<String> = OWNER_SCOPES.iter().map(|scope| (*scope).to_owned()).collect();
 
-    take_owner_scope(&client, &member, &session, &me, &cache, &scopes, Created::Yes(name)).await
+    let taking = Taking {
+        cache: &cache,
+        scopes: &scopes,
+        name: Created::Yes(name),
+        answer: Answer::of(input.request()),
+    };
+
+    take_owner_scope(&client, &member, &session, &me, taking).await
 }
 
 /// What the form says when the server gave no cache. The server commits a cache before it answers,
