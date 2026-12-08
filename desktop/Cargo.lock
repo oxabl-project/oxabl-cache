@@ -3447,7 +3447,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-client"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -3490,7 +3490,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -3511,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-e2e"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
