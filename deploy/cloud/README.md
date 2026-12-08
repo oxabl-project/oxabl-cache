@@ -8,6 +8,7 @@ The hosted service on Laravel Cloud: the cache server and the app as two applica
 | `db-url.sh` | Reads a database URL on stdin and prints the one the server connects with. Inside Cloud the host `ep-<endpoint>.aws-<region>.pg.laravel.cloud` serves a certificate that does not match its name, so it becomes `ep-<endpoint>.<region>.aws.neon.tech`. Any other URL passes through unchanged. |
 | `server.toml` | The server's configuration. No secret and no address of one deployment: secrets come through `*_env` keys, the addresses through `OXABL_CACHED_*` variables set in Cloud. `crates/oxabl-cache-server/tests/single_node/cloud_config.rs` loads it with the server's own loader. |
 | `build-app.sh` | The app's build command on Cloud (`sh ../deploy/cloud/build-app.sh`): the WebAssembly bindings, the frontend and the release binary, with the exact `wasm-bindgen-cli` and pnpm versions the repository pins. |
+| `wasm-std.sh` | Adds the `wasm32-unknown-unknown` standard library to a toolchain that lacks it, as Cloud's buildpack does: the official `rust-std` archive of the pinned version, checked against its pinned SHA-256. `build-app.sh` runs it; with the target present it does nothing. `crates/oxabl-cache-server/tests/single_node/cloud_build.rs` tests it with a stub `rustc`. |
 | `smoke.sh` | Checks a deployed pair from outside, with no secret: `smoke.sh https://cache.example.com https://app.example.com`. |
 | `smoke-local.sh` | Runs `smoke.sh` against a local pair, then breaks the pair twice and checks that `smoke.sh` fails. |
 

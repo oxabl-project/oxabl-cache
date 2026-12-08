@@ -21,13 +21,9 @@ if ! wasm-bindgen --version 2>/dev/null | grep -qx "wasm-bindgen $bindgen"; then
   PATH="$tools/bin:$PATH"
 fi
 
-# Cloud's buildpack installs the toolchain of rust-toolchain.toml without its targets, so rustup
-# adds the WebAssembly target here. Without rustup (the nix shell), the toolchain must have it.
-if command -v rustup >/dev/null 2>&1; then
-  if ! (cd "$app" && rustup target list --installed) | grep -qx wasm32-unknown-unknown; then
-    (cd "$app" && rustup target add wasm32-unknown-unknown)
-  fi
-fi
+# Cloud's buildpack installs the toolchain of rust-toolchain.toml without its targets and
+# without rustup; this adds the WebAssembly standard library when it is missing.
+(cd "$app" && sh "$root/deploy/cloud/wasm-std.sh" "$root/target/cloud-tools")
 
 pnpm_version=$(sed -n 's/^ *"packageManager": "pnpm@\([^"]*\)".*/\1/p' "$app/package.json")
 [ -n "$pnpm_version" ] || { echo "build-app: no pnpm version in app/package.json" >&2; exit 1; }
