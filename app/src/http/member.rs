@@ -24,6 +24,7 @@ use crate::hosted::accounts::recent::RECENT_SECONDS;
 /// The session key of the member's cache session, self-hosted.
 pub const MEMBER: &str = "member";
 const RETURN_TO: &str = "member_sign_in_return_to";
+const SIGN_IN_REASON: &str = "member_sign_in_reason";
 /// The session key of the organizations' cache sessions in the hosted service, by public id.
 pub const ORG_MEMBERS: &str = "org_members";
 const TENANT_ADMIN: &str = "tenant:admin";
@@ -210,10 +211,22 @@ impl Member {
         session.put(RETURN_TO, place.path(path));
     }
 
+    /// Remembers why the next sign-in page is shown, for a reason that states something about the
+    /// session: the page may not take it from the address.
+    pub fn explain_sign_in(session: &Session, reason: &str) {
+        session.put(SIGN_IN_REASON, reason.to_owned());
+    }
+
+    /// The reason [`Self::explain_sign_in`] kept, until a sign-in finishes.
+    pub fn sign_in_explained_by(session: &Session) -> Option<String> {
+        session.get(SIGN_IN_REASON)
+    }
+
     /// Where a finished sign-in of `place` goes: the page that asked to sign in again, else
     /// `default`. An organization's sign-in goes only to one of that organization's pages.
     pub fn take_return_to(session: &Session, place: &Place, default: String) -> String {
         let own = place.path("/");
+        session.forget(SIGN_IN_REASON);
         session
             .pull::<String>(RETURN_TO)
             .filter(|path| path.starts_with(&own) && !path.starts_with("//"))

@@ -6,23 +6,37 @@
 use laravel::inertia;
 use laravel::prelude::*;
 use laravel::routing::Params;
+use laravel::validation::{InvalidInput, invalid};
 
 use crate::cache::{CacheClient, CacheId, Error, Me, OwnerKey};
 use crate::http::handlers::owner::{CacheAddress, cache_of};
+use crate::http::handlers::sign_in_settings::Notice;
 use crate::http::member::{Member, Place, refused};
 
 /// What the person who makes the first owner holds on the cache: an owner's token scopes, and
 /// `write:personal` so that their own computer may write once it joins.
 pub const OWNER_SCOPES: [&str; 3] = ["read", "write:personal", "cache:admin"];
 
+/// The reason the sign-in page shows after the admin took the owner's scopes; the page says it only
+/// when the session holds it.
+pub const OWNER_SCOPE_REASON: &str = "owner_scope";
+
 /// The session key of the placeholder owner keys of the caches this browser created, by cache id.
 const PLACEHOLDERS: &str = "placeholder_owner_keys";
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct TakeScopes {
+    /// The admin read that the cache already holds owner keys, and takes the owner's scopes anyway.
+    pub confirm_foreign_keys: Option<bool>,
+}
 
 pub async fn store(
     Authenticated(member): Authenticated<Member>,
     client: Inject<CacheClient>,
     session: Session,
     Params(CacheAddress { cache: address }): Params<CacheAddress>,
+    Valid(input): Valid<TakeScopes>,
 ) -> laravel::Result<Response> {
     let cache = cache_of(&address)?;
     let me = client.me(&member.token).await.map_err(refused)?;
@@ -38,31 +52,109 @@ pub async fn store(
         return Err(laravel::abort(409));
     }
 
-    take_owner_scope(&client, &member, &session, &me, &cache).await
+    // A cache made on the command line holds its owner's key from the start, with no roster until
+    // the owner publishes it. Taking the scopes then needs the admin's word, checked here.
+    let held = client.owner_keys(&member.token, &cache).await.map_err(refused_keys)?;
+    let own = placeholder_of(&session, &cache);
+    let foreign = held.iter().filter(|key| Some(*key) != own.as_ref()).count();
+    if foreign > 0 && input.confirm_foreign_keys != Some(true) {
+        invalid!(confirm => format!(
+            "This cache has {foreign} owner key{} but no roster. Its owner may be publishing it from the command line, \
+             and your first owner would take that owner's place. Take the owner's scopes only if you mean to.",
+            if foreign == 1 { "" } else { "s" },
+        ));
+    }
+
+    // The grant replaces the principal's scopes on the cache, so the ones it holds stay in it.
+    let standing = client.grants(&member.token).await.map_err(refused_grants)?;
+    let mut scopes: Vec<String> = OWNER_SCOPES.iter().map(|scope| (*scope).to_owned()).collect();
+    for scope in standing
+        .iter()
+        .filter(|grant| grant.principal == me.principal && grant.cache.as_ref() == Some(&cache))
+        .flat_map(|grant| &grant.scopes)
+    {
+        if !scopes.contains(scope) {
+            scopes.push(scope.clone());
+        }
+    }
+
+    take_owner_scope(
+        &client,
+        &member,
+        &session,
+        &me,
+        &cache,
+        &scopes,
+        Created::No(&listed.display_name),
+    )
+    .await
 }
 
-/// Grants the member [`OWNER_SCOPES`] on `cache` and sends them to sign in again, back to the
-/// cache's page. When the grant fails, the caches page offers it again.
+fn invalid_error(field: &str, message: String) -> laravel::Error {
+    let mut errors = InvalidInput::new();
+    errors.add(field, message);
+
+    errors.into()
+}
+
+fn refused_keys(error: Error) -> laravel::Error {
+    match error {
+        Error::Unauthenticated => refused(error),
+        error => invalid_error(
+            "owner_keys",
+            format!("The cache's owner keys could not be read: {error}."),
+        ),
+    }
+}
+
+fn refused_grants(error: Error) -> laravel::Error {
+    match error {
+        Error::Unauthenticated => refused(error),
+        error => invalid_error(
+            "owner_scope",
+            format!("Your standing scopes could not be read: {error}."),
+        ),
+    }
+}
+
+/// Whether the caches page that the admin comes back to names a cache the admin just made.
+pub enum Created<'a> {
+    Yes(&'a str),
+    No(&'a str),
+}
+
+/// Grants the member `scopes` on `cache` and sends them to sign in again, back to the cache's
+/// page. When the grant fails, the caches page says so and offers it again.
 pub async fn take_owner_scope(
     client: &CacheClient,
     member: &Member,
     session: &Session,
     me: &Me,
     cache: &CacheId,
+    scopes: &[String],
+    name: Created<'_>,
 ) -> laravel::Result<Response> {
     let page = format!("/caches/{cache}");
-    match client
-        .put_grant(&member.token, &me.principal, cache, &OWNER_SCOPES)
-        .await
-    {
+    let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
+    match client.put_grant(&member.token, &me.principal, cache, &scopes).await {
         Ok(()) => {}
         Err(error @ Error::Unauthenticated) => return Err(refused(error)),
         Err(error) => {
             tracing::warn!(%error, %cache, "the owner's scopes could not be granted");
+            let message = match name {
+                Created::Yes(name) => format!(
+                    "The cache {name} is created, but the owner's scopes on it could not be granted ({error}). \
+                     Use \"Take the owner's scopes\" on its row."
+                ),
+                Created::No(name) => format!("The owner's scopes on {name} could not be granted ({error}). Try again."),
+            };
+            inertia::flash("notice", Notice::error(message))?;
+
             return Ok(Response::new(inertia::location(member.place.path("/caches"))?));
         }
     }
     Member::return_after_sign_in(session, &member.place, &page);
+    Member::explain_sign_in(session, OWNER_SCOPE_REASON);
 
     Ok(Response::new(inertia::location(sign_in_again(member))?))
 }

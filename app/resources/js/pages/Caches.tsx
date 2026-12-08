@@ -1,6 +1,7 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import FirstCacheGuide from '../parts/FirstCacheGuide';
 import { formatInstant } from '../parts/format';
+import { noticeOf } from '../parts/notice';
 import NewCacheForm from '../parts/NewCacheForm';
 import { usePlace } from '../parts/organization';
 import Section from '../parts/Panel';
@@ -39,10 +40,16 @@ interface Props {
 /** Everything comes with the page, so nothing on it moves after the first paint. */
 export default function Caches({ list, admin, pending }: Props) {
     const { base } = usePlace();
+    const notice = noticeOf(usePage().flash['notice']);
 
     return (
         <div className="flex flex-col gap-8">
             <h1>Caches</h1>
+            {notice !== null && (
+                <p className={notice.kind === 'error' ? 'notice error' : 'notice'} role="alert" data-state="flash">
+                    {notice.message}
+                </p>
+            )}
             {list.status === 'failed' ? (
                 <p className="notice error" role="alert">
                     {list.message}

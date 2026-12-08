@@ -79,7 +79,7 @@ function UsagePanel({ usage }: { usage: Usage }) {
 
 /** An organization's home: whether its caches can be reached yet, its usage, and the account's role in it. */
 export default function Organization({ organization, role, usage, can }: Props) {
-    const tenantAdmin = usePlace().organization?.tenant_admin === true;
+    const signInSettings = usePlace().organization?.sign_in_settings === true;
 
     return (
         <div className="flex max-w-3xl flex-col gap-8">
@@ -102,10 +102,10 @@ export default function Organization({ organization, role, usage, can }: Props) 
                             <p>
                                 {/* A full page load: the cache pages' policy names the identity provider. */}
                                 <a href={`/orgs/${organization.id}/caches`}>
-                                    {tenantAdmin ? 'Open the caches, or create one' : 'Sign in to the caches'}
+                                    {signInSettings ? 'Open the caches' : 'Sign in to the caches'}
                                 </a>
                             </p>
-                            {tenantAdmin && (
+                            {signInSettings && (
                                 <p>
                                     <a href={`/orgs/${organization.id}/settings/sign-in`}>Sign-in settings</a>: the
                                     identity provider people sign in with, and the access policies that let them in.

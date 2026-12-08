@@ -1,5 +1,6 @@
 import { usePage } from '@inertiajs/react';
 import AccessPoliciesPanel from '../parts/AccessPoliciesPanel';
+import { noticeOf } from '../parts/notice';
 import FlowClientsPanel from '../parts/FlowClientsPanel';
 import ProofConfirmation from '../parts/ProofConfirmation';
 import SignInPairPanel from '../parts/SignInPairPanel';
@@ -12,19 +13,6 @@ interface Props {
     policies: Panel<AccessPolicy[]>;
     caches: CacheChoice[];
     proof: WaitingProof | null;
-}
-
-interface Notice {
-    kind: 'ok' | 'error';
-    message: string;
-}
-
-function noticeOf(value: unknown): Notice | null {
-    if (typeof value !== 'object' || value === null) {
-        return null;
-    }
-    const { kind, message } = value as Record<string, unknown>;
-    return (kind === 'ok' || kind === 'error') && typeof message === 'string' ? { kind, message } : null;
 }
 
 /** How people of the tenant sign in. Everything comes with the page, so nothing on it moves after the first paint. */

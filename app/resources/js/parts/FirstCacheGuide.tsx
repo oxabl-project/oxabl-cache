@@ -41,8 +41,8 @@ export default function FirstCacheGuide({ stage, settings }: { stage: GuideStage
                 {stage === 'owned' && <>The cache has a roster, with its first owner.</>}
             </li>
             <li data-step="cache-toml">
-                Commit <code>.oxabl/cache.toml</code> at the repository root. The cache's page shows the file once the
-                first roster is published. It holds no secret; every command reads the server, the tenant and the
+                Commit <code>.oxabl/cache.toml</code> at the repository root, once the first roster is published: the
+                cache's page shows the file. It holds no secret; every command reads the server, the tenant and the
                 sign-in from it.
             </li>
             <li data-step="cli">

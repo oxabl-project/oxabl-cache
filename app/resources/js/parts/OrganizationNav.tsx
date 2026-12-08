@@ -19,7 +19,7 @@ export default function OrganizationNav({ id, name, manager }: Props) {
     const place = usePlace().organization;
     const deleting = place?.deleting === true;
     const billing = !deleting && (place?.role === 'owner' || place?.role === 'billing');
-    const signInSettings = !deleting && place?.tenant_admin === true;
+    const signInSettings = !deleting && place?.sign_in_settings === true;
 
     return (
         <div className="flex flex-col gap-3">

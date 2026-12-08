@@ -76,8 +76,14 @@ test('a tenant admin without the owner scopes on a cache with no owner takes the
     const cache = await world.newCache(name);
     const subject = await signInWith(page, app, world, [{ cache: null, scopes: ['tenant:admin'] }]);
 
-    // The cache's own page needs a scope on it; the caches page lists it for a tenant admin.
-    await page.getByRole('button', { name: `Take the owner's scopes on ${name}` }).click();
+    // The cache's own page needs a scope on it; the caches page lists it for a tenant admin. The
+    // cache holds an owner key already, so the server wants the admin's word first.
+    const take = page.getByRole('button', { name: `Take the owner's scopes on ${name}` });
+    await take.click();
+    await expect(page.getByTestId('owner-keys-warning')).toContainText('1 owner key but no roster');
+    await expect(take, 'the second step is not taken yet').toBeDisabled();
+    await page.getByRole('checkbox').click();
+    await take.click();
     await expect(page.getByText("You hold the owner's scopes on the cache now.")).toBeVisible();
     await world.idp.signInWith('echo', subject);
     await page.getByRole('button', { name: 'Sign in' }).click();
@@ -86,6 +92,44 @@ test('a tenant admin without the owner scopes on a cache with no owner takes the
 
     await makeFirstOwner(page);
     expect((await world.roster(cache)).version).toBe(1);
+});
+
+test('the cache page of a tenant admin without the owner scopes offers them, and asks first when the cache has a key', async ({
+    page,
+    app,
+    world,
+}) => {
+    const cache = await world.newCache(`Cache ${newSubject()}`);
+    await signInWith(page, app, world, [
+        { cache: null, scopes: ['tenant:admin'] },
+        { cache, scopes: ['read'] },
+    ]);
+
+    await page.goto(cachePage(app, cache));
+    const panel = ownerPanel(page).locator('[data-state=take-owner-scope]');
+    await expect(panel).toContainText('This cache has no roster yet');
+    const take = panel.getByRole('button', { name: "Take the owner's scopes" });
+    await take.click();
+    await expect(page.getByTestId('owner-keys-warning')).toContainText('may be publishing it from the command line');
+    await expect(take).toBeDisabled();
+    await page.getByRole('checkbox').click();
+    await expect(take).toBeEnabled();
+});
+
+test('the sign-in settings of a member who is not a tenant admin lead to the sign-in', async ({ page, app, world }) => {
+    await signInWith(page, app, world, []);
+
+    await page.goto(`${app.origin}/settings/sign-in`);
+    const denied = page.locator('[data-state=needs-tenant-admin]');
+    await expect(denied).toContainText('Your cache session is not one');
+    await denied.getByRole('link', { name: 'Sign in as a tenant administrator' }).click();
+    await expect(page.getByRole('status')).toContainText('Sign in to the caches as a tenant administrator');
+});
+
+test('the sign-in page says the owner scopes were taken only after a tenant admin took them', async ({ page, app }) => {
+    await page.goto(`${app.origin}/sign-in?reason=owner_scope`);
+    await expect(page.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible();
+    await expect(page.getByRole('status')).not.toContainText("You hold the owner's scopes");
 });
 
 test('a member who is not a tenant admin creates no cache and takes no owner scopes', async ({ page, app, world }) => {
@@ -154,10 +198,13 @@ test('after the identity provider wizard, the owner finds the sign-in settings a
     await expect(panel(page, 'Owner public keys').locator('tbody tr')).toHaveCount(1);
     await expect(page.getByTestId('cache-toml')).toContainText('min_roster_version = 1');
 
-    // Signed out of the cache session, the bar no longer offers the tenant's settings.
+    // Signed out of the cache session, an owner of the organization still finds the tenant's settings.
     await page.goto(base);
     await page.getByRole('button', { name: 'sign out' }).click();
     await expect(page.getByText('You are signed out.')).toBeVisible();
     await page.goto(base);
-    await expect(nav.getByRole('link', { name: 'sign-in settings' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Sign-in settings', exact: true })).toBeVisible();
+    await nav.getByRole('link', { name: 'sign-in settings' }).click();
+    await expect(page).toHaveURL(`${base}/sign-in`);
+    await expect(page.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible();
 });

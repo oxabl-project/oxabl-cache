@@ -215,14 +215,15 @@ function OwnerKey({ stored, phase, setPhase, lock, ...props }: OwnerKeyProps) {
     return <NoVault rosterVersion={props.rosterVersion} />;
 }
 
-/** A tenant admin without the owner's scopes on a cache that has no owner yet. */
+/** A tenant admin without the owner's scopes on a cache that has no roster yet. */
 function TakeOwnerScope({ cache }: { cache: string }) {
     return (
         <div className="flex max-w-2xl flex-col items-start gap-4" data-state="take-owner-scope">
             <p>
-                This cache has no roster and no owner yet, and your session does not hold the owner's scopes on it
-                (cache:admin). As a tenant admin you can take them: you then sign in again, and this panel makes the
-                first owner.
+                This cache has no roster yet, and your session does not hold the owner's scopes on it (cache:admin). As
+                a tenant admin you can take them: you then sign in again, and this panel makes the first owner. If the
+                cache already holds owner keys, its owner may be publishing it from the command line: the page asks you
+                to confirm before it takes them.
             </p>
             <TakeOwnerScopeButton cache={cache} />
         </div>
@@ -288,8 +289,8 @@ function CreateOwner({
     return (
         <div className="flex max-w-2xl flex-col items-start gap-4" data-state="create">
             <p>
-                This cache has no roster and no owner yet. Make its first owner here: this tab makes the owner key,
-                seals it in a vault under a new passphrase, registers its public key and publishes the first roster.
+                This cache has no roster yet. Make its first owner here: this tab makes the owner key, seals it in a
+                vault under a new passphrase, registers its public key and publishes the first roster.
             </p>
             <Facts
                 rows={[

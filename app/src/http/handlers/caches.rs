@@ -10,7 +10,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use crate::cache::{AdminCache, CacheClient, CacheId, CacheSummary, Error, Me, OwnerKey};
-use crate::http::handlers::owner_scope::{remember_placeholder, take_owner_scope};
+use crate::http::handlers::owner_scope::{Created, OWNER_SCOPES, remember_placeholder, take_owner_scope};
 use crate::http::member::{Member, refused};
 
 /// Most caches whose pending join requests the list counts; the rest show no count.
@@ -158,16 +158,31 @@ pub async fn store(
         Err(error) if error.is_conflict("exists") => {
             invalid!(display_name => "The tenant has a cache of this name. Pick another name.");
         }
-        Err(Error::Refused(refusal)) if matches!(refusal.status, 400 | 403) => {
-            invalid!(display_name => format!("The cache server refused it: {}.", refusal.message));
-        }
         Err(error @ Error::Unauthenticated) => return Err(refused(error)),
         Err(error) => {
             tracing::warn!(%error, "a cache could not be created");
-            invalid!(display_name => format!("The cache did not reach the cache server: {error}."));
+            invalid!(display_name => create_failure(&error));
         }
     };
     remember_placeholder(&session, &cache, &key);
+    let scopes: Vec<String> = OWNER_SCOPES.iter().map(|scope| (*scope).to_owned()).collect();
 
-    take_owner_scope(&client, &member, &session, &me, &cache).await
+    take_owner_scope(&client, &member, &session, &me, &cache, &scopes, Created::Yes(name)).await
+}
+
+/// What the form says when the server gave no cache. The server commits a cache before it answers,
+/// so after a lost answer, a 5xx or an answer of the wrong shape the cache may exist.
+fn create_failure(error: &Error) -> String {
+    let unconfirmed = match error {
+        Error::Timeout | Error::TooLarge(_) | Error::Malformed(_) => true,
+        Error::Refused(refusal) => refusal.status >= 500,
+        _ => false,
+    };
+    match error {
+        _ if unconfirmed => "The cache server did not confirm the new cache. Reload the caches page: if it is listed, \
+                             take the owner's scopes on its row."
+            .to_owned(),
+        Error::Refused(refusal) => format!("The cache server refused it: {}.", refusal.message),
+        error => format!("The cache was not created: {error}."),
+    }
 }

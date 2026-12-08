@@ -119,7 +119,7 @@ pub async fn show(
         }
     };
     if !me.tenant_admin {
-        return Err(laravel::abort_with(403, NEEDS_TENANT_ADMIN));
+        return Ok(Response::new(inertia::render("SignInSettingsDenied", props! {})));
     }
 
     let (sign_in, issuers, policies) = task::join!(

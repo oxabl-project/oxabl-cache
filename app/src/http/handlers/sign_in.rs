@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::cache::{CacheClient, LoginConfig, TenantId};
+use crate::http::handlers::owner_scope::OWNER_SCOPE_REASON;
 use crate::http::member::{Member, Place};
 use crate::http::sign_in::{PENDING, PENDING_SECONDS, Pending, login_origins, with_connect_src};
 
@@ -44,11 +45,11 @@ pub async fn show(
     if Member::is_signed_in(&session, &place) && query.reason.is_none() {
         return Ok(Response::new(inertia::location(place.path("/caches"))?));
     }
-    let reason = query.reason.filter(|reason| {
-        matches!(
-            reason.as_str(),
-            "expired" | "signedout" | "reauthenticate" | "owner_scope"
-        )
+    // `owner_scope` says the session holds scopes it was not opened with: only the session says so.
+    let reason = query.reason.filter(|reason| match reason.as_str() {
+        "expired" | "signedout" | "reauthenticate" | "tenant_admin" => true,
+        OWNER_SCOPE_REASON => Member::sign_in_explained_by(&session).as_deref() == Some(OWNER_SCOPE_REASON),
+        _ => false,
     });
     let tenant = match &place {
         Place::Organization(org) => match &org.tenant {
