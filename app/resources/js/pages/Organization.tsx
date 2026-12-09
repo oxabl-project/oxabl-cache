@@ -2,7 +2,7 @@ import { Link } from '@inertiajs/react';
 import { AccountNotices } from '../parts/AccountForm';
 import Facts from '../parts/Facts';
 import { formatBytes, formatInstant } from '../parts/format';
-import { ROLE_LABELS, type Role } from '../parts/organization';
+import { ROLE_LABELS, type Role, usePlace } from '../parts/organization';
 import OrganizationNav from '../parts/OrganizationNav';
 import Panel from '../parts/Panel';
 
@@ -79,6 +79,8 @@ function UsagePanel({ usage }: { usage: Usage }) {
 
 /** An organization's home: whether its caches can be reached yet, its usage, and the account's role in it. */
 export default function Organization({ organization, role, usage, can }: Props) {
+    const signInSettings = usePlace().organization?.sign_in_settings === true;
+
     return (
         <div className="flex max-w-3xl flex-col gap-8">
             <OrganizationNav id={organization.id} name={organization.name} manager={can.manage_members} />
@@ -96,10 +98,20 @@ export default function Organization({ organization, role, usage, can }: Props) 
             ) : (
                 <Panel id="caches" title="Caches">
                     {organization.has_tenant ? (
-                        <p>
-                            {/* A full page load: the cache pages' policy names the identity provider. */}
-                            <a href={`/orgs/${organization.id}/caches`}>Sign in to the caches</a>
-                        </p>
+                        <div className="flex flex-col items-start gap-3">
+                            <p>
+                                {/* A full page load: the cache pages' policy names the identity provider. */}
+                                <a href={`/orgs/${organization.id}/caches`}>
+                                    {signInSettings ? 'Open the caches' : 'Sign in to the caches'}
+                                </a>
+                            </p>
+                            {signInSettings && (
+                                <p>
+                                    <a href={`/orgs/${organization.id}/settings/sign-in`}>Sign-in settings</a>: the
+                                    identity provider people sign in with, and the access policies that let them in.
+                                </p>
+                            )}
+                        </div>
                     ) : (
                         <div className="flex flex-col items-start gap-3">
                             <p className="notice" data-state="no-tenant">

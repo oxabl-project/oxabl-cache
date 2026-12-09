@@ -2,8 +2,8 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    access_policies, cache, caches, owner, sessions, sign_in, sign_in_callback, sign_in_clients, sign_in_proof,
-    sign_in_proof_token, sign_in_settings, welcome,
+    access_policies, cache, caches, owner, owner_scope, sessions, sign_in, sign_in_callback, sign_in_clients,
+    sign_in_proof, sign_in_proof_token, sign_in_settings, welcome,
 };
 use crate::http::member::MemberSession;
 use crate::http::middleware::throttle_sign_in;
@@ -13,8 +13,8 @@ pub fn routes(route: &mut Router) {
     route.fallback(async || laravel::abort(404));
 }
 
-/// The member's pages: the cache sign-in, the caches, one cache with its owner routes, and the
-/// sign-in settings. Self-hosted they are at the root; hosted, under an organization's prefix.
+/// The member's pages: the cache sign-in, the caches and a new one, one cache with its owner
+/// routes, and the sign-in settings. Self-hosted they are at the root; hosted, under an organization's prefix.
 pub fn member_routes(route: &mut Router) {
     route.get("/sign-in", sign_in::show);
     route.get("/sign-in/callback", sign_in_callback::show);
@@ -25,7 +25,9 @@ pub fn member_routes(route: &mut Router) {
 
     route.middleware(Authenticate::via::<MemberSession>()).group(|route| {
         route.get("/caches", caches::index);
+        route.post("/caches", caches::store);
         route.get("/caches/{cache}", cache::show);
+        route.post("/caches/{cache}/owner-scope", owner_scope::store);
         route.get("/caches/{cache}/owner/join-requests", owner::join_requests::index);
         route.post(
             "/caches/{cache}/owner/join-requests/{id}/state",

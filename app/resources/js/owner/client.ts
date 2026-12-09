@@ -75,6 +75,8 @@ export interface OwnerWorker {
         expected: SignInPair,
     ) => Promise<Result<PassReport, string>>;
     readonly repin: (pair: SignInPair) => Promise<Result<VaultFacts, string>>;
+    /** A public key for a new cache of `tenant`, whose private half nobody keeps. */
+    readonly placeholder: (tenant: string) => Promise<Result<string, string>>;
     /** Frees the vault in the worker and ends the worker. */
     readonly lock: () => Promise<void>;
 }
@@ -166,6 +168,8 @@ export function startOwnerWorker(base = ''): Result<OwnerWorker, string> {
             ),
         repin: async (pair) =>
             expect(await call({ kind: 'repin', pair, csrf: csrfToken() }), 'vault', (reply) => reply.facts),
+        placeholder: async (tenant) =>
+            expect(await call({ kind: 'placeholder', tenant }), 'placeholder', (reply) => reply.key),
         lock: async () => {
             await call({ kind: 'lock' });
             stop(UNAVAILABLE);

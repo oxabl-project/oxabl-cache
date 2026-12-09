@@ -1,6 +1,11 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
+import FirstCacheGuide from '../parts/FirstCacheGuide';
 import { formatInstant } from '../parts/format';
+import { noticeOf } from '../parts/notice';
+import NewCacheForm from '../parts/NewCacheForm';
 import { usePlace } from '../parts/organization';
+import Section from '../parts/Panel';
+import TakeOwnerScopeButton from '../parts/TakeOwnerScopeButton';
 import UsageMeter, { type Quota } from '../parts/UsageMeter';
 
 interface Cache {
@@ -35,10 +40,16 @@ interface Props {
 /** Everything comes with the page, so nothing on it moves after the first paint. */
 export default function Caches({ list, admin, pending }: Props) {
     const { base } = usePlace();
+    const notice = noticeOf(usePage().flash['notice']);
 
     return (
         <div className="flex flex-col gap-8">
             <h1>Caches</h1>
+            {notice !== null && (
+                <p className={notice.kind === 'error' ? 'notice error' : 'notice'} role="alert" data-state="flash">
+                    {notice.message}
+                </p>
+            )}
             {list.status === 'failed' ? (
                 <p className="notice error" role="alert">
                     {list.message}
@@ -51,6 +62,16 @@ export default function Caches({ list, admin, pending }: Props) {
                             {/* A full page load: the settings page's policy names the tenant's issuers. */}
                             <a href={`${base}/settings/sign-in`}>Sign-in settings</a>
                         </p>
+                    )}
+                    {list.value.tenant_admin && (
+                        <Section id="new-cache" title="Create a cache">
+                            <NewCacheForm tenant={list.value.tenant} />
+                        </Section>
+                    )}
+                    {list.value.tenant_admin && list.value.caches.length === 0 && (
+                        <Section id="first-cache" title="Your first cache">
+                            <FirstCacheGuide stage="no-cache" settings={`${base}/settings/sign-in`} />
+                        </Section>
                     )}
                 </>
             )}
@@ -69,7 +90,12 @@ function CacheTable({ list, admin, pending }: { list: CacheList } & Omit<Props, 
         return (
             <>
                 {notices}
-                <p className="notice">This account sees no cache yet.</p>
+                <p className="notice" data-state="no-cache">
+                    This account sees no cache yet.{' '}
+                    {list.tenant_admin
+                        ? 'Create the first one below.'
+                        : 'A tenant admin creates the caches of this tenant, and gives people access to them with an access policy. Ask yours to create one and to let you in.'}
+                </p>
             </>
         );
     }
@@ -146,7 +172,12 @@ function CacheRow({
             </td>
             <td>{cache.scopes.length === 0 ? 'none' : cache.scopes.join(', ')}</td>
             <td>{cache.epoch}</td>
-            <td>{cache.roster_version === 0 ? 'none yet' : `v${String(cache.roster_version)}`}</td>
+            <td>
+                {cache.roster_version === 0 ? 'none yet' : `v${String(cache.roster_version)}`}
+                {adminColumns && cache.roster_version === 0 && !cache.scopes.includes('cache:admin') && (
+                    <TakeOwnerScopeButton cache={cache.id} name={cache.display_name} />
+                )}
+            </td>
             <td>
                 <UsageMeter quota={cache.quota} name={cache.display_name} />
             </td>

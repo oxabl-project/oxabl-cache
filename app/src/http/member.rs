@@ -17,15 +17,17 @@ use laravel::hash::PasswordHash;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{self, SessionToken, TenantId};
+use crate::cache::{self, Grant, SessionToken, TenantId};
 use crate::config::mode::AppMode;
 use crate::hosted::accounts::recent::RECENT_SECONDS;
 
 /// The session key of the member's cache session, self-hosted.
 pub const MEMBER: &str = "member";
 const RETURN_TO: &str = "member_sign_in_return_to";
+const SIGN_IN_REASON: &str = "member_sign_in_reason";
 /// The session key of the organizations' cache sessions in the hosted service, by public id.
 pub const ORG_MEMBERS: &str = "org_members";
+const TENANT_ADMIN: &str = "tenant:admin";
 
 /// Where a member's pages are, and so which cache session and tenant they use.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +155,10 @@ struct Stored {
     /// Unix seconds of the sign-in.
     #[serde(default)]
     signed_in_at: i64,
+    /// Whether the session's grants hold `tenant:admin`, for the links to the tenant's pages. The
+    /// server decides every call; this only picks what the navigation offers.
+    #[serde(default)]
+    tenant_admin: bool,
 }
 
 impl Member {
@@ -164,6 +170,7 @@ impl Member {
         tenant: TenantId,
         tenant_in_address: Option<TenantId>,
         expires_at: i64,
+        grants: &[Grant],
     ) -> laravel::Result<()> {
         session.regenerate()?;
         session.regenerate_token()?;
@@ -175,6 +182,9 @@ impl Member {
                 tenant_in_address,
                 expires_at,
                 signed_in_at: laravel::now().timestamp().as_second(),
+                tenant_admin: grants
+                    .iter()
+                    .any(|grant| grant.cache.is_none() && grant.scopes.iter().any(|scope| scope == TENANT_ADMIN)),
             },
         );
 
@@ -196,12 +206,38 @@ impl Member {
         Redirect::to(format!("/sign-in?tenant={tenant}&reason=reauthenticate")).into_response()
     }
 
-    /// Where a finished sign-in goes: the page that asked to sign in again, else `default`.
-    pub fn take_return_to(session: &Session, default: String) -> String {
+    /// Where the next sign-in of `place` goes instead of the caches: one of its own pages.
+    pub fn return_after_sign_in(session: &Session, place: &Place, path: &str) {
+        session.put(RETURN_TO, place.path(path));
+    }
+
+    /// Remembers why the next sign-in page is shown, for a reason that states something about the
+    /// session: the page may not take it from the address.
+    pub fn explain_sign_in(session: &Session, reason: &str) {
+        session.put(SIGN_IN_REASON, reason.to_owned());
+    }
+
+    /// The reason [`Self::explain_sign_in`] kept, until a sign-in finishes.
+    pub fn sign_in_explained_by(session: &Session) -> Option<String> {
+        session.get(SIGN_IN_REASON)
+    }
+
+    /// Where a finished sign-in of `place` goes: the page that asked to sign in again, else
+    /// `default`. An organization's sign-in goes only to one of that organization's pages.
+    pub fn take_return_to(session: &Session, place: &Place, default: String) -> String {
+        let own = place.path("/");
+        session.forget(SIGN_IN_REASON);
         session
             .pull::<String>(RETURN_TO)
-            .filter(|path| path.starts_with('/') && !path.starts_with("//"))
+            .filter(|path| path.starts_with(&own) && !path.starts_with("//"))
             .unwrap_or(default)
+    }
+
+    /// Whether the cache session of `place` was opened with `tenant:admin`.
+    pub fn holds_tenant_admin(session: &Session, place: &Place) -> bool {
+        session
+            .get::<Stored>(&place.session_key())
+            .is_some_and(|stored| stored.tenant_admin)
     }
 
     /// Whether the session holds a cache session for `place`, expired or not.

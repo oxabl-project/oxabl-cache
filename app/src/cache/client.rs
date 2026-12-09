@@ -101,6 +101,41 @@ impl CacheClient {
             .await
     }
 
+    /// Creates a cache with one owner key, which a tenant admin may do. The server picks the id.
+    pub async fn create_cache(
+        &self,
+        token: &SessionToken,
+        display_name: &str,
+        owner_key: &OwnerKey,
+    ) -> Result<CacheId, Error> {
+        #[derive(serde::Deserialize)]
+        struct Created {
+            id: CacheId,
+        }
+
+        let body = json!({ "display_name": display_name, "owner_keys": [owner_key] });
+        let created: Created = self
+            .json(self.request(Method::POST, "/v1/tenant/caches", Some(token)).json(body))
+            .await?;
+
+        Ok(created.id)
+    }
+
+    /// Sets one principal's standing scopes on one cache, which a tenant admin may do. A session
+    /// keeps the grants it was opened with, so the principal holds them from its next sign-in.
+    pub async fn put_grant(
+        &self,
+        token: &SessionToken,
+        principal: &str,
+        cache: &CacheId,
+        scopes: &[&str],
+    ) -> Result<(), Error> {
+        let body = json!({ "principal": principal, "cache": cache, "scopes": scopes });
+
+        self.empty(self.request(Method::PUT, "/v1/tenant/grants", Some(token)).json(body))
+            .await
+    }
+
     pub async fn owner_keys(&self, token: &SessionToken, cache: &CacheId) -> Result<Vec<OwnerKey>, Error> {
         let path = format!("/v1/tenant/caches/{cache}/owner-keys");
 

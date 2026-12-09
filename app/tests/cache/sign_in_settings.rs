@@ -270,17 +270,17 @@ async fn a_failed_panel_carries_its_message_and_the_others_render(app: Applicati
 }
 
 #[laravel::test]
-async fn a_member_who_is_not_a_tenant_admin_gets_a_403_page(app: Application) {
+async fn a_member_who_is_not_a_tenant_admin_is_told_to_sign_in_as_one_on_a_page_of_its_own(app: Application) {
     let http = serve(&[Recorded::load("me.200")]);
 
     app.get(SETTINGS)
         .with_session(member_session(TOKEN))
         .await
-        .assert_status(403)
+        .assert_ok()
+        .assert_session_has("member_sign_in_return_to", SETTINGS)
         .assert_inertia()
-        .component("Error")
-        .equals("error.status", 403)
-        .equals("error.message", NEEDS_TENANT_ADMIN);
+        .component("SignInSettingsDenied")
+        .equals("tenant", context().tenant.to_string().as_str());
     assert_eq!(http.sent().len(), 1, "only /v1/me");
 }
 

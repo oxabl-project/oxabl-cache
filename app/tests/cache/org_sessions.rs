@@ -31,6 +31,10 @@ struct World {
 }
 
 async fn organization(owner: &User, name: &str, tenant: Option<&str>) -> Organization {
+    organization_as(owner, name, tenant, Role::Member).await
+}
+
+async fn organization_as(owner: &User, name: &str, tenant: Option<&str>, role: Role) -> Organization {
     let organization = create!(Organization {
         public_id: Organization::new_public_id(),
         name: name,
@@ -41,7 +45,7 @@ async fn organization(owner: &User, name: &str, tenant: Option<&str>) -> Organiz
     create!(Membership {
         organization_id: organization.id,
         user_id: owner.id,
-        role: Role::Member,
+        role,
     })
     .await
     .expect("a membership");
@@ -411,4 +415,116 @@ async fn a_removed_member_reaches_none_of_the_organizations_cache_pages(app: App
         .await
         .assert_status(404);
     http.assert_nothing_sent();
+}
+
+#[laravel::test(app = hosted)]
+async fn the_denied_settings_send_the_sign_in_back_to_the_organizations_own_settings(app: Application) {
+    let world = World::new().await;
+    let _http = serve(&[Recorded::load("me.200")]);
+
+    app.get(path(&world.first, "/settings/sign-in"))
+        .acting_as(&world.ada)
+        .with_session(two_sessions(&world))
+        .await
+        .assert_ok()
+        .assert_session_has("member_sign_in_return_to", path(&world.first, "/settings/sign-in"))
+        .assert_inertia()
+        .component("SignInSettingsDenied")
+        .equals("tenant", Value::Null);
+}
+
+#[laravel::test(app = hosted)]
+async fn a_sign_in_goes_back_to_the_organizations_page_that_asked_for_it_and_to_no_other(app: Application) {
+    let world = World::new().await;
+    let _http = serve(&[Recorded::load("login_config.200"), Recorded::load("exchange.200")]);
+    let page = path(&world.first, &format!("/caches/{}", context().cache));
+    let cases = [
+        (page.clone(), page.clone()),
+        (path(&world.second, "/caches"), path(&world.first, "/caches")),
+        ("/account".to_owned(), path(&world.first, "/caches")),
+    ];
+
+    for (asked, expected) in cases {
+        let (started, state, nonce) = start(&app, &world, &world.first).await;
+        app.post(path(&world.first, "/sign-in/callback"))
+            .with_cookies_from(&started)
+            .with_session(json!({"member_sign_in_return_to": asked, "member_sign_in_reason": "owner_scope"}))
+            .json(json!({"state": state, "id_token": id_token(&nonce)}))
+            .await
+            .assert_ok()
+            .assert_exact_json(json!({"location": expected}))
+            .assert_session_missing("member_sign_in_return_to")
+            .assert_session_missing("member_sign_in_reason");
+    }
+}
+
+#[laravel::test(app = hosted)]
+async fn the_bar_links_the_sign_in_settings_to_a_member_whose_cache_session_is_a_tenant_admins(app: Application) {
+    let world = World::new().await;
+    let admin_exchange = Recorded::load("exchange.200").with_body(|body| {
+        body["grants"]
+            .as_array_mut()
+            .expect("grants")
+            .push(json!({"cache": null, "scopes": ["tenant:admin"]}));
+    });
+    let cases = [(Recorded::load("exchange.200"), false), (admin_exchange, true)];
+
+    for (exchange, tenant_admin) in cases {
+        let http = serve(&[Recorded::load("login_config.200"), exchange]);
+        let (started, state, nonce) = start(&app, &world, &world.first).await;
+        let finished = app
+            .post(path(&world.first, "/sign-in/callback"))
+            .with_cookies_from(&started)
+            .json(json!({"state": state, "id_token": id_token(&nonce)}))
+            .await;
+        finished.assert_ok();
+        drop(http);
+
+        app.get(path(&world.first, "/members"))
+            .with_cookies_from(&finished)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("org.sign_in_settings", tenant_admin);
+        // Another organization's bar knows nothing of this cache session.
+        app.get(path(&world.second, "/members"))
+            .with_cookies_from(&finished)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("org.sign_in_settings", false);
+    }
+}
+
+#[laravel::test(app = hosted)]
+async fn the_bar_links_the_sign_in_settings_to_owners_and_admins_of_an_organization_with_a_tenant_without_a_cache_session(
+    app: Application,
+) {
+    let ada = create!(User::factory() { email: "ada@example.test" })
+        .await
+        .expect("an account");
+    let cases = [
+        (Role::Owner, true, true),
+        (Role::Admin, true, true),
+        (Role::Billing, true, false),
+        (Role::Member, true, false),
+        (Role::Owner, false, false),
+        (Role::Admin, false, false),
+    ];
+    app.post("/log-in")
+        .form([("email", ada.email.as_str()), ("password", "password")])
+        .await
+        .assert_authenticated_as(&ada);
+
+    for (index, (role, has_tenant, expected)) in cases.into_iter().enumerate() {
+        let tenant = format!("t_{index:026}");
+        let organization = organization_as(&ada, "Works", has_tenant.then_some(tenant.as_str()), role).await;
+
+        app.get(path(&organization, "/members"))
+            .acting_as(&ada)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("org.sign_in_settings", expected);
+    }
 }

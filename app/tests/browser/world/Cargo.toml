@@ -1,9 +1,12 @@
 # The fake identity provider of tests/e2e, started for the app's browser tests. A member of the
 # root workspace, so it shares the root Cargo.lock and target directory with the cache server it
-# runs beside. The app itself never links it.
+# runs beside. The app itself never links it. `workspace` names the root: without it, cargo takes
+# the nearest workspace, the app's, when it reads the repository as a git source
+# (`cargo install --git`), and fails.
 [package]
 name = "oxabl-cache-app-browser-world"
 version = "0.2.0"
+workspace = "../../../.."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

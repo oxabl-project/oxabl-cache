@@ -237,13 +237,17 @@ function Done({ base, step }: { base: string; step: Extract<Step, { step: 'done'
                     </p>
                 </div>
             </Panel>
-            <Panel id="next" title="Next">
+            <Panel id="next" title="Next: your first cache">
                 <div className="flex flex-col gap-3">
                     <p>
-                        Open the <a href={`${base}/caches`}>caches</a>. Each cache's page has its{' '}
-                        <code>.oxabl/cache.toml</code> panel: commit that file in the repository.{' '}
-                        <code>oxabl-cache approve</code> refuses to run until its <code>[login]</code> table names these
-                        client ids:
+                        {/* A full page load: the caches' policy names the tenant's identity provider. */}
+                        <a href={`${base}/caches`}>Create the first cache</a> on the caches page. You become its first
+                        owner in this browser, and its page then guides you, step by step, to people and CI using it.
+                    </p>
+                    <p>
+                        Each cache's page has its <code>.oxabl/cache.toml</code> panel: commit that file in the
+                        repository. <code>oxabl-cache approve</code> refuses to run until its <code>[login]</code> table
+                        names these client ids:
                     </p>
                     {signIn !== null && (
                         <>

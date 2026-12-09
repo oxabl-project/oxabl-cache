@@ -6,6 +6,7 @@ mod cache_page;
 mod cache_toml;
 mod caches_page;
 mod client;
+mod first_cache;
 mod hosted;
 mod identity_provider;
 mod operator;

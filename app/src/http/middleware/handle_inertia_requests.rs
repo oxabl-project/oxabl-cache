@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::config::mode::AppMode;
 use crate::http::member::{Member, Place};
-use crate::models::{Membership, Organization, User};
+use crate::models::{Membership, Organization, Role, User};
 
 pub struct HandleInertiaRequests;
 
@@ -23,7 +23,10 @@ impl inertia::Middleware for HandleInertiaRequests {
         }
         let account: Option<User> = request.user().await?;
         let organization = match (&account, place.organization()) {
-            (Some(account), Some(public_id)) => current_organization(account, public_id).await?,
+            (Some(account), Some(public_id)) => {
+                let tenant_admin = session.is_some_and(|session| Member::holds_tenant_admin(session, &place));
+                current_organization(account, public_id, tenant_admin).await?
+            }
             _ => None,
         };
 
@@ -41,8 +44,15 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 
 /// The organization of an `/orgs/{org}` page and the account's role in it, for the bar; `None`
-/// for someone who is not a member.
-async fn current_organization(account: &User, public_id: &str) -> laravel::Result<Option<serde_json::Value>> {
+/// for someone who is not a member. `sign_in_settings` says whether the bar links the tenant's
+/// sign-in settings: the organization has a tenant, and the person owns or administers the
+/// organization or holds a cache session here that was opened with `tenant:admin`. The settings
+/// page asks the server, so this only picks what the navigation offers.
+async fn current_organization(
+    account: &User,
+    public_id: &str,
+    tenant_admin: bool,
+) -> laravel::Result<Option<serde_json::Value>> {
     let Some(organization) = Organization::first_where(Organization::public_id.eq(public_id)).await? else {
         return Ok(None);
     };
@@ -53,12 +63,14 @@ async fn current_organization(account: &User, public_id: &str) -> laravel::Resul
         .await?;
 
     Ok(membership.map(|membership| {
+        let manager = matches!(membership.role, Role::Owner | Role::Admin);
         json!({
             "id": organization.public_id,
             "name": organization.name,
             "role": membership.role,
             "has_tenant": organization.tenant_id.is_some(),
             "deleting": organization.is_deleting(),
+            "sign_in_settings": (manager || tenant_admin) && organization.tenant_id.is_some(),
         })
     }))
 }

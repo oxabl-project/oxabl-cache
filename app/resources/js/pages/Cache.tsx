@@ -2,6 +2,7 @@ import { Link } from '@inertiajs/react';
 import { useState } from 'react';
 import CacheTomlPanel, { type CacheTomlView } from '../parts/CacheTomlPanel';
 import Facts from '../parts/Facts';
+import FirstCacheGuide from '../parts/FirstCacheGuide';
 import { formatBytes } from '../parts/format';
 import { usePlace } from '../parts/organization';
 import OwnerPanels, { type SignInView, type VaultView } from '../parts/OwnerPanels';
@@ -77,6 +78,14 @@ export default function Cache({ overview, cache_toml, vault, join_requests, sign
                             {(file) => <CacheTomlPanel file={file} clientIdWithheld={clientIdWithheld} />}
                         </Gated>
                     </Panel>
+                    {overview.value.tenant_admin && (
+                        <Panel id="next-steps" title="Next steps">
+                            <FirstCacheGuide
+                                stage={overview.value.roster_version === 0 ? 'no-owner' : 'owned'}
+                                settings={`${base}/settings/sign-in`}
+                            />
+                        </Panel>
+                    )}
                     <Panel id="quota" title="Quota and usage">
                         <QuotaFacts cache={overview.value} />
                     </Panel>

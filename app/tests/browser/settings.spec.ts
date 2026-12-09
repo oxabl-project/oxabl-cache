@@ -141,14 +141,16 @@ test('an admin adds an access policy and deletes it', async ({ page, app, world 
     await expect(page.getByRole('row', { name: new RegExp(name, 'u') })).toHaveCount(0);
 });
 
-test('a member who is not a tenant admin gets a 403 page', async ({ page, app, world }) => {
+test('a member who is not a tenant admin is told so on the settings page', async ({ page, app, world }) => {
     await signIn(page, app, world);
     await expect(page.getByRole('link', { name: 'Sign-in settings' })).toHaveCount(0);
 
     const response = await page.goto(`${app.origin}${SETTINGS}`);
 
-    expect(response?.status()).toBe(403);
-    await expect(page.getByText('This needs a tenant admin. Your account is not one.')).toBeVisible();
+    expect(response?.status()).toBe(200);
+    await expect(page.getByRole('heading', { name: 'Sign-in settings', level: 1 })).toBeVisible();
+    await expect(page.getByText('Your cache session is not one')).toBeVisible();
+    await expect(page.getByText('This needs a tenant admin. Your account is not one.')).toHaveCount(0);
 });
 
 test('a tenant admin names a client for the CLI, which waits for a sign-in, and clears it', async ({

@@ -12,6 +12,7 @@ import Facts from './Facts';
 import { formatInstant, formatRelative } from './format';
 import Panel, { Gated, NEEDS_CACHE_ADMIN, type PanelState } from './Panel';
 import RepinForm from './RepinForm';
+import TakeOwnerScopeButton from './TakeOwnerScopeButton';
 
 export const VAULT_COMMAND = 'oxabl-cache owner vault';
 export const APPROVE_COMMAND = 'oxabl-cache approve --admit groups=<group>';
@@ -107,9 +108,15 @@ export default function OwnerPanels(props: OwnerPanelsProps) {
     return (
         <>
             <Panel id="owner-vault" title="Owner key">
-                <Gated state={props.vault} needs={NEEDS_CACHE_ADMIN}>
-                    {(stored) => <OwnerKey {...props} stored={stored} phase={phase} setPhase={setPhase} lock={lock} />}
-                </Gated>
+                {props.vault === null && props.tenantAdmin && props.rosterVersion === 0 ? (
+                    <TakeOwnerScope cache={props.cache} />
+                ) : (
+                    <Gated state={props.vault} needs={NEEDS_CACHE_ADMIN}>
+                        {(stored) => (
+                            <OwnerKey {...props} stored={stored} phase={phase} setPhase={setPhase} lock={lock} />
+                        )}
+                    </Gated>
+                )}
             </Panel>
             <Panel id="join-requests" title="Join requests" aside={<PendingBadge count={pending} />}>
                 <Gated state={props.joinRequests} needs={NEEDS_CACHE_ADMIN}>
@@ -208,6 +215,21 @@ function OwnerKey({ stored, phase, setPhase, lock, ...props }: OwnerKeyProps) {
     return <NoVault rosterVersion={props.rosterVersion} />;
 }
 
+/** A tenant admin without the owner's scopes on a cache that has no roster yet. */
+function TakeOwnerScope({ cache }: { cache: string }) {
+    return (
+        <div className="flex max-w-2xl flex-col items-start gap-4" data-state="take-owner-scope">
+            <p>
+                This cache has no roster yet, and your session does not hold the owner's scopes on it (cache:admin). As
+                a tenant admin you can take them: you then sign in again, and this panel makes the first owner. If the
+                cache already holds owner keys, its owner may be publishing it from the command line: the page asks you
+                to confirm before it takes them.
+            </p>
+            <TakeOwnerScopeButton cache={cache} />
+        </div>
+    );
+}
+
 function NoVault({ rosterVersion }: { rosterVersion: number }) {
     return (
         <div className="flex flex-col gap-3" data-state="no-vault">
@@ -267,8 +289,8 @@ function CreateOwner({
     return (
         <div className="flex max-w-2xl flex-col items-start gap-4" data-state="create">
             <p>
-                This cache has no roster and no owner yet. Make its first owner here: this tab makes the owner key,
-                seals it in a vault under a new passphrase, registers its public key and publishes the first roster.
+                This cache has no roster yet. Make its first owner here: this tab makes the owner key, seals it in a
+                vault under a new passphrase, registers its public key and publishes the first roster.
             </p>
             <Facts
                 rows={[
