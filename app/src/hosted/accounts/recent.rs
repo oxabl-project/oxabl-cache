@@ -363,7 +363,8 @@ fn is_confirmation_page(path: &str) -> bool {
         || path == SECOND_FACTOR_PATH
         || path
             .strip_prefix("/auth/")
-            .is_some_and(|rest| rest.ends_with("/callback") && !rest.starts_with('/'))
+            .and_then(|rest| rest.strip_suffix("/callback"))
+            .is_some_and(|provider| !provider.is_empty() && !provider.contains('/'))
 }
 
 fn is_page_view(request: &Request) -> bool {

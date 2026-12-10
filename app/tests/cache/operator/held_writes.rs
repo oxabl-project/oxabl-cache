@@ -207,6 +207,38 @@ async fn the_confirmation_pages_keep_the_write(app: Application) {
 }
 
 #[laravel::test(app = hosted_console)]
+async fn only_a_providers_own_return_counts_as_a_confirmation_page(app: Application) {
+    let _http = admin_server("tenant_active.200");
+    let user = operator("op@example.test").await;
+    let page = format!("/console/tenants/{}", recorded_tenant());
+
+    let refused = app.put(format!("{page}/quota")).acting_as(&user).form(QUOTA).await;
+    let deeper = view(&app, &user, "/auth/github/extra/callback", &refused).await;
+    let asked = view(&app, &user, "/confirm-password", &deeper).await;
+    asked.assert_ok();
+    let password = app
+        .post("/confirm-password")
+        .acting_as(&user)
+        .with_cookies_from(&asked)
+        .form([("password", "password")])
+        .await;
+    let second = view(&app, &user, "/confirm-password/two-factor", &password).await;
+    let confirmed = app
+        .post("/confirm-password/two-factor")
+        .acting_as(&user)
+        .with_cookies_from(&second)
+        .form([("code", crate::two_factor::code_now(crate::two_factor::SECRET))])
+        .await;
+
+    let shown = view(&app, &user, &page, &confirmed).await;
+    assert_eq!(
+        handed(&shown),
+        Value::Null,
+        "a view of a deeper /auth/…/callback path kept the write"
+    );
+}
+
+#[laravel::test(app = hosted_console)]
 async fn a_prefetch_and_a_partial_reload_do_not_take_the_write(app: Application) {
     let _http = admin_server("tenant_active.200");
     let user = operator("op@example.test").await;
