@@ -59,7 +59,13 @@ async fn new_limits_sent_with_a_stale_confirmation_are_set_after_the_password_an
         .put(format!("{page}/quota"))
         .acting_as(&user)
         .with_session(stale)
-        .form(QUOTA)
+        .form(
+            QUOTA
+                .iter()
+                .copied()
+                .chain([("_token", "a-form-token-the-write-carried")])
+                .collect::<Vec<_>>(),
+        )
         .await;
     refused.assert_redirect_to("/confirm-password");
     http.assert_nothing_sent();
