@@ -22,7 +22,7 @@ use crate::hosted::billing::stripe::Stripe;
 use crate::hosted::teardown;
 use crate::http::handlers::sign_in_settings::Notice;
 use crate::http::member::{Member, OrgPlace, Place};
-use crate::models::{AuditAction, AuditEntry, Invitation, Organization, OrganizationPolicy, OrganizationStatus, User};
+use crate::models::{AuditAction, AuditEntry, Invitation, Organization, OrganizationPolicy, OrganizationStatus};
 
 const OWNER_ONLY: &str = "Only an owner deletes the organization.";
 const NAME_MISMATCH: &str = "Type the organization's name exactly as it is shown to delete it.";
@@ -50,13 +50,9 @@ pub async fn owner_recently_confirmed(request: Request, next: Next) -> laravel::
     if !current.membership.can(OrganizationPolicy::delete, ()).await? {
         return Err(laravel::abort_with(403, OWNER_ONLY));
     }
-    let user: Option<User> = request.user().await?;
-    let session = request.session()?;
-    if user.is_some_and(|user| recent::is_recent(session, &user)) {
-        return Ok(next.run(request).await);
-    }
+    let page = format!("{}/deletion", current.organization.path());
 
-    Ok(recent::ask_for_confirmation(&request))
+    recent::require(request, next, &page).await
 }
 
 pub async fn show(current: Current) -> Page {

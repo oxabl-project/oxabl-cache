@@ -206,9 +206,7 @@ pub async fn owner_recently_confirmed(request: Request, next: Next) -> laravel::
     if !current.membership.can(OrganizationPolicy::set_up_sign_in, ()).await? {
         return Err(laravel::abort_with(403, OWNER_ONLY));
     }
-    let user: Option<crate::models::User> = request.user().await?;
-    let session = request.session()?;
-    if user.is_some_and(|user| recent::is_recent(session, &user)) {
+    if recent::confirmed_now(&request).await? {
         return Ok(next.run(request).await);
     }
     if request.wants_json() {
@@ -217,6 +215,7 @@ pub async fn owner_recently_confirmed(request: Request, next: Next) -> laravel::
             CONFIRM_AGAIN,
         ));
     }
+    let page = format!("{}/identity-provider", current.organization.path());
 
-    Ok(recent::ask_for_confirmation(&request))
+    Ok(recent::ask_for_confirmation(request, &page).await)
 }

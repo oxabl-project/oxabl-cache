@@ -19,7 +19,7 @@ use crate::hosted::accounts::recent;
 use crate::hosted::organizations::Current;
 use crate::hosted::usage;
 use crate::http::handlers::sign_in_settings::Notice;
-use crate::models::{AuditAction, AuditEntry, Organization, OrganizationPolicy, User};
+use crate::models::{AuditAction, AuditEntry, Organization, OrganizationPolicy};
 
 const BILLING_ONLY: &str = "Only an owner or billing manages the organization's billing.";
 const NOT_CONFIGURED: &str = "Billing is not configured on this service. Nothing changed.";
@@ -48,16 +48,9 @@ pub async fn recently_confirmed(request: Request, next: Next) -> laravel::Result
     let Some(current) = request.extension::<Current>().cloned() else {
         return Err(laravel::abort(404));
     };
-    let user: Option<User> = request.user().await?;
-    let session = request.session()?;
-    if user.is_some_and(|user| recent::is_recent(session, &user)) {
-        return Ok(next.run(request).await);
-    }
+    let page = format!("{}/billing", current.organization.path());
 
-    Ok(recent::ask_for_confirmation_then(
-        &request,
-        &format!("{}/billing", current.organization.path()),
-    ))
+    recent::require(request, next, &page).await
 }
 
 #[laravel::query]

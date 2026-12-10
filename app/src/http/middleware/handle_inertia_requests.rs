@@ -30,7 +30,12 @@ impl inertia::Middleware for HandleInertiaRequests {
             _ => None,
         };
 
-        Ok(shared.with("logged_in", account.is_some()).with("org", organization))
+        let held_write = crate::hosted::accounts::recent::take_held_write(request).await?;
+
+        Ok(shared
+            .with("logged_in", account.is_some())
+            .with("org", organization)
+            .with("held_write", held_write))
     }
 
     /// Every page is encrypted in the browser's history, so Back after sign-out shows nothing.
