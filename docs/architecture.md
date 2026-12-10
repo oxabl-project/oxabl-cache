@@ -608,7 +608,9 @@ fenced.
 - **Orphans.** Weekly, the sweeper lists the cache prefix and deletes objects that
   have no pack row and are older than twice the lease. This covers a lost database
   and a crash between deleting an object and deleting its row.
-- **Quotas.** `uploads` refuses a pack when `live_bytes + pending_bytes + size`
+- **Quotas.** A cache's hard quota is resolved at every check: its own limit, or
+  without one the tenant's hard quota (`[defaults] hard_quota` for a tenant without
+  one), so a change of the tenant's quota applies at once to every cache that follows it. `uploads` refuses a pack when `live_bytes + pending_bytes + size`
   would exceed the hard quota, with two rules that protect the trusted tier:
   - **Personal cap.** Each user's personal namespace (its live plus pending bytes)
     is capped at 10% of the cache's hard quota. A personal upload over the cap is

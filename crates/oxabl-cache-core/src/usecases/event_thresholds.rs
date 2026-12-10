@@ -34,12 +34,13 @@ where
             return Ok(0);
         }
         let now = self.now();
+        let default_hard_bytes = self.config.default_hard_bytes;
         self.gc_transact_in(TxScope::Global, move |tx| {
             let tokens = match events {
                 true => token_notices(tx, now)?,
                 false => 0,
             };
-            Ok(tokens + quota_notices(tx, events, now)?)
+            Ok(tokens + quota_notices(tx, events, default_hard_bytes, now)?)
         })
         .await
     }
@@ -93,21 +94,31 @@ fn token_notices(tx: &mut dyn MetaTx, now: i64) -> Result<u64> {
     Ok(raised)
 }
 
-fn quota_notices(tx: &mut dyn MetaTx, events: bool, now: i64) -> Result<u64> {
+fn quota_notices(
+    tx: &mut dyn MetaTx,
+    events: bool,
+    default_hard_bytes: u64,
+    now: i64,
+) -> Result<u64> {
     let mut raised = 0;
+    let tenants = tx.all_tenants()?;
     for cache in tx.all_caches()? {
         let used = cache.live_bytes.saturating_add(cache.pending_bytes);
+        let tenant_hard_bytes = tenants
+            .iter()
+            .find(|tenant| tenant.id == cache.tenant)
+            .and_then(|tenant| tenant.hard_bytes);
         raised += quota_notice(
             tx,
             cache.tenant,
             Some(cache.id),
             used,
-            cache.hard_bytes,
+            cache.hard_bytes(tenant_hard_bytes, default_hard_bytes),
             events,
             now,
         )?;
     }
-    for tenant in tx.all_tenants()? {
+    for tenant in tenants {
         if let Some(quota) = tenant.hard_bytes {
             let (live, pending) = tx.tenant_bytes(&tenant.id)?;
             raised += quota_notice(

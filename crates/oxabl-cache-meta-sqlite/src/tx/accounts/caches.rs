@@ -8,7 +8,7 @@ use oxabl_cache_core::ports::metadata::CachesTx;
 use oxabl_cache_core::{Error, Result};
 use rusqlite::{OptionalExtension, Row, params};
 
-pub(in crate::tx) const CACHE_COLUMNS: &str = "cache_id, tenant_id, display_name, retention_days, hard_bytes, \
+pub(in crate::tx) const CACHE_COLUMNS: &str = "cache_id, tenant_id, display_name, retention_days, own_hard_bytes, \
      epoch, roster_version, live_bytes, pending_bytes, created_at";
 
 pub(in crate::tx) fn cache_of(row: &Row<'_>) -> rusqlite::Result<Cache> {
@@ -17,7 +17,7 @@ pub(in crate::tx) fn cache_of(row: &Row<'_>) -> rusqlite::Result<Cache> {
         tenant: TenantId::from_bytes(row.blob(1)?),
         display_name: row.get(2)?,
         retention_days: row.small(3)?,
-        hard_bytes: row.unsigned(4)?,
+        own_hard_bytes: row.opt_unsigned(4)?,
         epoch: row.small(5)?,
         roster_version: row.unsigned(6)?,
         live_bytes: row.unsigned(7)?,
@@ -41,7 +41,7 @@ impl CachesTx for SqliteTx<'_> {
                 cache.tenant.as_bytes().as_slice(),
                 cache.display_name,
                 cache.retention_days,
-                int(cache.hard_bytes),
+                cache.own_hard_bytes.map(int),
                 cache.epoch,
                 int(cache.roster_version),
                 int(cache.live_bytes),
@@ -65,6 +65,28 @@ impl CachesTx for SqliteTx<'_> {
             )
             .optional()
             .db()
+    }
+
+    fn set_cache_hard_bytes(
+        &mut self,
+        tenant: &TenantId,
+        id: &CacheId,
+        own_hard_bytes: Option<u64>,
+    ) -> Result<bool> {
+        let changed = self
+            .conn
+            .prepare_cached(
+                "UPDATE caches SET own_hard_bytes = ?3
+                 WHERE cache_id = ?1 AND tenant_id = ?2 AND deleted_at IS NULL",
+            )
+            .db()?
+            .execute(params![
+                id.as_bytes().as_slice(),
+                tenant.as_bytes().as_slice(),
+                own_hard_bytes.map(int),
+            ])
+            .db()?;
+        Ok(changed == 1)
     }
 
     fn cache_tenant(&self, id: &CacheId) -> Result<Option<TenantId>> {

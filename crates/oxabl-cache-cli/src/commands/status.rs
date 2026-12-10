@@ -41,7 +41,8 @@ fn print_status(json: bool, status: &Status, errors: &[LoggedError]) {
                 "roster_version": status.server.roster_version,
                 "dictionary_version": status.server.dictionary_version,
                 "quota": {
-                    "hard_bytes": quota.hard_bytes, "live_bytes": quota.live_bytes,
+                    "hard_bytes": quota.hard_bytes, "own_hard_bytes": quota.own_hard_bytes,
+                    "live_bytes": quota.live_bytes,
                     "pending_bytes": quota.pending_bytes, "stored_bytes": quota.stored_bytes,
                     "reclaimable_bytes": quota.reclaimable_bytes,
                 },

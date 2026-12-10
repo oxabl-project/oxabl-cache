@@ -422,12 +422,47 @@ pub enum TenantCommand {
     /// Which claim value signs a person in, and what they get.
     #[command(subcommand)]
     AccessPolicy(AccessPolicyCommand),
+    /// A cache of the tenant: its own hard quota.
+    #[command(subcommand)]
+    Cache(TenantCacheCommand),
     /// List the tenant's users.
     Users,
     /// List the grants of the tenant's principals.
     Grants,
     /// List the workload trust policies of CI systems.
     Policies,
+}
+
+#[derive(Subcommand)]
+pub enum TenantCacheCommand {
+    /// The cache's hard quota. Without one of its own, a cache follows the tenant's hard
+    /// quota, so a change of the tenant's applies to it at once.
+    #[command(subcommand)]
+    Quota(CacheQuotaCommand),
+}
+
+#[derive(Subcommand)]
+pub enum CacheQuotaCommand {
+    /// Show the hard quota in force and whether it is the cache's own.
+    Show {
+        /// The cache id, c_…; default: the repository's cache.
+        #[arg(long)]
+        cache: Option<String>,
+    },
+    /// Give the cache its own hard quota, at most the tenant's.
+    Set {
+        /// The size: bytes, or an integer with KiB, MiB, GiB or TiB, such as 50GiB.
+        size: String,
+        /// The cache id, c_…; default: the repository's cache.
+        #[arg(long)]
+        cache: Option<String>,
+    },
+    /// Remove the cache's own hard quota: it follows the tenant's again.
+    Clear {
+        /// The cache id, c_…; default: the repository's cache.
+        #[arg(long)]
+        cache: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]

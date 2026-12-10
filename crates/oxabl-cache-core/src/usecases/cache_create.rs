@@ -16,7 +16,7 @@ pub struct CacheSpec {
     pub display_name: String,
     /// Retention in days; the configured default when `None`.
     pub retention_days: Option<u32>,
-    /// Hard quota in bytes; the configured default when `None`.
+    /// The cache's own hard quota in bytes; `None` follows the tenant's.
     pub hard_bytes: Option<u64>,
     /// At least one owner key; the server checks roster signatures against these.
     pub owner_keys: Vec<PublicKey>,
@@ -31,8 +31,8 @@ where
 {
     /// Creates a cache in the caller's tenant. Needs `tenant:admin`. A display name
     /// is unique within the tenant: a second cache of that name is `Conflict(Exists)`.
-    /// A tenant with a hard quota bounds each cache's: a larger one is `BadRequest`, and
-    /// the default shrinks to it. A tenant holds at most
+    /// A cache's own hard quota is at most its tenant's: a larger one is `BadRequest`. A
+    /// tenant holds at most
     /// [`max_caches_per_tenant`](crate::Config::max_caches_per_tenant) caches; one more is
     /// `QuotaExceeded`.
     pub async fn create_cache(&self, caller: &Caller, spec: CacheSpec) -> Result<CacheId> {
@@ -40,14 +40,14 @@ where
         if spec.owner_keys.is_empty() || spec.display_name.is_empty() {
             return Err(Error::bad_request("a cache needs a name and an owner key"));
         }
-        let mut cache = Cache {
+        let cache = Cache {
             id: CacheId::random(),
             tenant: caller.tenant,
             display_name: spec.display_name,
             retention_days: spec
                 .retention_days
                 .unwrap_or(self.config.default_retention_days),
-            hard_bytes: spec.hard_bytes.unwrap_or(self.config.default_hard_bytes),
+            own_hard_bytes: spec.hard_bytes,
             epoch: 0,
             roster_version: 0,
             live_bytes: 0,
@@ -56,7 +56,6 @@ where
         };
         let id = cache.id;
         let keys = spec.owner_keys;
-        let asked = spec.hard_bytes;
         let most = self.config.max_caches_per_tenant;
         self.meta
             .transact_in(TxScope::Tenant(cache.tenant), move |tx| {
@@ -64,14 +63,7 @@ where
                     return Err(Error::Conflict(Conflict::Exists));
                 }
                 let tenant = tx.tenant(&cache.tenant)?.ok_or(Error::NotFound)?;
-                if let Some(limit) = tenant.hard_bytes {
-                    if asked.is_some_and(|bytes| bytes > limit) {
-                        return Err(Error::bad_request(format!(
-                            "hard_bytes may not exceed the tenant's hard quota of {limit} bytes"
-                        )));
-                    }
-                    cache.hard_bytes = cache.hard_bytes.min(limit);
-                }
+                check_own_hard_bytes(cache.own_hard_bytes, tenant.hard_bytes)?;
                 if tx.cache_count(&cache.tenant)? >= u64::from(most) {
                     return Err(Error::QuotaExceeded);
                 }
@@ -102,5 +94,15 @@ where
                 tx.set_owner_keys(&cache, &keys)
             })
             .await
+    }
+}
+
+/// Refuses a cache's own hard quota above its tenant's.
+pub(crate) fn check_own_hard_bytes(own: Option<u64>, tenant: Option<u64>) -> Result<()> {
+    match (own, tenant) {
+        (Some(bytes), Some(limit)) if bytes > limit => Err(Error::bad_request(format!(
+            "hard_bytes may not exceed the tenant's hard quota of {limit} bytes"
+        ))),
+        _ => Ok(()),
     }
 }

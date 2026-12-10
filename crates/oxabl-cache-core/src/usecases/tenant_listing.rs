@@ -11,6 +11,15 @@ use crate::ids::{CacheId, PrincipalId};
 use crate::ports::metadata::User;
 use crate::ports::{Clock, MetadataStore, ObjectStore, PackAssembler};
 
+/// A cache of the tenant, as its administrator lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedCache {
+    /// The stored cache.
+    pub cache: Cache,
+    /// The hard limit in force, from [`Cache::hard_bytes`].
+    pub hard_bytes: u64,
+}
+
 impl<M, S, A, C> Engine<M, S, A, C>
 where
     M: MetadataStore,
@@ -18,11 +27,24 @@ where
     A: PackAssembler,
     C: Clock,
 {
-    /// The tenant's caches. Needs `tenant:admin`.
-    pub async fn list_caches(&self, caller: &Caller) -> Result<Vec<Cache>> {
+    /// The tenant's caches, each with the hard limit in force. Needs `tenant:admin`.
+    pub async fn list_caches(&self, caller: &Caller) -> Result<Vec<ListedCache>> {
         caller.require_tenant_admin()?;
         let tenant = caller.tenant;
-        self.meta.read(move |tx| tx.caches_of(&tenant)).await
+        let default_hard_bytes = self.config.default_hard_bytes;
+        self.meta
+            .read(move |tx| {
+                let tenant_hard_bytes = tx.tenant(&tenant)?.and_then(|t| t.hard_bytes);
+                Ok(tx
+                    .caches_of(&tenant)?
+                    .into_iter()
+                    .map(|cache| ListedCache {
+                        hard_bytes: cache.hard_bytes(tenant_hard_bytes, default_hard_bytes),
+                        cache,
+                    })
+                    .collect())
+            })
+            .await
     }
 
     /// The owner keys of a cache. Needs `tenant:admin`.

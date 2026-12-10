@@ -4,6 +4,7 @@ use crate::support::{Env, entry};
 use oxabl_cache_core::Config;
 use oxabl_cache_core::domain::namespace::NamespaceKind::{Personal, Trusted};
 use oxabl_cache_core::domain::principal::Caller;
+use oxabl_cache_core::domain::tenant::TenantLimits;
 use oxabl_cache_core::usecases::{PurgeScope, UploadOutcome};
 
 const HARD: u64 = 100_000;
@@ -242,4 +243,42 @@ async fn stored_bytes_are_capped_at_three_times_the_hard_quota_even_when_live_by
         info.quota.stored_bytes + 8_248 > 3 * 20_000,
         "refused at round {round} only because of stored bytes"
     );
+}
+
+#[tokio::test]
+async fn a_cache_without_its_own_quota_is_evicted_against_its_tenants_current_quota() {
+    let env = Env::with(Config::default(), 1 << 30).await;
+    fill(&env, &env.ci, Trusted, 1000, 35).await;
+    env.engine
+        .set_cache_hard_bytes(&env.admin, env.cache, None)
+        .await
+        .expect("follow the tenant");
+    assert_eq!(
+        env.info().await.quota.hard_bytes,
+        Config::default().default_hard_bytes,
+        "a tenant without a quota leaves the configured default"
+    );
+    assert_eq!(env.engine.gc_eviction().await.expect("eviction"), 0);
+
+    env.engine
+        .set_tenant_limits(
+            env.tenant,
+            TenantLimits {
+                hard_bytes: Some(72_000),
+                egress_bytes: None,
+                rate: 50,
+                burst: 200,
+            },
+        )
+        .await
+        .expect("tenant quota");
+    let quota = env.info().await.quota;
+    assert_eq!((quota.hard_bytes, quota.own_hard_bytes), (72_000, None));
+    assert_eq!(
+        env.engine.gc_eviction().await.expect("eviction"),
+        7,
+        "70,000 live bytes are above 90% of the tenant's 72,000: down to 80%"
+    );
+    assert_eq!(env.info().await.quota.live_bytes, 56_000);
+    env.assert_consistent().await;
 }

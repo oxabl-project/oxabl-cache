@@ -203,8 +203,8 @@ credential holds a scope on (every cache of the tenant for a tenant administrato
 ```json
 {"tenant": "t_…", "principal": "…", "tenant_admin": false,
  "caches": [{"id": "c_…", "display_name": "…", "scopes": ["read", "write:personal"],
-             "epoch": 3, "roster_version": 12, "quota": {"hard_bytes": …, "live_bytes": …,
-             "pending_bytes": …, "stored_bytes": …, "reclaimable_bytes": …}}]}
+             "epoch": 3, "roster_version": 12, "quota": {"hard_bytes": …, "own_hard_bytes": …,
+             "live_bytes": …, "pending_bytes": …, "stored_bytes": …, "reclaimable_bytes": …}}]}
 ```
 
 Caches are sorted by display name. A cache listed here is not yet trusted: the client opens it
@@ -216,14 +216,23 @@ All routes are under `/v1/caches/{cache}`. Scope `read` is needed unless noted.
 
 ### `GET /v1/caches/{cache}`
 
+Scope `read` on the cache, or `tenant:admin` of its tenant: the answer holds no entry, so a
+tenant administrator reads it for every cache of the tenant without a grant on it. Every
+other route of the cache keeps its scope.
+
 ```json
 {"id": "c_…", "display_name": "…", "epoch": 3, "roster_version": 12,
  "dictionary_version": 2,
  "store": {"kind": "s3", "if_none_match": true, "checksum_sha256": false},
  "limits": {"lookup_ids": 10000, "commit_entries": 2000, "pack_bytes": 33554432},
- "quota": {"hard_bytes": 21474836480, "live_bytes": 5368709120, "pending_bytes": 0,
-           "stored_bytes": 7516192768, "reclaimable_bytes": 2147483648}}
+ "quota": {"hard_bytes": 21474836480, "own_hard_bytes": null, "live_bytes": 5368709120,
+           "pending_bytes": 0, "stored_bytes": 7516192768, "reclaimable_bytes": 2147483648}}
 ```
+
+`hard_bytes` is the cache's hard quota, resolved at every check: its own limit
+`own_hard_bytes`; with `own_hard_bytes: null`, the cache follows the tenant's hard quota, or
+`[defaults] hard_quota` for a tenant without one. The tenant's hard quota also bounds every
+upload of its caches together (operations.md, "Quotas").
 
 `live_bytes` drives eviction and admission. `stored_bytes` is what occupies storage
 and is billed. `reclaimable_bytes` is the part of it that compaction and the sweep
@@ -462,8 +471,9 @@ size.
 
 | Route | Purpose |
 | --- | --- |
-| `GET, POST /v1/tenant/caches` | List, or create (display name, retention days, quota, at least one owner public key). A cache's `hard_bytes` may not exceed the tenant's hard quota (400); without it the cache gets the configured default, or the tenant's quota when that is smaller. A tenant holds at most `[defaults] max_caches` caches that are not deleted (403 `quota_exceeded` for one more); the same create again is not counted. |
+| `GET, POST /v1/tenant/caches` | List, or create (display name, retention days, quota, at least one owner public key). A listed cache is `{"id", "display_name", "retention_days", "hard_bytes", "own_hard_bytes", "epoch", "roster_version", "live_bytes", "pending_bytes", "created_at"}`, with `hard_bytes` and `own_hard_bytes` as in `GET /v1/caches/{cache}`. A create's `hard_bytes` is the cache's own limit and may not exceed the tenant's hard quota (400); without it the cache follows the tenant's hard quota. A tenant holds at most `[defaults] max_caches` caches that are not deleted (403 `quota_exceeded` for one more); the same create again is not counted. |
 | `DELETE /v1/tenant/caches/{cache}` | 202 with no body. The cache is tombstoned at once: from then on every data route for it, including object URLs already issued, answers 404, and a second DELETE answers 404. Its bytes and rows are removed by the GC teardown after the grace (architecture.md). The name stays taken until the teardown finishes. Usage ledger rows remain. |
+| `PUT /v1/tenant/caches/{cache}/quota` | Sets the cache's own hard quota: `{"hard_bytes": 53687091200}`, at most the tenant's hard quota (400 `bad_request` naming it), or `{"hard_bytes": null}`, which clears it so the cache follows the tenant's again. The field is required (400 without it). 200 with the cache as `GET /v1/tenant/caches` lists it; 404 for a cache of another tenant. Each change writes a `cache_quota_changed` audit line (operations.md, "Audit lines"). |
 | `GET, PUT /v1/tenant/caches/{cache}/owner-keys` | The owner public keys the server uses to check roster signatures. |
 | `GET, POST /v1/tenant/tokens`; `DELETE /v1/tenant/tokens/{id}` | The secret is returned once on creation. |
 | `GET, POST /v1/tenant/users`; `DELETE /v1/tenant/users/{id}` | Human principals, keyed by issuer and subject. Deleting a user revokes their sessions. |

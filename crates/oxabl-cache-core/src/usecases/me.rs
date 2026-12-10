@@ -58,9 +58,13 @@ where
     /// administrator sees every cache of the tenant. Needs any credential.
     pub async fn me(&self, caller: &Caller) -> Result<Me> {
         let caller = caller.clone();
+        let default_hard_bytes = self.config.default_hard_bytes;
         self.meta
             .read(move |tx| {
                 let admin = caller.is_tenant_admin();
+                let tenant_hard_bytes = tx
+                    .tenant(&caller.tenant)?
+                    .and_then(|tenant| tenant.hard_bytes);
                 let mut caches = Vec::new();
                 for cache in tx.caches_of(&caller.tenant)? {
                     let scopes = scopes_on(&caller, &cache.id);
@@ -68,6 +72,7 @@ where
                         continue;
                     }
                     let totals = tx.pack_totals(&cache.id)?;
+                    let hard_bytes = cache.hard_bytes(tenant_hard_bytes, default_hard_bytes);
                     caches.push(VisibleCache {
                         id: cache.id,
                         display_name: cache.display_name,
@@ -75,7 +80,8 @@ where
                         epoch: cache.epoch,
                         roster_version: cache.roster_version,
                         quota: CacheQuota {
-                            hard_bytes: cache.hard_bytes,
+                            hard_bytes,
+                            own_hard_bytes: cache.own_hard_bytes,
                             live_bytes: cache.live_bytes,
                             pending_bytes: cache.pending_bytes,
                             stored_bytes: totals.stored_bytes,

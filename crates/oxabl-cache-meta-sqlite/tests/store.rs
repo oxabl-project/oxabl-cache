@@ -51,7 +51,7 @@ fn cache(tenant: TenantId) -> Cache {
         tenant,
         display_name: "c".into(),
         retention_days: 30,
-        hard_bytes: 1000,
+        own_hard_bytes: Some(1000),
         epoch: 0,
         roster_version: 0,
         live_bytes: 0,
@@ -564,5 +564,121 @@ async fn a_version_12_sign_in_upgrades_unchanged_and_its_flow_clients_round_trip
     assert_eq!(
         rows, 0,
         "deleting the sign-in issuer deletes its flow clients"
+    );
+}
+
+/// The shipped `[defaults] hard_quota`, 20 GiB.
+const SHIPPED_DEFAULT: i64 = 20 * 1024 * 1024 * 1024;
+
+#[tokio::test]
+async fn an_upgrade_lets_a_cache_with_a_default_quota_follow_its_tenant_and_keeps_a_chosen_one() {
+    let dir = Scratch::new();
+    let raw = rusqlite::Connection::open(dir.db()).expect("raw");
+    raw.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+    )
+    .expect("migrations table");
+    let thirteen = BEFORE_AUDIENCES
+        .iter()
+        .chain(BEFORE_SIGN_IN_CLIENTS.iter())
+        .chain([&include_str!("../schema/0013_sign_in_clients.sql")]);
+    for (index, sql) in thirteen.enumerate() {
+        raw.execute_batch(sql).expect("old schema");
+        raw.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
+            [index as i64 + 1],
+        )
+        .expect("old version");
+    }
+    let (limited, open) = (TenantId::random(), TenantId::random());
+    for (tenant, hard) in [(limited, Some(50_000i64)), (open, None)] {
+        raw.execute(
+            "INSERT INTO tenants (tenant_id, name, status, hard_bytes, rate, burst, created_at)
+             VALUES (?1, ?2, 0, ?3, 50, 200, 1)",
+            rusqlite::params![tenant.as_bytes().as_slice(), tenant.to_string(), hard],
+        )
+        .expect("tenant");
+    }
+    let rows = [
+        (
+            limited,
+            50_000i64,
+            None,
+            "equal to the tenant's quota: it got it by default",
+        ),
+        (
+            limited,
+            1_000_000,
+            None,
+            "above the tenant's quota: it can never be in force",
+        ),
+        (limited, SHIPPED_DEFAULT, None, "the shipped default"),
+        (
+            limited,
+            10_000,
+            Some(10_000u64),
+            "below the tenant's quota: chosen",
+        ),
+        (
+            open,
+            SHIPPED_DEFAULT,
+            None,
+            "the shipped default, tenant without a quota",
+        ),
+        (
+            open,
+            5_000,
+            Some(5_000),
+            "a chosen quota, tenant without one",
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (tenant, hard, own, why) in rows {
+        let id = CacheId::random();
+        raw.execute(
+            "INSERT INTO caches (cache_id, tenant_id, display_name, retention_days, hard_bytes,
+                                 epoch, roster_version, live_bytes, pending_bytes, created_at)
+             VALUES (?1, ?2, ?3, 30, ?4, 0, 0, 0, 0, 1)",
+            rusqlite::params![
+                id.as_bytes().as_slice(),
+                tenant.as_bytes().as_slice(),
+                id.to_string(),
+                hard
+            ],
+        )
+        .expect("cache");
+        expected.push((tenant, id, own, why));
+    }
+    drop(raw);
+
+    let store = SqliteStore::open(&dir.db()).expect("upgrade");
+    for (tenant, id, own, why) in expected {
+        let found = store
+            .read(move |tx| tx.cache(&tenant, &id))
+            .await
+            .expect("read")
+            .expect("the cache survives");
+        assert_eq!(found.own_hard_bytes, own, "{why}");
+    }
+
+    let (tenant, id) = (open, CacheId::random());
+    let mut made = cache(tenant);
+    made.id = id;
+    let own = store
+        .transact(move |tx| {
+            tx.insert_cache(&made)?;
+            let set = tx.set_cache_hard_bytes(&tenant, &id, Some(7))?;
+            let after_set = tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes;
+            let cleared = tx.set_cache_hard_bytes(&tenant, &id, None)?;
+            let after_clear = tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes;
+            let elsewhere = tx.set_cache_hard_bytes(&limited, &id, Some(7))?;
+            Ok((set, after_set, cleared, after_clear, elsewhere))
+        })
+        .await
+        .expect("set");
+    assert_eq!(
+        own,
+        (true, Some(7), true, None, false),
+        "a cache's own quota is set and cleared, and only within its tenant"
     );
 }

@@ -2,10 +2,12 @@
 
 use crate::engine::Engine;
 use crate::error::{Error, Result};
+use crate::ids::TenantId;
 use crate::ports::TxScope;
 use crate::ports::metadata::EvictionScope;
 use crate::ports::{Clock, MetadataStore, ObjectStore, PackAssembler};
 use crate::usecases::entry_removal::remove_entries;
+use std::collections::HashMap;
 
 impl<M, S, A, C> Engine<M, S, A, C>
 where
@@ -14,10 +16,18 @@ where
     A: PackAssembler,
     C: Clock,
 {
-    /// For each cache above the high watermark of its hard quota, deletes entries
+    /// For each cache above the high watermark of its hard quota (resolved against its
+    /// tenant's), deletes entries
     /// until live bytes are at or below the low watermark. Returns the entries deleted.
     pub async fn gc_eviction(&self) -> Result<u64> {
-        let caches = self.meta.read(|tx| tx.all_caches()).await?;
+        let (caches, tenants) = self
+            .meta
+            .read(|tx| Ok((tx.all_caches()?, tx.all_tenants()?)))
+            .await?;
+        let tenant_hard_bytes: HashMap<TenantId, Option<u64>> = tenants
+            .into_iter()
+            .map(|tenant| (tenant.id, tenant.hard_bytes))
+            .collect();
         let (high, low) = (
             self.config.evict_high_permille,
             self.config.evict_low_permille,
@@ -25,10 +35,14 @@ where
         let batch = self.config.gc_batch;
         let mut total = 0;
         for cache in caches {
-            if cache.live_bytes.saturating_mul(1000) <= cache.hard_bytes.saturating_mul(high) {
+            let hard_bytes = cache.hard_bytes(
+                tenant_hard_bytes.get(&cache.tenant).copied().flatten(),
+                self.config.default_hard_bytes,
+            );
+            if cache.live_bytes.saturating_mul(1000) <= hard_bytes.saturating_mul(high) {
                 continue;
             }
-            let target = cache.hard_bytes / 1000 * low;
+            let target = hard_bytes / 1000 * low;
             let (tenant, id) = (cache.tenant, cache.id);
             for scope in [EvictionScope::Personal, EvictionScope::Trusted] {
                 loop {

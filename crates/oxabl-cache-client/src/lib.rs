@@ -78,6 +78,6 @@ pub use store::{ArtifactFileRef, StoreFailure, StoreOutcome, StoreReport, Upload
 pub use tenant::{
     AccessPolicyInfo, ClaimChange, CreatedToken, CreatedWebhook, FlowClientInfo, FlowClientSet,
     GrantInfo, IssuerInfo, NewAccessPolicy, NewIssuer, NewToken, PolicyInfo, RequiredClaim,
-    SecretChange, SignIn, SignInClients, TenantAdmin, TenantError, TenantTarget, TokenGrant,
-    TokenInfo, UserInfo, WebhookAdmin, WebhookInfo,
+    SecretChange, SignIn, SignInClients, TenantAdmin, TenantCacheInfo, TenantError, TenantTarget,
+    TokenGrant, TokenInfo, UserInfo, WebhookAdmin, WebhookInfo,
 };

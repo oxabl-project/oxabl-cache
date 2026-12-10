@@ -1,6 +1,7 @@
 //! `tenant …`: the tenant administrator's commands.
 
 mod access_policy;
+mod cache;
 mod issuer;
 mod reads;
 mod sign_in;
@@ -127,6 +128,7 @@ pub async fn run(context: &Context, args: TenantArgs) -> Result<(), Failure> {
         TenantCommand::Issuer(command) => issuer::run(context, target, command).await,
         TenantCommand::SignIn(command) => sign_in::run(context, target, command).await,
         TenantCommand::AccessPolicy(command) => access_policy::run(context, target, command).await,
+        TenantCommand::Cache(command) => cache::run(context, target, command).await,
         TenantCommand::Users => reads::users(context, target).await,
         TenantCommand::Grants => reads::grants(context, target).await,
         TenantCommand::Policies => reads::policies(context, target).await,

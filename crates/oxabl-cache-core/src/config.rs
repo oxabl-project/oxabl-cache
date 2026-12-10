@@ -32,7 +32,7 @@ pub struct Config {
     pub gc_batch: usize,
     /// Retention for new caches, in days.
     pub default_retention_days: u32,
-    /// Hard quota for new caches, in bytes.
+    /// Hard quota of a cache without its own limit whose tenant has no hard quota, in bytes.
     pub default_hard_bytes: u64,
     /// Caches one tenant may hold at once, deleted ones not counted.
     pub max_caches_per_tenant: u32,

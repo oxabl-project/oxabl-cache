@@ -5,7 +5,7 @@ use crate::support::frames::{self, Entry};
 use crate::support::http::{connect, head_text, read_response, request};
 use crate::support::server::Options;
 use oxabl_cache_format as format;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io::Write;
 
 #[test]
@@ -275,6 +275,138 @@ fn a_cache_quota_is_bounded_by_the_tenants() {
     );
     create_cache(&world.admin, "equal", json!({"hard_bytes": 1_000_000}));
     create_cache(&world.admin, "smaller", json!({"hard_bytes": 10}));
+}
+
+fn listed_quota(world: &World) -> (Value, Value) {
+    let listed = world.admin.json("GET", "/v1/tenant/caches", None).json();
+    let cache = listed["caches"]
+        .as_array()
+        .expect("caches")
+        .iter()
+        .find(|cache| cache["id"] == world.cache.as_str())
+        .expect("the cache is listed")
+        .clone();
+    (cache["hard_bytes"].clone(), cache["own_hard_bytes"].clone())
+}
+
+fn set_tenant_quota(world: &World, hard_bytes: u64) {
+    let changed = world.server.admin_call(
+        "PUT",
+        &format!("/admin/v1/tenants/{}/quota", world.tenant),
+        Some(&json!({"hard_bytes": hard_bytes, "rate": 50, "burst": 200})),
+    );
+    assert_eq!(changed.status, 200);
+}
+
+#[test]
+fn a_cache_without_its_own_quota_follows_the_tenants_and_an_own_one_is_at_most_it() {
+    let world = World::build(
+        "cache-quota-follows",
+        Options::default(),
+        json!({"hard_bytes": 1_000_000}),
+        json!({}),
+    );
+    let quota = world.info(&world.ci)["quota"].clone();
+    assert_eq!(
+        (&quota["hard_bytes"], &quota["own_hard_bytes"]),
+        (&json!(1_000_000), &Value::Null)
+    );
+    assert_eq!(listed_quota(&world), (json!(1_000_000), Value::Null));
+    let over = world.reserve(&world.ci, "trusted", 1_500_000);
+    assert_eq!(over.json()["packs"][0]["status"], "quota_exceeded");
+
+    set_tenant_quota(&world, 3_000_000);
+    assert_eq!(
+        world.info(&world.ci)["quota"]["hard_bytes"],
+        3_000_000,
+        "a raised tenant quota applies to the cache at once"
+    );
+    assert_eq!(listed_quota(&world), (json!(3_000_000), Value::Null));
+    let fits = world.reserve(&world.ci, "trusted", 1_500_000);
+    assert_eq!(
+        fits.json()["packs"][0]["status"],
+        "ok",
+        "admission follows the raised tenant quota"
+    );
+
+    let quota_path = format!("/v1/tenant/caches/{}/quota", world.cache);
+    let above = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 3_000_001})));
+    assert_eq!(above.status, 400, "an own quota above the tenant's");
+    assert!(
+        String::from_utf8_lossy(&above.body).contains("3000000"),
+        "the refusal names the tenant's quota"
+    );
+    let missing = world.admin.json("PUT", &quota_path, Some(&json!({})));
+    assert_eq!(
+        missing.status, 400,
+        "hard_bytes must be named, null to clear"
+    );
+    let member = world
+        .ci
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 10})));
+    assert_eq!(member.status, 403, "a member is not a tenant administrator");
+
+    let own = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 1_000_000})));
+    assert_eq!(own.status, 200);
+    assert_eq!(
+        (&own.json()["hard_bytes"], &own.json()["own_hard_bytes"]),
+        (&json!(1_000_000), &json!(1_000_000))
+    );
+    assert_eq!(listed_quota(&world), (json!(1_000_000), json!(1_000_000)));
+    let held = world.reserve(&world.ci, "trusted", 4_096);
+    assert_eq!(
+        held.json()["packs"][0]["status"],
+        "quota_exceeded",
+        "1,500,000 pending bytes are over the cache's own 1,000,000"
+    );
+
+    let cleared = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": null})));
+    assert_eq!(cleared.status, 200);
+    assert_eq!(
+        (
+            &cleared.json()["hard_bytes"],
+            &cleared.json()["own_hard_bytes"]
+        ),
+        (&json!(3_000_000), &Value::Null),
+        "a cleared cache follows the tenant again"
+    );
+    let freed = world.reserve(&world.ci, "trusted", 4_096);
+    assert_eq!(freed.json()["packs"][0]["status"], "ok");
+
+    let own = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 2_500_000})));
+    assert_eq!(own.status, 200);
+    set_tenant_quota(&world, 2_000_000);
+    let quota = world.info(&world.ci)["quota"].clone();
+    assert_eq!(
+        (&quota["hard_bytes"], &quota["own_hard_bytes"]),
+        (&json!(2_500_000), &json!(2_500_000)),
+        "a lowered tenant quota leaves an own quota; the tenant's bounds admission apart"
+    );
+    let changes: Vec<Value> = world
+        .server
+        .stderr()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["event"] == "cache_quota_changed")
+        .collect();
+    assert_eq!(
+        changes
+            .iter()
+            .map(|line| (line["cache"].clone(), line["own_hard_bytes"].clone()))
+            .collect::<Vec<_>>(),
+        [json!(1_000_000), Value::Null, json!(2_500_000)]
+            .map(|own| (json!(world.cache), own))
+            .to_vec(),
+        "each change leaves an audit line, a refusal none"
+    );
 }
 
 #[test]
