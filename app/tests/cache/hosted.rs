@@ -133,3 +133,23 @@ impl io::Write for Logs {
         Ok(())
     }
 }
+
+/// The view of `page` by `user` that follows `after`, as a browser opens it.
+pub async fn view(
+    app: &Application,
+    user: &User,
+    page: &str,
+    after: &laravel::testing::TestResponse,
+) -> laravel::testing::TestResponse {
+    app.get(page)
+        .acting_as(user)
+        .with_cookies_from(after)
+        .header("accept", "text/html")
+        .await
+}
+
+/// The write held during a confirmation that a page view was handed (`held_write`), or null.
+pub fn handed(view: &laravel::testing::TestResponse) -> Value {
+    view.assert_ok();
+    view.assert_inertia().prop("held_write").cloned().unwrap_or(Value::Null)
+}

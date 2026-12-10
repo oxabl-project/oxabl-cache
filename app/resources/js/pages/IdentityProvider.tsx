@@ -5,6 +5,7 @@ import { Input } from '@ui-sdk/react/input';
 import { type ReactNode, useState } from 'react';
 import { AccountNotices, SubmitButton, TextField } from '../parts/AccountForm';
 import CopyValue from '../parts/CopyValue';
+import { useKeptFields } from '../parts/HeldWrite';
 import Panel from '../parts/Panel';
 import { beginWizardSignIn } from '../sign-in/flow';
 
@@ -824,7 +825,13 @@ function confirmation(step: Extract<Step, { step: 'preview' }>, claim: string, s
 }
 
 function PreviewStep({ base, step }: { base: string; step: Extract<Step, { step: 'preview' }> }) {
-    const [claim, setClaim] = useState(step.organization_claims[0] ?? '');
+    const kept = useKeptFields(`${base}/identity-provider/tenant`);
+    const keptClaim = kept?.['required_claim'];
+    const [claim, setClaim] = useState(
+        typeof keptClaim === 'string' && step.organization_claims.includes(keptClaim)
+            ? keptClaim
+            : (step.organization_claims[0] ?? ''),
+    );
     const [secrets, setSecrets] = useState<FlowSecrets>({ device: '', loopback: '' });
     const [busy, setBusy] = useState(false);
     const create = (): void => {

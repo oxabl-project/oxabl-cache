@@ -5,6 +5,7 @@
 mod access;
 mod actions;
 mod commands;
+mod held_writes;
 mod overrides;
 mod paging;
 mod stripe;

@@ -14,7 +14,7 @@ use super::support::{
     CUSTOMER, GIB, ITEM, STRIPE, STRIPE_KEY, SUBSCRIPTION, WEBHOOK_SECRET, billed, by_stripe_key, fresh, now, post,
     signature, unbilled, with_customer,
 };
-use crate::hosted::{Team, account, confirmed};
+use crate::hosted::{Team, account, confirmed, handed, view};
 
 const CHECKOUT_URL: &str = "https://checkout.stripe.com/c/pay/cs_test_Session0001";
 const PORTAL_URL: &str = "https://billing.stripe.com/p/session/test_Portal0001";
@@ -664,4 +664,47 @@ async fn every_call_to_stripe_names_the_api_version_whose_shapes_the_app_reads(a
             request.url()
         );
     }
+}
+
+#[laravel::test(app = billed)]
+async fn a_plan_chosen_with_a_stale_confirmation_goes_to_checkout_after_the_password(app: Application) {
+    let http = stripe();
+    let team = Team::new("Example Works", None).await;
+    with_customer(&team).await;
+    let page = team.path("/billing");
+
+    let refused = write(
+        &app,
+        &team,
+        &team.owner,
+        "/billing/plan",
+        Some(confirmed_ago(&team.owner, 11 * 60, true)),
+    )
+    .await;
+    refused.assert_redirect_to("/confirm-password");
+    let confirmation = app
+        .post("/confirm-password")
+        .acting_as(&team.owner)
+        .with_cookies_from(&refused)
+        .form([("password", "password")])
+        .await;
+    confirmation.assert_redirect_to(&page);
+    http.assert_nothing_sent();
+
+    let shown = view(&app, &team.owner, &page, &confirmation).await;
+    let held = handed(&shown);
+    assert_eq!(held["method"], "post", "{held}");
+    assert_eq!(held["url"], team.path("/billing/plan"));
+    assert_eq!(held["data"], json!({"plan": "team"}));
+    app.post(held["url"].as_str().expect("the write's address"))
+        .acting_as(&team.owner)
+        .with_cookies_from(&shown)
+        .form([("plan", held["data"]["plan"].as_str().expect("the plan"))])
+        .await
+        .assert_redirect_to(CHECKOUT_URL);
+    assert!(
+        http.sent().iter().any(|request| to(request, "/v1/checkout/sessions")),
+        "the held write reached Stripe"
+    );
+    assert_eq!(handed(&view(&app, &team.owner, &page, &shown).await), Value::Null);
 }

@@ -33,6 +33,14 @@ pub async fn update(
             invalid!(current_password => "The password is incorrect.");
         }
     } else if !recent::is_recent(&session, &user) {
+        recent::hold_secret_write(
+            &session,
+            &user,
+            "put",
+            "/account/password",
+            "/account",
+            &["password", "password_confirmation"],
+        );
         return Ok(Redirect::to("/confirm-password"));
     }
     auth.update_password(&form.password).await?;

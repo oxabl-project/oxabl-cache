@@ -1490,3 +1490,88 @@ async fn the_done_step_names_each_flow_and_its_login_table_has_a_flow_key_only_w
             format!("[login]\nissuer = \"{ISSUER}\"\nclient_id = \"{CLIENT_ID}\"\n"),
         );
 }
+
+/// A session in which `user` confirmed the password eleven minutes ago.
+fn stale(user: &User) -> Value {
+    json!({"account_confirmed": {"user_id": user.id, "at": laravel::now().timestamp().as_second() - 11 * 60}})
+}
+
+/// The password on the session `after` left, for an owner without two-factor sign-in.
+async fn confirm_password(app: &Application, user: &User, after: &TestResponse) -> TestResponse {
+    app.post("/confirm-password")
+        .acting_as(user)
+        .with_cookies_from(after)
+        .form([("password", "password")])
+        .await
+}
+
+#[laravel::test(app = hosted)]
+async fn a_pair_sent_with_a_stale_confirmation_is_named_after_the_password(app: Application) {
+    let world = World::new().await;
+    let _http = tenants(500);
+    let wizard = path(&world.organization, "/identity-provider");
+
+    let refused = app
+        .post(path(&world.organization, "/identity-provider/pair"))
+        .acting_as(&world.owner)
+        .with_session(stale(&world.owner))
+        .form([("issuer", ISSUER), ("client_id", CLIENT_ID)])
+        .await;
+    refused.assert_redirect_to("/confirm-password");
+    refused.assert_session_missing("idp_wizard_sign_in");
+    let confirmation = confirm_password(&app, &world.owner, &refused).await;
+    confirmation.assert_redirect_to(&wizard);
+
+    let shown = crate::hosted::view(&app, &world.owner, &wizard, &confirmation).await;
+    let held = crate::hosted::handed(&shown);
+    assert_eq!(
+        held["url"],
+        path(&world.organization, "/identity-provider/pair"),
+        "{held}"
+    );
+    assert_eq!(held["data"], json!({"issuer": ISSUER, "client_id": CLIENT_ID}));
+    assert_eq!(held["retype"], json!([]));
+    app.post(held["url"].as_str().expect("the write's address"))
+        .acting_as(&world.owner)
+        .with_cookies_from(&shown)
+        .form([("issuer", ISSUER), ("client_id", CLIENT_ID)])
+        .await
+        .assert_session_has("idp_wizard_sign_in.issuer", ISSUER);
+    assert_eq!(
+        crate::hosted::handed(&crate::hosted::view(&app, &world.owner, &wizard, &shown).await),
+        Value::Null
+    );
+}
+
+#[laravel::test(app = hosted)]
+async fn a_client_secret_is_never_held_and_the_wizard_comes_back_with_the_claim(app: Application) {
+    let world = World::new().await;
+    let http = tenants(500);
+    let wizard = path(&world.organization, "/identity-provider");
+    let secret = "fake-device-client-secret-of-the-wizard-tests";
+    assert!(secret.len() >= 20);
+
+    let refused = app
+        .post(path(&world.organization, "/identity-provider/tenant"))
+        .acting_as(&world.owner)
+        .with_session(stale(&world.owner))
+        .form([("required_claim", "groups"), ("device_client_secret", secret)])
+        .await;
+    refused.assert_redirect_to("/confirm-password");
+    let held = refused
+        .session("account_confirm_held_write")
+        .expect("the other fields are held");
+    assert!(
+        !held.to_string().contains(secret),
+        "the session holds the client secret: {held}"
+    );
+    let confirmation = confirm_password(&app, &world.owner, &refused).await;
+    confirmation.assert_redirect_to(&wizard);
+
+    let shown = crate::hosted::view(&app, &world.owner, &wizard, &confirmation).await;
+    let held = crate::hosted::handed(&shown);
+    assert_eq!(held["data"], json!({"required_claim": "groups"}), "{held}");
+    assert_eq!(held["retype"], json!(["device_client_secret"]));
+    assert!(!shown.text().contains(secret), "the page carries the client secret");
+    http.assert_nothing_sent();
+}

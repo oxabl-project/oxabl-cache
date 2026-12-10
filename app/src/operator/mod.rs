@@ -230,13 +230,7 @@ pub async fn recently_confirmed(request: Request, next: Next) -> laravel::Result
         Err(_) => CONSOLE_PATH.to_owned(),
     };
     if mode.hosted {
-        let user: Option<User> = request.user().await?;
-        let session = request.session()?;
-        if user.is_some_and(|user| recent::is_recent(session, &user)) {
-            return Ok(next.run(request).await);
-        }
-
-        return Ok(recent::ask_for_confirmation_then(&request, &back));
+        return recent::require(request, next, &back).await;
     }
     let operator_tenant = mode
         .operator_tenant

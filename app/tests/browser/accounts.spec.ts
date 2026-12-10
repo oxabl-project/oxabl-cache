@@ -99,14 +99,39 @@ policyTest(
         await expect(page).toHaveURL(`${app.origin}/confirm-password`);
         await page.getByLabel('Password').fill(PASSWORD);
         await page.getByRole('button', { name: 'Confirm' }).click();
-        await expect(page).toHaveURL(`${app.origin}/account`);
-        await page.getByRole('button', { name: 'Link GitHub' }).click();
-
+        // The link asked for before the confirmation goes on by itself.
         await expect(page.getByText('GitHub is linked.')).toBeVisible();
+        await expect(page).toHaveURL(`${app.origin}/account`);
         await page.getByRole('button', { name: 'Unlink GitHub' }).click();
         await expect(page.getByText('GitHub is unlinked.')).toBeVisible();
     },
 );
+
+policyTest('Back after a link that went on by itself does not link again', async ({ page, hostedApp: app, github }) => {
+    await verifiedAccount(page, app);
+    github.signInAs({ id: randomInt(1_000_000), login: 'back', email: newEmail(), verified: true });
+    await page.getByRole('button', { name: 'Link GitHub' }).click();
+    await expect(page).toHaveURL(`${app.origin}/confirm-password`);
+    await page.getByLabel('Password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.getByText('GitHub is linked.')).toBeVisible();
+    const sent = github.codes.length;
+
+    const links: string[] = [];
+    page.on('request', (request) => {
+        if (request.method() === 'POST' && request.url().endsWith('/account/providers/github')) {
+            links.push(request.url());
+        }
+    });
+    await page.goBack();
+    await expect(page).toHaveURL(`${app.origin}/account`);
+    await expect(page.getByRole('row', { name: /GitHub/u })).toBeVisible();
+    // The page sends a held write right after it renders; give it the time a wrong send needs.
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(500);
+    expect(links, 'the link was sent again').toEqual([]);
+    expect(github.codes.length).toBe(sent);
+});
 
 policyTest('every account page keeps the page policy', async ({ page, hostedApp: app }) => {
     for (const [path, heading] of [

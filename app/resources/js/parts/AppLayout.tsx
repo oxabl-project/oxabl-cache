@@ -1,6 +1,7 @@
 import { usePage } from '@inertiajs/react';
 import { useEffect, type ReactNode } from 'react';
 import { followSystemTheme } from '../chrome/theme';
+import HeldWriteNotice from './HeldWrite';
 import Navbar from './Navbar';
 import { usePlace } from './organization';
 
@@ -23,6 +24,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             </a>
             <Navbar signedIn={signedIn} account={account} base={base} />
             <main id="main" className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6">
+                <HeldWriteNotice />
                 {children}
             </main>
         </>
