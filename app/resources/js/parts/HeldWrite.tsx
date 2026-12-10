@@ -1,5 +1,6 @@
 import { router, usePage } from '@inertiajs/react';
 import { useEffect } from 'react';
+import { sameOriginPath } from './held-write-url';
 
 /**
  * A write the server held while the person confirmed who they are, handed to its page once after
@@ -27,14 +28,13 @@ function heldWriteOf(value: unknown): HeldWrite | null {
     if (typeof value !== 'object' || value === null) {
         return null;
     }
-    const { id, method, url, data, retype } = value as Record<string, unknown>;
+    const { id, method, url: given, data, retype } = value as Record<string, unknown>;
+    const url = typeof given === 'string' ? sameOriginPath(given, location.origin) : null;
     if (
         typeof id !== 'string' ||
         typeof method !== 'string' ||
         !METHODS.includes(method) ||
-        typeof url !== 'string' ||
-        !url.startsWith('/') ||
-        url.startsWith('//') ||
+        url === null ||
         typeof data !== 'object' ||
         data === null ||
         !Array.isArray(retype) ||
@@ -98,6 +98,8 @@ export default function HeldWriteNotice() {
         }
         handled.add(held.id);
         if (held.retype.length === 0) {
+            // The history entry of this page must not hold the write: Back into it would send it again.
+            router.replaceProp('held_write', null);
             // After the visit that brought this page has finished.
             window.setTimeout(() => {
                 router.visit(held.url, {

@@ -182,6 +182,7 @@ pub async fn ask_for_confirmation(mut request: Request, page: &str) -> Response 
     if request.method() == laravel::http::Method::GET {
         let path = request.uri().path_and_query().map_or("/", |path| path.as_str());
         session.put(RETURN_TO, path.to_owned());
+        session.forget(HELD_WRITE);
         return Redirect::to("/confirm-password").into_response();
     }
     session.put(RETURN_TO, page.to_owned());
@@ -217,7 +218,7 @@ struct HeldWrite {
 
 /// The session key of the held write.
 const HELD_WRITE: &str = "account_confirm_held_write";
-/// A held write larger than this, as JSON, is not kept: the session is no store for uploads.
+/// A held write (fields, names to type again and address) larger than this, as JSON, is not kept: the session is no store for uploads.
 const HELD_WRITE_BYTES_MAX: usize = 4 * 1024;
 const HELD_WRITE_ID_CHARS: usize = 24;
 /// Parts of a field's name that mark a secret: a password, a second factor's code, a client
@@ -241,11 +242,7 @@ impl HeldWrite {
         }
         let mut retype = Vec::new();
         strip_secrets(&mut data, "", &mut retype);
-        if serde_json::to_vec(&data).ok()?.len() > HELD_WRITE_BYTES_MAX {
-            return None;
-        }
-
-        Some(Self {
+        let held = Self {
             id: laravel::str::random(HELD_WRITE_ID_CHARS),
             user_id: user.id,
             at: now(),
@@ -259,7 +256,9 @@ impl HeldWrite {
             data,
             retype,
             armed: false,
-        })
+        };
+
+        (serde_json::to_vec(&held).ok()?.len() <= HELD_WRITE_BYTES_MAX).then_some(held)
     }
 
     fn is_fresh(&self) -> bool {
@@ -267,8 +266,8 @@ impl HeldWrite {
     }
 }
 
-/// Takes every field whose name marks a secret out of `data`, at any depth, and names it in
-/// `found`.
+/// Takes every field whose name marks a secret out of `data`, at any depth and inside arrays, and
+/// names it in `found`.
 fn strip_secrets(data: &mut Map<String, Value>, prefix: &str, found: &mut Vec<String>) {
     let secrets: Vec<String> = data.keys().filter(|name| is_secret_field(name)).cloned().collect();
     for name in secrets {
@@ -276,9 +275,19 @@ fn strip_secrets(data: &mut Map<String, Value>, prefix: &str, found: &mut Vec<St
         found.push(format!("{prefix}{name}"));
     }
     for (name, value) in data.iter_mut() {
-        if let Value::Object(inner) = value {
-            strip_secrets(inner, &format!("{prefix}{name}."), found);
+        strip_secrets_in(value, &format!("{prefix}{name}."), found);
+    }
+}
+
+fn strip_secrets_in(value: &mut Value, prefix: &str, found: &mut Vec<String>) {
+    match value {
+        Value::Object(inner) => strip_secrets(inner, prefix, found),
+        Value::Array(items) => {
+            for (index, item) in items.iter_mut().enumerate() {
+                strip_secrets_in(item, &format!("{prefix}{index}."), found);
+            }
         }
+        _ => {}
     }
 }
 
@@ -305,7 +314,8 @@ pub fn hold_secret_write(session: &Session, user: &User, method: &str, url: &str
 /// The held write for the page this request views, once: shared with the page as `held_write`,
 /// for the page to send again or to fill its form with. Only a page view takes it: a `GET` that
 /// asks for HTML or an Inertia page, not a prefetch or a partial reload. A view of another page
-/// after the confirmation drops it, and so does its end or another account.
+/// after the confirmation drops it, and so does its end or another account. A hold not yet armed
+/// lives only while the person stays on the confirmation pages.
 pub async fn take_held_write(request: &Request) -> laravel::Result<Option<Value>> {
     let Ok(session) = request.session() else {
         return Ok(None);
@@ -326,6 +336,10 @@ pub async fn take_held_write(request: &Request) -> laravel::Result<Option<Value>
         return Ok(None);
     }
     if !held.armed {
+        // The person left the confirmation: the write they walked away from is dropped.
+        if !is_confirmation_page(request.path()) {
+            session.forget(HELD_WRITE);
+        }
         return Ok(None);
     }
     session.forget(HELD_WRITE);
@@ -340,6 +354,16 @@ pub async fn take_held_write(request: &Request) -> laravel::Result<Option<Value>
         "data": held.data,
         "retype": held.retype,
     })))
+}
+
+/// The pages a confirmation passes through: the password, the second factor, and the return from a
+/// provider that confirms an account without a password.
+fn is_confirmation_page(path: &str) -> bool {
+    path == "/confirm-password"
+        || path == SECOND_FACTOR_PATH
+        || path
+            .strip_prefix("/auth/")
+            .is_some_and(|rest| rest.ends_with("/callback") && !rest.starts_with('/'))
 }
 
 fn is_page_view(request: &Request) -> bool {
