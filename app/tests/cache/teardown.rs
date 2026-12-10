@@ -10,7 +10,9 @@ use laravel::testing::prelude::*;
 use laravel::testing::{TestCommandResult, TestResponse};
 use laravel::time::{Timestamp, ToSpan};
 
-use crate::hosted::{Logs, OPERATOR_SECRET, OPERATOR_TOKEN, Team, account, confirmed, hosted, organization};
+use crate::hosted::{
+    Logs, OPERATOR_SECRET, OPERATOR_TOKEN, Team, account, confirmed, handed, hosted, organization, view,
+};
 use crate::recorded::{Recorded, SERVER};
 
 const NAME: &str = "Example Works";
@@ -188,6 +190,57 @@ async fn an_owner_with_two_factor_sign_in_confirms_with_the_code_before_the_dele
         .assert_ok()
         .assert_inertia()
         .component("OrganizationDeletion");
+}
+
+#[laravel::test(app = hosted)]
+async fn a_deletion_left_for_another_page_is_not_run_by_a_later_confirmation(app: Application) {
+    let team = Team::new(NAME, None).await;
+    let http = client::fake().prevent_stray_requests();
+    let stale = serde_json::json!({"account_confirmed": {
+        "user_id": team.owner.id,
+        "at": laravel::now().timestamp().as_second() - 11 * 60,
+        "second_factor": true,
+    }});
+
+    let refused = app
+        .post(team.path("/deletion"))
+        .acting_as(&team.owner)
+        .with_session(stale)
+        .form([("name", NAME)])
+        .await;
+    refused.assert_redirect_to("/confirm-password");
+    assert!(
+        refused.session("account_confirm_held_write").is_some(),
+        "the deletion is held"
+    );
+    // The person looks at the organization's home instead of confirming.
+    let home = view(&app, &team.owner, &team.path(""), &refused).await;
+    home.assert_ok();
+    home.assert_session_missing("account_confirm_held_write");
+
+    // Later they only open the deletion page, and confirm.
+    let asked = app
+        .get(team.path("/deletion"))
+        .acting_as(&team.owner)
+        .with_cookies_from(&home)
+        .await;
+    asked.assert_redirect_to("/confirm-password");
+    let confirmation = app
+        .post("/confirm-password")
+        .acting_as(&team.owner)
+        .with_cookies_from(&asked)
+        .form([("password", "password")])
+        .await;
+    confirmation.assert_redirect_to(team.path("/deletion"));
+    let shown = view(&app, &team.owner, &team.path("/deletion"), &confirmation).await;
+    let held = handed(&shown);
+    assert_eq!(
+        held,
+        serde_json::Value::Null,
+        "the abandoned deletion is handed to the page: {held}"
+    );
+    assert!(team.fresh().await.is_some(), "nothing is deleted");
+    http.assert_nothing_sent();
 }
 
 #[laravel::test(app = hosted)]

@@ -97,6 +97,44 @@ policyTest(
     },
 );
 
+policyTest(
+    'a page opened in a second tab while the operator confirms drops the held limits',
+    async ({ page, hostedApp, world }) => {
+        const name = tenantName();
+        const tenant = await world.newTenant(name);
+        await operatorAccount(page, hostedApp);
+        const tenantPage = `${hostedApp.origin}/console/tenants/${tenant}`;
+        await page.goto(tenantPage);
+        await panelOf(page, 'Limits').getByLabel('Stored bytes').fill('21474836480');
+        await panelOf(page, 'Limits').getByLabel('Reason').fill('a second tab');
+        await panelOf(page, 'Limits').getByRole('button', { name: 'Set the limits' }).click();
+        await expect(page).toHaveURL(`${hostedApp.origin}/confirm-password`);
+
+        // The same session in another tab: the operator looks at the tenant instead of confirming.
+        const other = await page.context().newPage();
+        await other.goto(tenantPage);
+        await expect(other.getByRole('heading', { name, level: 1 })).toBeVisible();
+        await other.close();
+
+        await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+        await page.getByRole('button', { name: 'Confirm' }).click();
+        await expect(page).toHaveURL(`${hostedApp.origin}/confirm-password/two-factor`);
+        const authenticator = authenticatorOf(page);
+        if (authenticator === undefined) {
+            throw new Error('the operator has an authenticator');
+        }
+        await giveCode(page, authenticator);
+        await expect(page).toHaveURL(tenantPage);
+        await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+
+        // Nothing is sent: the limits the operator walked away from stay unset.
+        await page.waitForLoadState('networkidle');
+        await page.waitForTimeout(500);
+        await expect(page.getByText("The tenant's limits are set.")).toHaveCount(0);
+        expect((await world.tenants()).find((each) => each.name === name)?.hard_bytes).not.toBe(21474836480);
+    },
+);
+
 policyTest('an account without the operator role gets 403 in the console', async ({ page, hostedApp }) => {
     await verifiedAccount(page, hostedApp);
 

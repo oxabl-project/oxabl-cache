@@ -943,3 +943,74 @@ async fn a_setup_code_sent_with_a_stale_confirmation_is_never_held(app: Applicat
     assert_eq!(held["retype"], json!(["code"]));
     assert_eq!(held["data"], json!({}));
 }
+
+const HELD_WRITE: &str = "account_confirm_held_write";
+
+/// The password, then the code, after `after`; the last answer, which goes back to `page`.
+async fn confirm_with_code(app: &Application, after: &TestResponse, page: &str) -> TestResponse {
+    let password = password_step(app, after).await;
+    password.assert_redirect_to("/confirm-password/two-factor");
+    let right = app
+        .post("/confirm-password/two-factor")
+        .with_cookies_from(&password)
+        .form([("code", code_now(SECRET))])
+        .await;
+    right.assert_redirect_to(page);
+
+    right
+}
+
+#[laravel::test(app = hosted)]
+async fn a_turn_off_left_for_another_page_is_not_run_by_a_later_confirmation(app: Application) {
+    app.travel_to(at(START));
+    let user = turned_on(&account(EMAIL).await).await;
+    let session = signed_in(&app, EMAIL, &code_at(SECRET, step_now() - 1)).await;
+
+    let refused = app.delete("/account/two-factor").with_cookies_from(&session).await;
+    refused.assert_redirect_to("/confirm-password");
+    assert!(refused.session(HELD_WRITE).is_some(), "the turn-off is held");
+    // The person looks at their account instead of confirming.
+    let (elsewhere, _) = crate::support::handed(&app, "/account", &refused).await;
+    elsewhere.assert_session_missing(HELD_WRITE);
+
+    // Later they only open the page and confirm.
+    let asked = app.get("/account/two-factor").with_cookies_from(&elsewhere).await;
+    asked.assert_redirect_to("/confirm-password");
+    let right = confirm_with_code(&app, &asked, "/account/two-factor").await;
+    let (_, held) = crate::support::handed(&app, "/account/two-factor", &right).await;
+    assert_eq!(
+        held,
+        Value::Null,
+        "the abandoned turn-off is handed to the page: {held}"
+    );
+    assert!(
+        User::find_or_fail(user.id).await.expect("the account").has_two_factor(),
+        "two-factor sign-in is still on"
+    );
+}
+
+#[laravel::test(app = hosted)]
+async fn a_turn_off_is_dropped_when_the_gated_page_is_asked_for_again(app: Application) {
+    app.travel_to(at(START));
+    turned_on(&account(EMAIL).await).await;
+    let session = signed_in(&app, EMAIL, &code_at(SECRET, step_now() - 1)).await;
+
+    let refused = app.delete("/account/two-factor").with_cookies_from(&session).await;
+    assert!(refused.session(HELD_WRITE).is_some(), "the turn-off is held");
+    // A request that is no page view (a prefetch of the gated page) asks for the confirmation too.
+    let asked = app
+        .get("/account/two-factor")
+        .header("purpose", "prefetch")
+        .with_cookies_from(&refused)
+        .await;
+    asked.assert_redirect_to("/confirm-password");
+    asked.assert_session_missing(HELD_WRITE);
+
+    let right = confirm_with_code(&app, &asked, "/account/two-factor").await;
+    let (_, held) = crate::support::handed(&app, "/account/two-factor", &right).await;
+    assert_eq!(
+        held,
+        Value::Null,
+        "the abandoned turn-off is handed to the page: {held}"
+    );
+}

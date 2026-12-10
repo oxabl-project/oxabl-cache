@@ -99,3 +99,37 @@ policyTest(
         expect(log.includes(STRIPE_WEBHOOK_SECRET), 'the webhook secret is in the app’s log').toBe(false);
     },
 );
+
+policyTest(
+    'Back from Stripe does not send the plan chosen before the confirmation again',
+    async ({ page, hostedApp: app, world, stripe }) => {
+        const email = newEmail();
+        const id = await organizationWithTenant(page, app, world, email);
+        await page.context().clearCookies();
+        await logIn(page, app, email);
+        await expect(page).toHaveURL(`${app.origin}/account`);
+        await page.goto(`${app.origin}/orgs/${id}/billing`);
+
+        await page.getByRole('button', { name: 'Choose Team' }).click();
+        await expect(page).toHaveURL(`${app.origin}/confirm-password`);
+        await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+        await page.getByRole('button', { name: 'Confirm' }).click();
+        await expect(page).toHaveURL(new RegExp(`^${stripe.url}/checkout/cs_test_[0-9a-f]+$`, 'u'));
+        const sent = stripe.calls.length;
+
+        const plans: string[] = [];
+        page.on('request', (request) => {
+            if (request.method() === 'POST' && request.url().endsWith('/billing/plan')) {
+                plans.push(request.url());
+            }
+        });
+        await page.goBack();
+        await expect(page).toHaveURL(`${app.origin}/orgs/${id}/billing`);
+        await expect(page.getByRole('heading', { name: 'Billing', level: 1 })).toBeVisible();
+        // The page sends a held write right after it renders; give it the time a wrong send needs.
+        await page.waitForLoadState('networkidle');
+        await page.waitForTimeout(500);
+        expect(plans, 'the plan was sent again').toEqual([]);
+        expect(stripe.calls.length).toBe(sent);
+    },
+);

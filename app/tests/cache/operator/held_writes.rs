@@ -124,22 +124,265 @@ async fn another_accounts_confirmation_does_not_bring_back_the_write(app: Applic
     assert!(admin_writes(&http).is_empty());
 }
 
+/// The view of `page` that follows `after`, with the headers of a request that is not a page view.
+async fn quiet_view(
+    app: &Application,
+    user: &User,
+    page: &str,
+    after: &TestResponse,
+    headers: &[(&str, &str)],
+) -> TestResponse {
+    let mut request = app.get(page).acting_as(user).with_cookies_from(after);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+
+    request.await
+}
+
 #[laravel::test(app = hosted_console)]
-async fn a_held_write_is_handed_only_to_its_own_page_right_after_the_confirmation(app: Application) {
+async fn a_view_of_another_page_after_the_confirmation_drops_the_write(app: Application) {
     let http = admin_server("tenant_active.200");
     let user = operator("op@example.test").await;
     let page = format!("/console/tenants/{}", recorded_tenant());
 
     let refused = app.put(format!("{page}/quota")).acting_as(&user).form(QUOTA).await;
-    // Before the confirmation, the page is not handed the write.
-    let early = view(&app, &user, &page, &refused).await;
-    assert_eq!(handed(&early), Value::Null);
-    let confirmed = confirm(&app, &user, &early).await;
+    let confirmed = confirm(&app, &user, &refused).await;
     confirmed.assert_redirect_to(&page);
 
-    // Another page first: the write is dropped, not kept for later.
     let elsewhere = view(&app, &user, "/console", &confirmed).await;
     assert_eq!(handed(&elsewhere), Value::Null);
+    elsewhere.assert_session_missing(HELD_WRITE);
     assert_eq!(handed(&view(&app, &user, &page, &elsewhere).await), Value::Null);
     assert!(admin_writes(&http).is_empty());
+}
+
+#[laravel::test(app = hosted_console)]
+async fn a_view_of_a_page_before_the_confirmation_ends_drops_the_write(app: Application) {
+    let http = admin_server("tenant_active.200");
+    let user = operator("op@example.test").await;
+    let page = format!("/console/tenants/{}", recorded_tenant());
+
+    let refused = app.put(format!("{page}/quota")).acting_as(&user).form(QUOTA).await;
+    assert!(refused.session(HELD_WRITE).is_some(), "the write is held");
+    // The person leaves the confirmation for the tenant's own page, and confirms later for another reason.
+    let left = view(&app, &user, &page, &refused).await;
+    assert_eq!(handed(&left), Value::Null);
+    left.assert_session_missing(HELD_WRITE);
+
+    let later = confirm(&app, &user, &left).await;
+    later.assert_redirect_to(&page);
+    assert_eq!(handed(&view(&app, &user, &page, &later).await), Value::Null);
+    assert!(admin_writes(&http).is_empty());
+}
+
+#[laravel::test(app = hosted_console)]
+async fn the_confirmation_pages_keep_the_write(app: Application) {
+    let _http = admin_server("tenant_active.200");
+    let user = operator("op@example.test").await;
+    let page = format!("/console/tenants/{}", recorded_tenant());
+
+    let refused = app.put(format!("{page}/quota")).acting_as(&user).form(QUOTA).await;
+    let asked = view(&app, &user, "/confirm-password", &refused).await;
+    asked.assert_ok();
+    let password = app
+        .post("/confirm-password")
+        .acting_as(&user)
+        .with_cookies_from(&asked)
+        .form([("password", "password")])
+        .await;
+    password.assert_redirect_to("/confirm-password/two-factor");
+    let second = view(&app, &user, "/confirm-password/two-factor", &password).await;
+    second.assert_ok();
+    let confirmed = app
+        .post("/confirm-password/two-factor")
+        .acting_as(&user)
+        .with_cookies_from(&second)
+        .form([("code", crate::two_factor::code_now(crate::two_factor::SECRET))])
+        .await;
+    confirmed.assert_redirect_to(&page);
+
+    let shown = view(&app, &user, &page, &confirmed).await;
+    assert_eq!(handed(&shown)["url"], format!("{page}/quota"));
+}
+
+#[laravel::test(app = hosted_console)]
+async fn a_prefetch_and_a_partial_reload_do_not_take_the_write(app: Application) {
+    let _http = admin_server("tenant_active.200");
+    let user = operator("op@example.test").await;
+    let page = format!("/console/tenants/{}", recorded_tenant());
+
+    let refused = app.put(format!("{page}/quota")).acting_as(&user).form(QUOTA).await;
+    let confirmed = confirm(&app, &user, &refused).await;
+    confirmed.assert_redirect_to(&page);
+
+    let prefetched = quiet_view(
+        &app,
+        &user,
+        &page,
+        &confirmed,
+        &[("accept", "text/html"), ("purpose", "prefetch")],
+    )
+    .await;
+    assert_eq!(handed(&prefetched), Value::Null);
+    let version = crate::pages::inertia_version(&app).await;
+    let partial = quiet_view(
+        &app,
+        &user,
+        &page,
+        &prefetched,
+        &[
+            ("x-inertia", "true"),
+            ("x-inertia-version", version.as_str()),
+            ("x-inertia-partial-component", "ConsoleTenant"),
+            ("x-inertia-partial-data", "tenant"),
+        ],
+    )
+    .await;
+    assert_eq!(handed(&partial), Value::Null);
+
+    let shown = view(&app, &user, &page, &partial).await;
+    assert_eq!(
+        handed(&shown)["url"],
+        format!("{page}/quota"),
+        "a quiet view took the write"
+    );
+}
+
+#[laravel::test(app = hosted_console)]
+async fn a_write_larger_than_the_cap_is_not_held_by_its_fields_its_names_or_its_address(app: Application) {
+    let http = admin_server("tenant_active.200");
+    let user = operator("op@example.test").await;
+    let page = format!("/console/tenants/{}", recorded_tenant());
+    let long = "x".repeat(5 * 1024);
+
+    let fields = QUOTA.iter().copied().filter(|(name, _)| *name != "reason");
+    let by_fields = app
+        .put(format!("{page}/quota"))
+        .acting_as(&user)
+        .form(fields.clone().chain([("reason", long.as_str())]).collect::<Vec<_>>())
+        .await;
+    by_fields.assert_redirect_to("/confirm-password");
+    by_fields.assert_session_missing(HELD_WRITE);
+
+    // Each name is stripped and named, so the names alone fill the hold.
+    let names: Vec<String> = (0..400).map(|index| format!("extra_secret_{index}")).collect();
+    let by_names = app
+        .put(format!("{page}/quota"))
+        .acting_as(&user)
+        .form(
+            fields
+                .clone()
+                .chain(names.iter().map(|name| (name.as_str(), "a-value")))
+                .collect::<Vec<_>>(),
+        )
+        .await;
+    by_names.assert_redirect_to("/confirm-password");
+    by_names.assert_session_missing(HELD_WRITE);
+
+    let by_address = app
+        .put(format!("{page}/quota?note={long}"))
+        .acting_as(&user)
+        .form(QUOTA)
+        .await;
+    by_address.assert_redirect_to("/confirm-password");
+    by_address.assert_session_missing(HELD_WRITE);
+
+    // A write inside the cap is held.
+    let small = app.put(format!("{page}/quota")).acting_as(&user).form(QUOTA).await;
+    assert!(small.session(HELD_WRITE).is_some(), "a small write is held");
+    assert!(admin_writes(&http).is_empty());
+}
+
+#[laravel::test(app = hosted_console)]
+async fn a_new_write_replaces_the_held_one_even_when_it_cannot_be_held(app: Application) {
+    let _http = admin_server("tenant_active.200");
+    let user = operator("op@example.test").await;
+    let page = format!("/console/tenants/{}", recorded_tenant());
+
+    let first = app.put(format!("{page}/quota")).acting_as(&user).form(QUOTA).await;
+    assert_eq!(first.session(HELD_WRITE).expect("held")["url"], format!("{page}/quota"));
+
+    let second = app
+        .post(format!("{page}/status"))
+        .acting_as(&user)
+        .with_cookies_from(&first)
+        .form([("status", "suspended"), ("reason", "abuse report")])
+        .await;
+    assert_eq!(
+        second.session(HELD_WRITE).expect("replaced")["url"],
+        format!("{page}/status")
+    );
+
+    let too_large = app
+        .put(format!("{page}/quota"))
+        .acting_as(&user)
+        .with_cookies_from(&second)
+        .form([("reason", "x".repeat(5 * 1024))])
+        .await;
+    too_large.assert_redirect_to("/confirm-password");
+    too_large.assert_session_missing(HELD_WRITE);
+}
+
+#[laravel::test(app = hosted_console)]
+async fn a_secret_inside_an_array_of_objects_is_never_held(app: Application) {
+    let _http = admin_server("tenant_active.200");
+    let user = operator("op@example.test").await;
+    let page = format!("/console/tenants/{}", recorded_tenant());
+    let secret = "an-array-borne-client-secret-0001";
+
+    let refused = app
+        .put(format!("{page}/quota"))
+        .acting_as(&user)
+        .json(serde_json::json!({
+            "hard_bytes": "21474836480",
+            "clients": [{"client_id": "device", "client_secret": secret}, {"client_id": "loopback", "nested": [{"password": secret}]}],
+        }))
+        .await;
+    refused.assert_redirect_to("/confirm-password");
+    let held = refused.session(HELD_WRITE).expect("the write is held");
+    assert!(secret.len() >= 20);
+    assert!(
+        !held.to_string().contains(secret),
+        "the session holds the secret: {held}"
+    );
+    assert_eq!(held["data"]["clients"][0]["client_id"], "device");
+    assert_eq!(
+        held["retype"],
+        serde_json::json!(["clients.0.client_secret", "clients.1.nested.0.password"])
+    );
+}
+
+#[laravel::test(app = hosted_console)]
+async fn a_held_write_sent_again_without_the_form_token_is_refused(app: Application) {
+    let http = admin_server("tenant_active.200");
+    let user = operator("op@example.test").await;
+    let page = format!("/console/tenants/{}", recorded_tenant());
+
+    let refused = app.put(format!("{page}/quota")).acting_as(&user).form(QUOTA).await;
+    let confirmed = confirm(&app, &user, &refused).await;
+    let shown = view(&app, &user, &page, &confirmed).await;
+    let write = handed(&shown);
+
+    // A request from another site carries no token the session accepts.
+    app.put(write["url"].as_str().expect("the write's address"))
+        .acting_as(&user)
+        .with_cookies_from(&shown)
+        .header("sec-fetch-site", "cross-site")
+        .form(form_of(&write["data"]))
+        .await
+        .assert_status(419);
+    assert!(
+        admin_writes(&http).is_empty(),
+        "a write without the token reached the server"
+    );
+
+    // The same replay from the page itself goes through.
+    app.put(write["url"].as_str().expect("the write's address"))
+        .acting_as(&user)
+        .with_cookies_from(&shown)
+        .form(form_of(&write["data"]))
+        .await
+        .assert_redirect_to(&page);
+    assert_eq!(admin_writes(&http).len(), 1);
 }
