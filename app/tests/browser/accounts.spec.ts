@@ -99,10 +99,9 @@ policyTest(
         await expect(page).toHaveURL(`${app.origin}/confirm-password`);
         await page.getByLabel('Password').fill(PASSWORD);
         await page.getByRole('button', { name: 'Confirm' }).click();
-        await expect(page).toHaveURL(`${app.origin}/account`);
-        await page.getByRole('button', { name: 'Link GitHub' }).click();
-
+        // The link asked for before the confirmation goes on by itself.
         await expect(page.getByText('GitHub is linked.')).toBeVisible();
+        await expect(page).toHaveURL(`${app.origin}/account`);
         await page.getByRole('button', { name: 'Unlink GitHub' }).click();
         await expect(page.getByText('GitHub is unlinked.')).toBeVisible();
     },

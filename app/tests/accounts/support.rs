@@ -55,3 +55,21 @@ pub async fn log_in(app: &Application, email: &str) -> TestResponse {
 
     response
 }
+
+/// The write held during a confirmation that the view of `page` after `after` was handed
+/// (`held_write`), or null.
+pub async fn handed(app: &Application, page: &str, after: &TestResponse) -> (TestResponse, serde_json::Value) {
+    let view = app
+        .get(page)
+        .with_cookies_from(after)
+        .header("accept", "text/html")
+        .await;
+    view.assert_ok();
+    let held = view
+        .assert_inertia()
+        .prop("held_write")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+
+    (view, held)
+}

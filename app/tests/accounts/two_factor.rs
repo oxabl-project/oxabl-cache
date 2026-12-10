@@ -912,3 +912,34 @@ async fn no_secret_or_recovery_code_leaves_the_setup(app: Application) {
         "the setup's page did show the secret"
     );
 }
+
+#[laravel::test(app = hosted)]
+async fn a_setup_code_sent_with_a_stale_confirmation_is_never_held(app: Application) {
+    account(EMAIL).await;
+    let session = log_in(&app, EMAIL).await;
+    let asked = app.get("/account/two-factor").with_cookies_from(&session).await;
+    let confirmed = password_step(&app, &asked).await;
+    let started = app.post("/account/two-factor").with_cookies_from(&confirmed).await;
+    started.assert_redirect_to("/account/two-factor");
+    app.travel(11.minutes());
+    let code = "424242";
+
+    let refused = app
+        .post("/account/two-factor/confirmation")
+        .with_cookies_from(&started)
+        .form([("code", code)])
+        .await;
+    refused.assert_redirect_to("/confirm-password");
+    let held = refused
+        .session("account_confirm_held_write")
+        .expect("the write's place is held");
+    assert_eq!(held["data"], json!({}), "the code is held: {held}");
+    assert!(!held.to_string().contains(code));
+    let back = password_step(&app, &refused).await;
+    back.assert_redirect_to("/account/two-factor");
+
+    let (_, held) = crate::support::handed(&app, "/account/two-factor", &back).await;
+    assert_eq!(held["url"], "/account/two-factor/confirmation", "{held}");
+    assert_eq!(held["retype"], json!(["code"]));
+    assert_eq!(held["data"], json!({}));
+}

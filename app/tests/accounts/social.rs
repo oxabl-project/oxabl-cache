@@ -12,7 +12,7 @@ use laravel::time::ToSpan;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::support::{PASSWORD, account, hosted, log_in};
+use crate::support::{PASSWORD, account, handed, hosted, log_in};
 
 const EMAIL: &str = "ada@example.test";
 const SUBJECT: &str = "github-subject-42";
@@ -483,4 +483,99 @@ async fn a_provider_confirms_only_the_account_it_is_bound_to(app: Application) {
         .with_cookies_from(&refused)
         .await
         .assert_redirect_to("/confirm-password");
+}
+
+#[laravel::test(app = hosted)]
+async fn an_unlink_sent_with_a_stale_confirmation_happens_after_the_password(app: Application) {
+    let user = account(EMAIL).await;
+    laravel::model::create!(SocialAccount {
+        user_id: user.id,
+        provider: Provider::GITHUB,
+        subject: SUBJECT
+    })
+    .await
+    .expect("a binding");
+    let session = log_in(&app, EMAIL).await;
+    let confirmed = confirm(&app, &session).await;
+    app.travel(11.minutes());
+
+    let refused = app
+        .delete("/account/providers/github")
+        .with_cookies_from(&confirmed)
+        .await;
+    refused.assert_redirect_to("/confirm-password");
+    assert_eq!(bindings().await.len(), 1);
+    let again = confirm(&app, &refused).await;
+
+    let (view, held) = handed(&app, "/account", &again).await;
+    assert_eq!(held["method"], "delete", "{held}");
+    assert_eq!(held["url"], "/account/providers/github");
+    assert_eq!(held["retype"], serde_json::json!([]));
+    app.delete("/account/providers/github")
+        .with_cookies_from(&view)
+        .await
+        .assert_redirect_to("/account")
+        .assert_session_has("status", "GitHub is unlinked.");
+    assert!(bindings().await.is_empty());
+    assert_eq!(handed(&app, "/account", &view).await.1, Value::Null);
+}
+
+#[laravel::test(app = hosted)]
+async fn a_held_write_ends_with_the_confirmation_window(app: Application) {
+    let user = account(EMAIL).await;
+    laravel::model::create!(SocialAccount {
+        user_id: user.id,
+        provider: Provider::GITHUB,
+        subject: SUBJECT
+    })
+    .await
+    .expect("a binding");
+    let session = log_in(&app, EMAIL).await;
+
+    let refused = app
+        .delete("/account/providers/github")
+        .with_cookies_from(&session)
+        .await;
+    refused.assert_redirect_to("/confirm-password");
+    app.travel(11.minutes());
+    let late = confirm(&app, &refused).await;
+
+    late.assert_session_missing("account_confirm_held_write");
+    assert_eq!(handed(&app, "/account", &late).await.1, Value::Null);
+    assert_eq!(bindings().await.len(), 1);
+}
+
+#[laravel::test(app = hosted)]
+async fn a_first_password_sent_with_a_stale_confirmation_is_never_held(app: Application) {
+    let _social = social::fake().with(Provider::GITHUB, social::User::fake(SUBJECT));
+    let (_, confirmed) = provider_account(&app).await;
+    app.travel(11.minutes());
+    let password = "a fresh password long enough to mean a leak";
+
+    let refused = app
+        .put("/account/password")
+        .with_cookies_from(&confirmed)
+        .form([("password", password), ("password_confirmation", password)])
+        .await;
+    refused.assert_redirect_to("/confirm-password");
+    let held = refused
+        .session("account_confirm_held_write")
+        .expect("the write's place is held");
+    assert!(
+        !held.to_string().contains(password),
+        "the session holds the password: {held}"
+    );
+    let again = through(
+        &app,
+        app.post("/confirm-password/github").with_cookies_from(&refused),
+        "github",
+    )
+    .await;
+    again.assert_redirect_to("/account");
+
+    let (view, held) = handed(&app, "/account", &again).await;
+    assert_eq!(held["url"], "/account/password", "{held}");
+    assert_eq!(held["data"], json!({}));
+    assert_eq!(held["retype"], json!(["password", "password_confirmation"]));
+    assert!(!view.text().contains(password));
 }

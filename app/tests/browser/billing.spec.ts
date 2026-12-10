@@ -20,19 +20,17 @@ policyTest(
         const plan = page.getByRole('region', { name: 'Plan', exact: true });
         await expect(plan.getByText('Starter', { exact: true })).toBeVisible();
 
-        // A write without a recent confirmation sends nothing to Stripe: the password, once, brings the owner back.
+        // A write without a recent confirmation sends nothing to Stripe: the password, once, brings the owner back
+        // and the plan chosen before it is sent then.
         const untouched = stripe.calls.length;
         await page.getByRole('button', { name: 'Choose Team' }).click();
         await expect(page).toHaveURL(`${app.origin}/confirm-password`);
         expect(stripe.calls.length).toBe(untouched);
+        // Stripe refuses that one: the page says so, and the app logs it without the key.
+        stripe.refuseNext();
         await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
         await page.getByRole('button', { name: 'Confirm' }).click();
         await expect(page).toHaveURL(`${app.origin}/orgs/${id}/billing`);
-        expect(stripe.calls.length).toBe(untouched);
-
-        // Stripe refuses once: the page says so, and the app logs it without the key.
-        stripe.refuseNext();
-        await page.getByRole('button', { name: 'Choose Team' }).click();
         await expect(page.getByRole('alert')).toHaveText(
             /^Stripe did not take the request \(Stripe answered 400 \(parameter_invalid\)\)/u,
         );

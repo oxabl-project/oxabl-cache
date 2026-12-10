@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import { expectNowhere, verifiedAccount, watchResponses } from './support/accounts';
+import { expectNowhere, PASSWORD, verifiedAccount, watchResponses } from './support/accounts';
 import { operatorAccount } from './support/console';
 import { expect, policyTest, STRIPE_SECRET_KEY } from './support/fixtures';
 import { signIn, signInAsAdmin, signInUrl } from './support/flows';
+import { authenticatorOf, giveCode } from './support/two_factor';
 import { confirmPassword } from './support/wizard';
 
 function tenantName(): string {
@@ -28,16 +29,13 @@ policyTest(
         await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
         await expect(page).toHaveURL(`${hostedApp.origin}/console/tenants/${tenant}`);
 
-        // A write without a recent confirmation goes through it first, and comes back here.
+        // A write without a recent confirmation goes through it first, comes back here and is sent then.
         await panelOf(page, 'Suspend').getByLabel('Reason').fill('abuse report');
         await panelOf(page, 'Suspend').getByRole('button', { name: 'Suspend the tenant' }).click();
         await expect(page).toHaveURL(`${hostedApp.origin}/confirm-password`);
         expect((await world.tenants()).find((each) => each.name === name)?.status).toBe('active');
         await confirmPassword(page, hostedApp);
         await expect(page).toHaveURL(`${hostedApp.origin}/console/tenants/${tenant}`);
-
-        await panelOf(page, 'Suspend').getByLabel('Reason').fill('abuse report');
-        await panelOf(page, 'Suspend').getByRole('button', { name: 'Suspend the tenant' }).click();
         await expect(page.getByText('The tenant is suspended.', { exact: false })).toBeVisible();
         expect((await world.tenants()).find((each) => each.name === name)?.status).toBe('suspended');
         await expect(panelOf(page, 'Tenant').locator('[data-status=suspended]')).toBeVisible();
@@ -58,6 +56,44 @@ policyTest(
         const secret = /^oxo_[^_]+_(.+)$/u.exec(world.appOperatorToken)?.[1] ?? '';
         expectNowhere(responses, { 'the operator token': world.appOperatorToken, 'its secret': secret });
         expect(hostedApp.log()).not.toContain(world.appOperatorToken);
+    },
+);
+
+policyTest(
+    'limits sent without a recent confirmation are set after the password and the code, without typing them again',
+    async ({ page, hostedApp, world }) => {
+        const name = tenantName();
+        const tenant = await world.newTenant(name);
+        await operatorAccount(page, hostedApp);
+        const tenantPage = `${hostedApp.origin}/console/tenants/${tenant}`;
+        await page.goto(tenantPage);
+
+        await panelOf(page, 'Limits').getByLabel('Stored bytes').fill('21474836480');
+        await panelOf(page, 'Limits').getByLabel('Reason').fill('a larger customer');
+        await panelOf(page, 'Limits').getByRole('button', { name: 'Set the limits' }).click();
+        await expect(page).toHaveURL(`${hostedApp.origin}/confirm-password`);
+        expect((await world.tenants()).find((each) => each.name === name)?.hard_bytes).not.toBe(21474836480);
+
+        // The password, then the code: nothing typed on the tenant's page again.
+        await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+        await page.getByRole('button', { name: 'Confirm' }).click();
+        await expect(page).toHaveURL(`${hostedApp.origin}/confirm-password/two-factor`);
+        const authenticator = authenticatorOf(page);
+        if (authenticator === undefined) {
+            throw new Error('the operator has an authenticator');
+        }
+        await giveCode(page, authenticator);
+
+        await expect(page).toHaveURL(tenantPage);
+        await expect(page.getByText("The tenant's limits are set.")).toBeVisible();
+        expect((await world.tenants()).find((each) => each.name === name)?.hard_bytes).toBe(21474836480);
+        const audit = panelOf(page, 'Console actions').getByRole('cell', { name: 'a larger customer' });
+        await expect(audit).toHaveCount(1);
+
+        // A new view of the page does not send it again.
+        await page.reload();
+        await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+        await expect(audit).toHaveCount(1);
     },
 );
 
