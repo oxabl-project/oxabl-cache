@@ -1,7 +1,6 @@
 //! `POST /caches/{cache}/owner-scope`: a tenant admin takes the owner's scopes on a cache that has
 //! no roster yet, so that they can make its first owner, and signs in again to hold them. The
-//! caches page offers it, since a cache's own page needs a scope on the cache. The cache creation
-//! ends the same way.
+//! caches page and the cache's own page offer it. The cache creation ends the same way.
 
 use laravel::inertia;
 use laravel::prelude::*;
@@ -44,8 +43,7 @@ pub async fn store(
     if !me.tenant_admin {
         return Err(laravel::abort(403));
     }
-    // `me` lists every cache of the tenant for a tenant admin, also one it holds no scope on,
-    // which `GET /v1/caches/{cache}` refuses.
+    // `me` lists every cache of the tenant for a tenant admin, also one it holds no scope on.
     let Some(listed) = me.caches.iter().find(|listed| listed.id == cache) else {
         return Err(laravel::abort(404));
     };

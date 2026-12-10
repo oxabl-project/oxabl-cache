@@ -1,0 +1,20 @@
+{
+  "body": {
+    "created_at": 1796389778,
+    "display_name": "codebase",
+    "epoch": 1,
+    "hard_bytes": 10737418240,
+    "id": "c_271x3mc4eh5arcpz4vnk6ea5dt",
+    "live_bytes": 0,
+    "own_hard_bytes": 10737418240,
+    "pending_bytes": 0,
+    "retention_days": 30,
+    "roster_version": 1
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/tenant/caches/c_271x3mc4eh5arcpz4vnk6ea5dt/quota",
+  "status": 200
+}

@@ -1352,6 +1352,64 @@ async fn record_the_answers_the_app_client_is_tested_with() {
     )
     .await;
 
+    // The tenant gets a hard quota, and its admin, who holds no grant on the cache, reads the
+    // cache and sets and clears its own limit, as the cache page does. Last, so that every cache
+    // recorded above has the quota it was created with.
+    r.setup(
+        200,
+        r.app_operator(),
+        "PUT",
+        &format!("/admin/v1/tenants/{tenant}/quota"),
+        Body::Json(json!({"hard_bytes": 53_687_091_200_u64, "rate": 50, "burst": 200})),
+    )
+    .await;
+    r.expect(
+        200,
+        "cache_tenant_admin.200",
+        r.admin(),
+        "GET",
+        &format!("/v1/caches/{cache}"),
+        Body::None,
+    )
+    .await;
+    let quota = format!("/v1/tenant/caches/{cache}/quota");
+    r.expect(
+        200,
+        "cache_quota.200",
+        r.admin(),
+        "PUT",
+        &quota,
+        Body::Json(json!({"hard_bytes": 10_737_418_240_u64})),
+    )
+    .await;
+    r.expect(
+        400,
+        "cache_quota.400",
+        r.admin(),
+        "PUT",
+        &quota,
+        Body::Json(json!({"hard_bytes": 107_374_182_400_u64})),
+    )
+    .await;
+    r.expect(
+        403,
+        "cache_quota.403",
+        cache_admin,
+        "PUT",
+        &quota,
+        Body::Json(json!({"hard_bytes": 10_737_418_240_u64})),
+    )
+    .await;
+    r.expect(
+        200,
+        "cache_quota_clear.200",
+        r.admin(),
+        "PUT",
+        &quota,
+        Body::Json(json!({"hard_bytes": null})),
+    )
+    .await;
+
     let context = json!({
         "tenant": tenant, "cache": cache, "issuer": ISSUER, "client_id": CLIENT_ID, "join_request": id,
         "organization": ORGANIZATION, "wizard_client_id": WIZARD_CLIENT_ID,

@@ -149,7 +149,9 @@ function LimitsForm({ id, tenant, billing }: { id: string; tenant: TenantRow; bi
     return (
         <Panel id="limits" title="Limits">
             <p>
-                Bytes, as whole numbers; leave the stored bytes or the egress empty for no limit.
+                Bytes, as whole numbers; leave the stored bytes or the egress empty for no limit. A cache without a
+                limit of its own follows the tenant&apos;s stored bytes, so a change here applies to it at once; a cache
+                with its own limit keeps it, and the tenant&apos;s stored bytes still bound all its caches together.
                 {billing?.plan !== null &&
                     billing !== null &&
                     ` Billing sets the ${billing.plan} plan's limits; new limits here record an override that billing respects until the plan changes.`}

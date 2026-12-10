@@ -2,7 +2,10 @@ import { Meter, MeterTrack, MeterIndicator } from '@ui-sdk/react/meter';
 import { formatBytes } from './format';
 
 export interface Quota {
+    /** The hard quota in force. */
     readonly hard_bytes: number;
+    /** The cache's own hard quota; `null` while it follows the tenant's. */
+    readonly own_hard_bytes: number | null;
     readonly live_bytes: number;
     readonly pending_bytes: number;
     readonly stored_bytes: number;

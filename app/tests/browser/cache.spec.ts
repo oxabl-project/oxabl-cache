@@ -181,3 +181,31 @@ test('the cache page holds no session token and no ID token', async ({ page, app
     expect(content, 'no session token in the page').not.toMatch(/oxs_/u);
     expect(content, 'no ID token in the page').not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]*/u);
 });
+
+test('a tenant admin without a grant opens a cache and gives it its own limit or lets it follow the tenant', async ({
+    page,
+    app,
+    world,
+}) => {
+    await signInWith(page, app, world, [{ cache: null, scopes: ['tenant:admin'] }]);
+    await openCache(page, 'Docs site');
+
+    await expect(panel(page, 'Connection')).toContainText(world.caches['Docs site']);
+    await expect(page.getByTestId('cache-toml')).toBeVisible();
+    await expectNeeds(page, ['Join requests'], 'This needs a cache owner');
+    await expect(panel(page, 'Owner key').locator('[data-state=take-owner-scope]')).toBeVisible();
+    const quota = panel(page, 'Quota and usage');
+    await expect(fact(quota, 'Hard quota')).toHaveText("20.0 GiB, the tenant's: it follows the tenant's quota");
+    await expect(quota.getByRole('button', { name: "Follow the tenant's quota" })).toHaveCount(0);
+
+    await quota.getByLabel('Own limit in GiB').fill('2.5');
+    await quota.getByRole('button', { name: "Set this cache's limit" }).click();
+    await expect(fact(panel(page, 'Quota and usage'), 'Hard quota')).toHaveText("2.5 GiB, this cache's own limit");
+    await expect(panel(page, 'Quota and usage').getByRole('status')).toContainText('its own hard quota now');
+
+    await panel(page, 'Quota and usage').getByRole('button', { name: "Follow the tenant's quota" }).click();
+    await expect(fact(panel(page, 'Quota and usage'), 'Hard quota')).toHaveText(
+        "20.0 GiB, the tenant's: it follows the tenant's quota",
+    );
+    await expect(panel(page, 'Quota and usage').getByRole('status')).toContainText('follows the tenant');
+});

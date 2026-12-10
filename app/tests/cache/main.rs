@@ -3,6 +3,7 @@
 
 mod billing;
 mod cache_page;
+mod cache_quota;
 mod cache_toml;
 mod caches_page;
 mod client;

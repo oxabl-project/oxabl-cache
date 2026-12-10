@@ -135,7 +135,7 @@ async fn the_pending_counts_take_at_most_32_calls(app: Application) {
                 "scopes": ["cache:admin"],
                 "epoch": 0,
                 "roster_version": 0,
-                "quota": {"hard_bytes": 0, "live_bytes": 0, "pending_bytes": 0, "stored_bytes": 0, "reclaimable_bytes": 0},
+                "quota": {"hard_bytes": 0, "own_hard_bytes": null, "live_bytes": 0, "pending_bytes": 0, "stored_bytes": 0, "reclaimable_bytes": 0},
             })
         })
         .collect();

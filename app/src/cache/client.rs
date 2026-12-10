@@ -121,6 +121,20 @@ impl CacheClient {
         Ok(created.id)
     }
 
+    /// Sets the cache's own hard quota, at most the tenant's (400 otherwise), or with `None` clears
+    /// it so the cache follows the tenant's. A tenant admin may do this.
+    pub async fn set_cache_quota(
+        &self,
+        token: &SessionToken,
+        cache: &CacheId,
+        own_hard_bytes: Option<u64>,
+    ) -> Result<AdminCache, Error> {
+        let path = format!("/v1/tenant/caches/{cache}/quota");
+        let request = self.request(Method::PUT, &path, Some(token));
+
+        self.json(request.json(json!({ "hard_bytes": own_hard_bytes }))).await
+    }
+
     /// Sets one principal's standing scopes on one cache, which a tenant admin may do. A session
     /// keeps the grants it was opened with, so the principal holds them from its next sign-in.
     pub async fn put_grant(

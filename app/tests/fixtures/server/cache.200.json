@@ -12,6 +12,7 @@
     "quota": {
       "hard_bytes": 21474836480,
       "live_bytes": 0,
+      "own_hard_bytes": null,
       "pending_bytes": 0,
       "reclaimable_bytes": 0,
       "stored_bytes": 0

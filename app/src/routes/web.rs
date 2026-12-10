@@ -2,8 +2,8 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    access_policies, cache, caches, owner, owner_scope, sessions, sign_in, sign_in_callback, sign_in_clients,
-    sign_in_proof, sign_in_proof_token, sign_in_settings, welcome,
+    access_policies, cache, cache_quota, caches, owner, owner_scope, sessions, sign_in, sign_in_callback,
+    sign_in_clients, sign_in_proof, sign_in_proof_token, sign_in_settings, welcome,
 };
 use crate::http::member::MemberSession;
 use crate::http::middleware::throttle_sign_in;
@@ -28,6 +28,8 @@ pub fn member_routes(route: &mut Router) {
         route.post("/caches", caches::store);
         route.get("/caches/{cache}", cache::show);
         route.post("/caches/{cache}/owner-scope", owner_scope::store);
+        route.put("/caches/{cache}/quota", cache_quota::update);
+        route.delete("/caches/{cache}/quota", cache_quota::destroy);
         route.get("/caches/{cache}/owner/join-requests", owner::join_requests::index);
         route.post(
             "/caches/{cache}/owner/join-requests/{id}/state",

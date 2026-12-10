@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "missing scope",
+      "request_id": "446p7xq27y1srhhq697tf9h6p4",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/tenant/caches/c_271x3mc4eh5arcpz4vnk6ea5dt/quota",
+  "status": 403
+}
