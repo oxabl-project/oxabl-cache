@@ -2,6 +2,8 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use oxabl_cache_format::cache_toml::RepoFileError;
+
 /// Why a configuration is invalid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -14,8 +16,17 @@ pub enum ConfigError {
     Io(io::ErrorKind),
     /// The file is not valid TOML of the expected shape.
     Parse(String),
-    /// The file has a key other than the five it defines.
+    /// The file has a key its format does not define; a key of a table is named `table.key`.
     UnknownKey(String),
+    /// The file's `format` is above the highest this client reads.
+    NewerFormat {
+        /// The file's format.
+        found: u64,
+        /// The highest format this client reads.
+        reads: u64,
+        /// The first client release that reads `found`, when this client knows it.
+        client: Option<&'static str>,
+    },
     /// A value is out of range or malformed.
     Invalid(&'static str),
     /// The environment tries to override a trust field, named here.
@@ -36,9 +47,19 @@ impl fmt::Display for ConfigError {
                 path.display()
             ),
             Self::Io(kind) => write!(f, "cannot read the cache configuration: {kind}"),
-            Self::Parse(message) => write!(f, "invalid cache configuration: {message}"),
-            Self::UnknownKey(key) => write!(f, "unknown key `{key}` in the cache configuration"),
-            Self::Invalid(what) => write!(f, "invalid cache configuration: {what}"),
+            Self::Parse(message) => RepoFileError::Parse(message.clone()).fmt(f),
+            Self::UnknownKey(key) => RepoFileError::UnknownKey(key.clone()).fmt(f),
+            Self::NewerFormat {
+                found,
+                reads,
+                client,
+            } => RepoFileError::NewerFormat {
+                found: *found,
+                reads: *reads,
+                client: *client,
+            }
+            .fmt(f),
+            Self::Invalid(what) => RepoFileError::Invalid(what).fmt(f),
             Self::TrustOverride(variable) => write!(
                 f,
                 "{variable} cannot override a trust field of .oxabl/cache.toml"
@@ -52,3 +73,22 @@ impl fmt::Display for ConfigError {
 }
 
 impl std::error::Error for ConfigError {}
+
+impl From<RepoFileError> for ConfigError {
+    fn from(error: RepoFileError) -> Self {
+        match error {
+            RepoFileError::Parse(message) => Self::Parse(message),
+            RepoFileError::UnknownKey(key) => Self::UnknownKey(key),
+            RepoFileError::NewerFormat {
+                found,
+                reads,
+                client,
+            } => Self::NewerFormat {
+                found,
+                reads,
+                client,
+            },
+            RepoFileError::Invalid(what) => Self::Invalid(what),
+        }
+    }
+}

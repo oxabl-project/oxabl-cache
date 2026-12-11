@@ -26,6 +26,8 @@ A package that was never released sets `initial-version` (the desktop app: `0.1.
 
 The three crates version independently, starting at `0.1.0`. [release-please](https://github.com/googleapis/release-please) reads conventional commits on `main` and keeps a release PR open with the version bumps and changelogs (`feat` bumps the minor, `fix` the patch, while the major is 0). Dependents of a bumped crate are bumped with it. Path dependencies between the published crates carry `version` as well as `path`; release-please keeps both in step.
 
+A change that a published dependent needs (a new feature or API) must be a `feat` or `fix` commit, not `refactor` or `chore`: release-please bumps only for those, and the publish job would otherwise package the dependent against the old version on crates.io. `scripts/check-publishable.sh` packages each crate against crates.io on the release PR (CI job `publishable`) and fails on a missing bump.
+
 Merging the release PR tags `<crate>-v<version>` and starts the build and publish jobs of `.github/workflows/release.yml`:
 
 1. build and test the workspace with `--locked --release`;
@@ -44,7 +46,7 @@ SHA-256 to the GitHub release.
 
 ## The web app
 
-`app/` is a `simple` release-please package (component `oxabl-cache-app`, tag `oxabl-cache-app-v<version>`, first release `0.1.0`). Its version lives in `app/Cargo.toml` and `app/Cargo.lock`, both `extra-files`, so a release keeps the app's lock file in step. The app has no path dependency on a workspace crate, so no other package lists `app/Cargo.lock`. A path dependency would need that entry, and `scripts/check-release-graph.sh` fails without it.
+`app/` is a `simple` release-please package (component `oxabl-cache-app`, tag `oxabl-cache-app-v<version>`, first release `0.1.0`). Its version lives in `app/Cargo.toml` and `app/Cargo.lock`, both `extra-files`, so a release keeps the app's lock file in step. The app's one path dependency on a workspace crate is `oxabl-cache-format` (the `.oxabl/cache.toml` format table, without features), so that package lists `app/Cargo.lock` in its `extra-files`. Another path dependency needs the same entry; `scripts/check-release-graph.sh` fails without it.
 
 A release publishes no crate and no tarball. The tag starts `.github/workflows/image.yml`, which builds `deploy/app/Containerfile`, runs `deploy/app/smoke.sh` on it, pushes `ghcr.io/oxabl-project/oxabl-cache-app` with the tags `<version>`, `<major>.<minor>` and `latest`, and signs the digest. The server image has its own tags (`v*`) and does not build on an app tag.
 
@@ -61,6 +63,9 @@ A release publishes no crate and no tarball. The tag starts `.github/workflows/i
 cargo package -p oxabl-cache-format -p oxabl-cache-crypto -p oxabl-cache-client --locked
 cargo publish --dry-run -p oxabl-cache-format -p oxabl-cache-crypto -p oxabl-cache-client --locked
 cargo package -p oxabl-cache-client --list
+scripts/check-publishable.sh
 ```
+
+The first two resolve the three crates from this tree; the script resolves each crate's dependencies from crates.io, as the publish job does for every version crates.io already has.
 
 A package holds `src/`, the manifest and a README only; tests and examples are excluded.

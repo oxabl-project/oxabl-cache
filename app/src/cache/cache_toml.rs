@@ -1,3 +1,5 @@
+use oxabl_cache_format::cache_toml::{format_line, min_client};
+
 use super::ids::{CacheId, OwnerKey, TenantId};
 use super::protocol::{FlowState, LoginClient, LoginConfig};
 use crate::config::mode::ServerUrl;
@@ -68,6 +70,17 @@ pub struct CacheToml<'a> {
 }
 
 impl CacheToml<'_> {
+    /// The lowest format that holds what the file holds, so it never asks for a newer client than
+    /// it needs. Every key the app writes is in format 1.
+    pub fn format(&self) -> u64 {
+        1
+    }
+
+    /// The first `oxabl-cache-client` release that reads the file's format.
+    pub fn min_client(&self) -> &'static str {
+        min_client(self.format()).expect("the app writes only formats the client knows")
+    }
+
     /// The file's text, or `None` for a cache with no owner key, which no client can trust.
     ///
     /// A cache with no roster yet pins version 1, the version its first roster has.
@@ -81,14 +94,15 @@ impl CacheToml<'_> {
             .iter()
             .map(|key| toml_string(&key.to_cache_toml()))
             .collect();
-        let mut text = format!(
+        let mut text = format_line(self.format());
+        text.push_str(&format!(
             "server = {}\ntenant = {}\ncache = {}\nowner_keys = [{}]\nmin_roster_version = {}\n",
             toml_string(self.server.origin()),
             toml_string(self.tenant.as_str()),
             toml_string(self.cache.as_str()),
             keys.join(", "),
             self.roster_version.max(FIRST_ROSTER_VERSION),
-        );
+        ));
         if let Some(login) = &self.login {
             text.push('\n');
             text.push_str(&login.table());

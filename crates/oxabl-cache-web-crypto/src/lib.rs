@@ -1,11 +1,14 @@
 //! The dashboard's owner cryptography, compiled to WebAssembly and run in a Web Worker: the
-//! owner vault, roster checks against its pins, and join approval. Secrets stay in the
-//! WebAssembly memory of the worker; calls take and return bytes and JSON text.
+//! owner vault, roster checks against its pins, join approval, and the client's reading of
+//! `.oxabl/cache.toml`. Secrets stay in the WebAssembly memory of the worker; calls take and
+//! return bytes and JSON text.
 
+pub mod cache_toml;
 pub mod owner;
 
 use wasm_bindgen::prelude::*;
 
+pub use cache_toml::read_cache_toml;
 pub use owner::{Approval, NewOwner, Vault, create_owner, join_nonce, new_descriptor};
 
 fn js(error: String) -> JsError {
@@ -159,4 +162,11 @@ pub fn new_descriptor_js() -> Result<String, JsError> {
 #[wasm_bindgen(js_name = joinNonce)]
 pub fn join_nonce_js(cache: &str, descriptor: &str) -> Result<String, JsError> {
     join_nonce(cache, descriptor).map_err(js)
+}
+
+/// The pins of a `.oxabl/cache.toml`, as JSON, read with the client's parser; the error is the
+/// client's message.
+#[wasm_bindgen(js_name = readCacheToml)]
+pub fn read_cache_toml_js(text: &str) -> Result<String, JsError> {
+    read_cache_toml(text).map_err(js)
 }

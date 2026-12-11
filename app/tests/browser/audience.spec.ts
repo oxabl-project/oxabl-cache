@@ -14,6 +14,7 @@ import {
     unlock,
     watchChanges,
 } from './support/owner';
+import type { World } from './support/world';
 
 /** A client id as Entra ID makes one. */
 const GUID = '3f2c1d4e-8a7b-4c6d-9e0f-1a2b3c4d5e6f';
@@ -164,6 +165,22 @@ test('the file shows the server’s client id again after the owner locks the va
     await expect(file.getByRole('button', { name: COPY })).toBeEnabled();
 });
 
+/** A `cache.toml` the client reads, for `cache` of the world's tenant, with `client_id` in `[login]`. */
+function cacheToml(world: World, cache: string): string {
+    return [
+        `server = "${world.server}"`,
+        `tenant = "${world.tenant}"`,
+        `cache = "${cache}"`,
+        'owner_keys = ["ed25519:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"]',
+        'min_roster_version = 1',
+        '',
+        '[login]',
+        `issuer = "${world.idp.issuer}"`,
+        `client_id = "${GUID}"`,
+        '',
+    ].join('\n');
+}
+
 test('the owner re-pins from a pasted cache.toml, and one of another cache is refused', async ({
     page,
     app,
@@ -175,26 +192,52 @@ test('the owner re-pins from a pasted cache.toml, and one of another cache is re
     await page.goto(cachePage(app, cache));
     await unlock(page, passphrase);
     await expect(ownerPanel(page).locator('[data-state=pins-differ]')).toBeVisible();
-    const file = (target: string): string =>
-        [
-            `server = "${world.server}"`,
-            `tenant = "${world.tenant}"`,
-            `cache = "${target}"`,
-            'owner_keys = ["ed25519:AAAA"]',
-            '',
-            '[login]',
-            `issuer = "${world.idp.issuer}"`,
-            `client_id = "${GUID}"`,
-        ].join('\n');
     const pasted = page.getByLabel("Or the repository's cache.toml");
 
-    await pasted.fill(file(world.caches['Docs site']));
+    await pasted.fill(cacheToml(world, world.caches['Docs site']));
     await expect(ownerPanel(page)).toContainText('names another tenant or cache than the vault');
     await expect(ownerPanel(page).getByRole('button', { name: 'Re-pin the vault' })).toBeDisabled();
-    await pasted.fill(file(cache));
+    await pasted.fill(cacheToml(world, cache));
     await ownerPanel(page).getByRole('button', { name: 'Re-pin the vault' }).click();
 
     await expect(page.getByTestId('pinned-client-id')).toHaveText(GUID);
     await expect(ownerPanel(page).locator('[data-state=pins-differ]')).toHaveCount(0);
     await expect(joinPanel(page)).toContainText('No join request is waiting.');
+});
+
+test('a pasted cache.toml the client refuses is refused with the client’s message and pins nothing', async ({
+    page,
+    app,
+    world,
+}) => {
+    const { cache } = await newOwnedCache(page, app, world);
+    const passphrase = await makeOwner(page, app, cache);
+    await world.setClientId(GUID);
+    await page.goto(cachePage(app, cache));
+    await unlock(page, passphrase);
+    const valid = cacheToml(world, cache);
+    const withoutLogin = valid.slice(0, valid.indexOf('[login]'));
+    const pasted = page.getByLabel("Or the repository's cache.toml");
+    const button = ownerPanel(page).getByRole('button', { name: 'Re-pin the vault' });
+    const refusals: [string, string][] = [
+        [
+            `format = 2\n${valid}`,
+            '.oxabl/cache.toml has format 2; this client reads format 1 or lower: upgrade to a newer oxabl-cache-client',
+        ],
+        [
+            `${withoutLogin}notes = """\n[login]\nissuer = "${world.idp.issuer}"\nclient_id = "${GUID}"\n"""\n`,
+            'unknown key `notes` in the cache configuration',
+        ],
+        [`${valid}issuer = "https://other.example.com"\n`, 'duplicate key'],
+        // The client reads a file without [login]; the form refuses it, as it pins no sign-in.
+        [withoutLogin, 'has no [login] issuer'],
+    ];
+
+    for (const [file, message] of refusals) {
+        await pasted.fill(file);
+        await expect(ownerPanel(page).getByRole('alert').filter({ hasText: message })).toBeVisible();
+        await expect(button).toBeDisabled();
+    }
+    await expect(page.getByTestId('pinned-client-id')).toHaveText(world.defaultClientId);
+    await expect(ownerPanel(page).locator('[data-state=pins-differ]')).toBeVisible();
 });

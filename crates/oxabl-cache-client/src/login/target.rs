@@ -13,7 +13,8 @@ use super::server_hint::ServerLogin;
 use super::{LoginError, fetch_server_login};
 use crate::api::http_client;
 use crate::auth::id_token::audience;
-use crate::config::{Config, ConfigError, LoginPins, roots};
+use crate::config::{ConfigError, LoginPins, roots};
+use crate::login::site::Site;
 
 /// The kind of sign-in a client id serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -84,6 +85,23 @@ pub enum SignInNotice {
     Pending { flow: SignInFlow, client_id: String },
     /// Another tenant holds the client id, so a sign-in with it opens no session.
     Held { flow: SignInFlow, client_id: String },
+    /// No repository names the server or pins the issuer. The ID token goes to `server`, and
+    /// whoever runs it can present the token to any cache server that accepts the issuer and
+    /// the client id: the server's address is the only root of trust.
+    NoRepository {
+        server: String,
+        issuer: String,
+        issuer_source: IssuerSource,
+    },
+}
+
+/// Where the issuer of a sign-in without a repository came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssuerSource {
+    /// The caller passed it (`--issuer`).
+    Argument,
+    /// The server's `login-config` named it for the tenant.
+    Server,
 }
 
 impl fmt::Display for SignInNotice {
@@ -106,6 +124,23 @@ impl fmt::Display for SignInNotice {
                 f,
                 "the server says another tenant holds client id {client_id} of the {flow} sign-in, so it opens no session until the operator releases it"
             ),
+            Self::NoRepository {
+                server,
+                issuer,
+                issuer_source,
+            } => {
+                write!(
+                    f,
+                    "no .oxabl/cache.toml names this server: the ID token goes to {server}, and whoever runs {server} can use it at any cache server that trusts the issuer; the issuer is {issuer}"
+                )?;
+                match issuer_source {
+                    IssuerSource::Argument => f.write_str(", from --issuer"),
+                    IssuerSource::Server => write!(
+                        f,
+                        ", the one {server} names for this tenant in its login-config; pass --issuer to sign in elsewhere"
+                    ),
+                }
+            }
         }
     }
 }
@@ -119,22 +154,38 @@ pub(crate) struct Target {
     pub notices: Vec<SignInNotice>,
 }
 
-/// The issuer: the argument, else the `[login]` table. It must be `https` (or loopback
-/// `http`) before anything is sent anywhere.
-fn issuer_of(pinned: Option<&LoginPins>, issuer: Option<&str>) -> Result<Url, LoginError> {
-    let text = match (issuer, pinned) {
-        (Some(issuer), _) => issuer.to_owned(),
-        (None, Some(login)) => login.issuer.as_str().trim_end_matches('/').to_owned(),
-        (None, None) => {
+/// The issuer: the argument, else the `[login]` table; with no repository at all, else the
+/// one the server names for the tenant. It must be `https` (or loopback `http`) before
+/// anything is sent anywhere. The flag tells whether the server named it.
+fn issuer_of(
+    site: &Site,
+    issuer: Option<&str>,
+    server: Option<&ServerLogin>,
+) -> Result<(Url, bool), LoginError> {
+    let (text, from_server) = match (issuer, &site.login) {
+        (Some(issuer), _) => (issuer.to_owned(), false),
+        (None, Some(login)) => (
+            login.issuer.as_str().trim_end_matches('/').to_owned(),
+            false,
+        ),
+        (None, None) if site.repository => {
             return Err(LoginError::Config(ConfigError::Invalid(
                 "no issuer: pass --issuer or add [login] issuer to .oxabl/cache.toml",
             )));
         }
+        (None, None) => match server {
+            Some(server) => (server.issuer.trim_end_matches('/').to_owned(), true),
+            None => {
+                return Err(LoginError::Config(ConfigError::Invalid(
+                    "no issuer: pass --issuer; the server names none for this tenant",
+                )));
+            }
+        },
     };
     let url = Url::parse(&text).map_err(|_| LoginError::Issuer("not a URL"))?;
     endpoint::check_endpoint(&url)
         .map_err(|_| LoginError::Issuer("the issuer URL must be https"))?;
-    Ok(url)
+    Ok((url, from_server))
 }
 
 /// The client id of `flow`, in this order: `client_id` (the command's `--client-id`); the
@@ -193,30 +244,45 @@ fn choose(
     }
 }
 
-/// The target of a sign-in of `flow` for the repository of `config`. The server's
-/// `login-config` is asked every time, for the flow's secret and the notices; when it cannot
-/// be read, the sign-in goes on without them.
+/// The target of a sign-in of `flow` at `site`. The server's `login-config` is asked every
+/// time, for the flow's secret and the notices; when it cannot be read, the sign-in goes on
+/// without them. A repository's committed file is the root of trust for the issuer: the
+/// server names it only when there is no repository.
 pub(crate) async fn resolve(
-    config: &Config,
+    site: &Site,
     flow: SignInFlow,
     issuer: Option<&str>,
     client_id: Option<&str>,
 ) -> Result<Target, LoginError> {
-    let pinned = config.pins.login.as_ref();
-    let issuer = issuer_of(pinned, issuer)?;
-    let server = fetch_with_roots(config).await;
-    Ok(choose(
+    let server = fetch_with_roots(site).await;
+    let (issuer, from_server) = issuer_of(site, issuer, server.as_ref())?;
+    let mut target = choose(
         flow,
         issuer,
         client_id,
-        pinned,
+        site.login.as_ref(),
         server.as_ref(),
-        &config.pins.tenant,
-    ))
+        &site.tenant,
+    );
+    if !site.repository {
+        target.notices.insert(
+            0,
+            SignInNotice::NoRepository {
+                server: site.server.as_str().trim_end_matches('/').to_owned(),
+                issuer: target.issuer.as_str().trim_end_matches('/').to_owned(),
+                issuer_source: if from_server {
+                    IssuerSource::Server
+                } else {
+                    IssuerSource::Argument
+                },
+            },
+        );
+    }
+    Ok(target)
 }
 
-async fn fetch_with_roots(config: &Config) -> Option<ServerLogin> {
-    let roots = roots::load(config.ca_file.as_deref()).ok()?;
-    let http = http_client(1, &roots, &config.program).ok()?;
-    fetch_server_login(&http, config.server.as_str(), &config.pins.tenant).await
+async fn fetch_with_roots(site: &Site) -> Option<ServerLogin> {
+    let roots = roots::load(site.ca_file.as_deref()).ok()?;
+    let http = http_client(1, &roots, &site.program).ok()?;
+    fetch_server_login(&http, site.server.as_str(), &site.tenant).await
 }

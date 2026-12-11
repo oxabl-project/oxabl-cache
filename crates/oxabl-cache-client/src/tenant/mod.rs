@@ -198,6 +198,14 @@ impl TenantTarget {
         self.tenant.to_text()
     }
 
+    pub(crate) fn tenant_id(&self) -> TenantId {
+        self.tenant
+    }
+
+    pub(crate) fn state_dir(&self) -> Option<&std::path::Path> {
+        self.state_dir.as_deref()
+    }
+
     pub(crate) fn program(&self) -> &Program {
         &self.program
     }
@@ -310,7 +318,7 @@ impl Wire {
         let auth = Authenticator::establish(
             &target.credentials,
             &http,
-            &server,
+            &target.server,
             target.tenant,
             &target.client_ids,
             &state,

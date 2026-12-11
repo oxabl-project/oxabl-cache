@@ -1,18 +1,19 @@
 // What the owner worker does with an unlocked vault: open or make it, check the roster and the join
 // requests against its pins, approve, re-pin. It runs in the worker only; nothing here reaches the
 // page but the replies.
-import { createOwner, OwnerVault } from '../wasm/oxabl_cache_web_crypto.js';
+import { createOwner, OwnerVault, readCacheToml } from '../wasm/oxabl_cache_web_crypto.js';
 import { objectOf, parseJson } from '../sign-in/decode';
-import { ROSTER_ATTEMPTS_MAX } from './limits';
-import type {
-    ChosenRole,
-    PassReport,
-    Review,
-    ReviewedRequest,
-    SignInPair,
-    VaultFacts,
-    WorkerReply,
-    WorkerRequest,
+import { CACHE_TOML_BYTES_MAX, ROSTER_ATTEMPTS_MAX } from './limits';
+import {
+    type ChosenRole,
+    type PassReport,
+    pinsOf,
+    type Review,
+    type ReviewedRequest,
+    type SignInPair,
+    type VaultFacts,
+    type WorkerReply,
+    type WorkerRequest,
 } from './messages';
 import { type Failure, type JoinList, type ListedRequest, OwnerRoutes, type Stored } from './routes';
 
@@ -377,6 +378,9 @@ export function createSession(): (request: WorkerRequest) => Promise<WorkerReply
         if (request.kind === 'placeholder') {
             return placeholder(request.tenant);
         }
+        if (request.kind === 'readCacheToml') {
+            return cacheToml(request.text);
+        }
         if (request.kind === 'lock') {
             lock();
             return { kind: 'locked' };
@@ -400,6 +404,30 @@ export function createSession(): (request: WorkerRequest) => Promise<WorkerReply
                 return repin(unlocked, request.pair, request.csrf);
         }
     };
+}
+
+/** The pins of a `.oxabl/cache.toml`, read by the client's own parser, or its reason to refuse the file. */
+function cacheToml(text: string): WorkerReply {
+    if (text.length > CACHE_TOML_BYTES_MAX) {
+        return failed('The file is too large to be a cache.toml.');
+    }
+    let read: string;
+    try {
+        read = readCacheToml(text);
+    } catch (error: unknown) {
+        return failed(error instanceof Error ? error.message : String(error));
+    }
+    const source = objectOf(parseJson(read));
+    const pins =
+        source === null
+            ? null
+            : pinsOf({
+                  tenant: source['tenant'],
+                  cache: source['cache'],
+                  issuer: source['issuer'],
+                  clientId: source['client_id'],
+              });
+    return pins === null ? failed('The cache.toml reader answered something else.') : { kind: 'pins', pins };
 }
 
 /** A new owner's public key; its vault, passphrase and roster are freed unread. */

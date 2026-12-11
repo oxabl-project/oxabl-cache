@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::config::{
-    Config, ConfigError, DEFAULT_CONNECTIONS, Pins, check_server, owner_key_text, parse_owner_key,
+    Config, ConfigError, DEFAULT_CONNECTIONS, Pins, WRITTEN_FORMAT, check_server, format_line,
+    owner_key_text, parse_owner_key,
 };
 use crate::login::SignInFlow;
 use crate::mode::Mode;
@@ -239,6 +240,7 @@ impl Invite {
                 }),
             },
             server: self.server.clone(),
+            repo_server: self.server.clone(),
             mode: Mode::Developer,
             credentials: crate::Credentials::Auto,
             identity: crate::IdentitySource::Auto,
@@ -276,7 +278,8 @@ impl Invite {
             table
         });
         format!(
-            "server = \"{}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [{}]\nmin_roster_version = {}\n{login}",
+            "{}server = \"{}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [{}]\nmin_roster_version = {}\n{login}",
+            format_line(WRITTEN_FORMAT),
             self.server.as_str().trim_end_matches('/'),
             self.tenant.to_text(),
             self.cache.to_text(),

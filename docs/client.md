@@ -481,9 +481,9 @@ Each `owner_keys` entry has exactly one spelling: `ed25519:` followed by the 32-
 key in standard base64 without padding. Padding, the URL-safe alphabet, whitespace,
 a missing prefix, or non-zero trailing bits are `ConfigError::Invalid`.
 
-- `Config::from_repo(root)` reads exactly these five keys and the optional `[login]` table, whose keys are `issuer`, `client_id`, `device_client_id` and `loopback_client_id`. `oxabl-cache login` with no arguments signs in at that issuer as the device client; `join` signs in as the loopback client ("Flow client ids", below). The issuer never comes from the server, because a server that could name the sign-in page could also send people to a fake one. Each client id is 1 to 256 printable ASCII characters; anything else is `ConfigError::Invalid`. A `client_secret` in the table is refused with "the client secret comes from the server; remove it from cache.toml": a secret in the repository would stay in its history, and its rotation would need a commit. A file of an older release, with `client_id` only, still parses and uses that id for every flow. An invite's `cache_toml()` carries the table when the invite names a sign-in. Unknown keys are an
-  error, and so is a file that is not a regular file inside `root`.
-- **Minimum client for `[login]`.** Releases before 0.4.0 know only the five top-level keys, so they refuse a file with `[login]` as an unknown key, and the remote cache is off for them. That includes every `oxabl` release that embeds such a client: its build notes "the remote cache is not used" and compiles everything with exit code 0. A file with `[login]` needs `oxabl-cache-client` 0.4.0 or later for every developer and CI job that reads it; until then, commit the file without the table. The next change to the keys raises a format version, and an older client refuses such a file with a message that names the client to upgrade to (plans/cache-toml-compat.md).
+- **Format.** The file may start with `format = N`, an integer of 1 or more. A file without it is format 1: the five keys and the optional `[login]` table above. A change to the set of keys or to their meaning raises the format. `CACHE_TOML_FORMAT` is the highest format the client reads, and `cache_toml_min_client(format)` names the first `oxabl-cache-client` release that reads every key of a format (0.4.0 for format 1, since `[login]` came with it). A file with a higher format is refused before any other key is read, because a newer format may give a key a meaning this client does not know: `ConfigError::NewerFormat`, ".oxabl/cache.toml has format N; this client reads format M or lower: upgrade to oxabl-cache-client X or later", or "upgrade to a newer oxabl-cache-client" when the client does not know the release of format N. A `format` that is not a positive integer is `ConfigError::Invalid("format")`. The writers (the app's `.oxabl/cache.toml` panel, `oxabl-cache cache-toml`, `init` and `Invite::cache_toml()`) write the lowest format that holds what they write, and write `format` only when it is above 1: releases up to 0.5.0 refuse the key itself, so a format 1 file without it stays readable by them. The format table and the parser live in `oxabl-cache-format` (`cache_toml`, the parser behind the `cache-toml` feature): the client, the desktop app and the dashboard's WebAssembly build read the file with it, and the app's panel takes the minimum release from it. A test reads every file the writers produce with recorded readers of the released clients (`tests/e2e/src/released_readers.rs`), so a change that raises the format fails a test and shows its cost.
+- `Config::from_repo(root)` reads exactly these five keys, `format` and the optional `[login]` table, whose keys are `issuer`, `client_id`, `device_client_id` and `loopback_client_id`. `oxabl-cache login` with no arguments signs in at that issuer as the device client; `join` signs in as the loopback client ("Flow client ids", below). The issuer never comes from the server, because a server that could name the sign-in page could also send people to a fake one. Each client id is 1 to 256 printable ASCII characters; anything else is `ConfigError::Invalid`. A `client_secret` in the table is refused with "the client secret comes from the server; remove it from cache.toml": a secret in the repository would stay in its history, and its rotation would need a commit. A file of an older release, with `client_id` only, still parses and uses that id for every flow. An invite's `cache_toml()` carries the table when the invite names a sign-in. An unknown key is `ConfigError::UnknownKey`, named `login.<key>` within the table, and its message adds that the file may need a newer `oxabl-cache-client`. A file that is not a regular file inside `root` is an error too.
+- **Minimum client for `[login]`.** Releases before 0.4.0 know only the five top-level keys, so they refuse a file with `[login]` as an unknown key, and the remote cache is off for them. That includes every `oxabl` release that embeds such a client: its build notes "the remote cache is not used" and compiles everything with exit code 0. A file with `[login]` needs `oxabl-cache-client` 0.4.0 or later for every developer and CI job that reads it; until then, commit the file without the table. The next change to the keys raises the format, and a client refuses a file of a higher format with a message that names the client to upgrade to (plans/cache-toml-compat.md).
 - `tenant`, `cache`, `owner_keys` and `min_roster_version` can never be overridden.
   `Config` has no setter for them. `from_repo` fails with
   `ConfigError::TrustOverride` if the environment sets `OXABL_CACHE_TENANT`,
@@ -498,8 +498,10 @@ a missing prefix, or non-zero trailing bits are `ConfigError::Invalid`.
   `oxabl-cache:<tenant>`. The client never takes an audience from the server. The `--client-id`
   flag and `OXABL_CACHE_OIDC_CLIENT_ID` name the OAuth client for one sign-in; they never widen
   what an owner accepts.
-- `server` may be overridden by `OXABL_CACHE_SERVER` or `with_server`. The server is
-  untrusted anyway.
+- `server` may be overridden by `OXABL_CACHE_SERVER` (an empty value is unset) or
+  `with_server`; `Config::repo_server` still names the file's. The server is untrusted for
+  cache data anyway, but it receives the credentials: a stored session is sent only to the
+  server it was opened at.
 - Tuning (concurrency, zstd level, plaintext cap) is set by the caller through
   `Config` methods. oxabl takes those values from its own `oxabl.toml`.
 
@@ -535,11 +537,14 @@ the service `oxabl-cache` and the identity file's absolute path. No keyring, or 
 is the same as no passphrase there.
 Unlocking (scrypt) runs on a blocking thread.
 
-The stored login session is `$XDG_STATE_HOME/oxabl-cache/session/<tenant id>`
-(default state directory `~/.local/state`). It is a JSON file
-`{"token": "oxs_…", "expires_at": <unix seconds>}`, a regular file of at most 16 KiB,
-and must have mode 0600: any group or other permission bit is an error, not ignored.
-`oxabl-cache login` writes it.
+The stored login session of a tenant at a server is
+`$XDG_STATE_HOME/oxabl-cache/session/<tenant id>@<hash>`, where `<hash>` is the hex of the first
+16 bytes of the BLAKE3 hash of the server URL (default state directory `~/.local/state`). It is a
+JSON file `{"server": "https://…", "tenant": "t_…", "token": "oxs_…", "expires_at": <unix
+seconds>}`, a regular file of at most 16 KiB, and must have mode 0600: any group or other
+permission bit is an error, not ignored. `oxabl-cache login` writes it. The client reads it only
+for the server and the tenant it records, so its token never goes to another server (see
+"Login"), and `login` refuses to replace a file that records another server or tenant.
 
 Before sending any ID token, the client decodes its payload and refuses to send it
 (`OpenError`) unless it was issued to `oxabl-cache:<tenant>` or a client id of `[login]`: `aud` is
@@ -830,7 +835,15 @@ with the client `--client-id` (also `OXABL_CACHE_OIDC_ISSUER`, `OXABL_CACHE_OIDC
 neither is secret). Without them it uses the `[login]` table of `.oxabl/cache.toml`, and the
 client id is the device flow's, in the order of "Flow client ids" (`--client-id`,
 `device_client_id`, `client_id`, the server's device client, `oxabl-cache:<tenant>`); with no
-issuer, it exits 2 and names the table. When `login-config` hands out a secret for that client,
+issuer, it exits 2 and names the table.
+
+**Without a repository.** A tenant administrator has no cache yet, so no `.oxabl/cache.toml`. `oxabl-cache login --server <url> --tenant t_…` (else `OXABL_CACHE_SERVER`; an empty variable is unset) then signs in, from any directory, and stores the session for that tenant at that server. Both are required without a repository: a missing one exits 2 and names it. With no `--issuer`, the issuer is the one the server's `GET /v1/auth/login-config?tenant=…` names; with no `--client-id`, the client id is the device client that answer names for that issuer, else `oxabl-cache:<tenant>`. This is the one place where the server names the issuer: a repository's committed file is the root of trust, and the server is not (docs/security.md, "Flow client ids and secrets"). Here the server address is the root of trust, as the committed file is in a repository. The ID token goes to the server the person named, and whoever runs that server can present it to any cache server that trusts the issuer and the client id, the real one included: the audience check stops a token for another audience, not this. `--issuer` and `--client-id` do not change that, because a lookalike server can name the real issuer and the real client id, which the real server's `login-config` gives to anyone. So `login` prints a note on stderr before the sign-in that names the server that receives the token, the issuer, and where each came from (`--server` or `OXABL_CACHE_SERVER`; `--issuer` or the server's `login-config`); check the address before you approve the code. `logout --server … --tenant …` revokes that session. The `tenant …`, `webhook` and `cache-toml` commands take the same `--server` and `--tenant` and read the stored session of that tenant at that server ("Administering the tenant"); `token` and the other cache commands still need a repository.
+
+**With a repository.** The file names the server and the tenant, and `login` and `logout` act on the session the repository's commands use. A `--server` or `--tenant` that differs from the file is refused (exit 2, naming the flag and both values) and nothing is sent; a flag that repeats the file's value is accepted (a trailing slash on `--server` does not matter, and `--server` wins over `OXABL_CACHE_SERVER`). `OXABL_CACHE_SERVER` replaces the file's server for every repository command, so `login` and `logout` follow it too and print a note that names the variable and both servers; a session opened that way belongs to the variable's server and is read only while the variable names it. To sign in elsewhere, run outside the repository. `--issuer` and `--client-id` override the file's `[login]` table as before; the repository's issuer never comes from the server, so a repository without a `[login]` table and without `--issuer` still exits 2.
+
+**Sessions are per server and tenant.** A stored session records the server (the URL as the `--server` check compares it: lower-case host, no default port, no trailing slash) and the tenant it was opened for, and the client sends its token only to that server: a session of another server is no session, so the command asks for a login instead of sending a bearer. Sessions of one tenant at two servers sit side by side, in two files named after a hash of the server; a login never replaces another server's session. A session file written by a client older than this rule records no server and is ignored; log in again (and `logout` with that older client first if you want the old session revoked rather than left to expire).
+
+When `login-config` hands out a secret for the device client,
 each token poll carries it; the device authorization request never does. It reads the issuer's discovery document, which must name that issuer, asks
 for a device code with `scope=openid profile email` (the scope `join` asks for, so the issuer gives
 `preferred_username` and `email`) and PKCE S256 (`code_challenge` on the device authorization, the
@@ -841,11 +854,12 @@ must put `oxabl-cache:<tenant>` or the client id in the ID token's audience (an 
 generates client ids, such as Entra ID, puts the client id; one that lists several clients in `aud`,
 such as Zitadel, must name the client in `azp`). The client refuses any other audience before
 anything is sent to the cache server (as for every ID token), exchanges the token at
-`/v1/auth/oidc` and writes `{"token", "expires_at"}` to
-`$XDG_STATE_HOME/oxabl-cache/session/<tenant>` with mode 0600, replacing it atomically. Endpoints
+`/v1/auth/oidc` and writes `{"server", "tenant", "token", "expires_at"}` to
+`$XDG_STATE_HOME/oxabl-cache/session/<tenant>@<hash>` with mode 0600, replacing it atomically. Endpoints
 must be `https` (or loopback `http`). `logout` revokes the session with `DELETE /v1/auth/session`
 and deletes the file; it exits 1 when the server could not confirm the revocation, and the file
-is deleted anyway.
+is deleted anyway. `logout` takes the same `--server` and `--tenant` as `login`, with the same
+rules.
 
 ### Verification and dictionaries
 

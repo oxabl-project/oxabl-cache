@@ -1,6 +1,7 @@
 import { expect, policyTest } from './support/fixtures';
 import { PASSWORD, expectNowhere, logIn, verifiedAccount, watchResponses } from './support/accounts';
 import { giveCode, logInWithCode, logOut, turnOnTwoFactor } from './support/two_factor';
+import { expectFieldError } from './support/fields';
 
 policyTest(
     'an account turns two-factor sign-in on with the QR code, and sees its recovery codes once',
@@ -38,10 +39,10 @@ policyTest(
 );
 
 policyTest(
-    'a log-in asks for the code, refuses a wrong one, and takes a recovery code once',
+    'a log-in asks for the code before any session and refuses a wrong one',
     async ({ page, hostedApp: app }) => {
         const email = await verifiedAccount(page, app);
-        const { authenticator, codes } = await turnOnTwoFactor(page, app);
+        const { authenticator } = await turnOnTwoFactor(page, app);
         await logOut(page, app);
 
         await logIn(page, app, email);
@@ -53,23 +54,28 @@ policyTest(
         await logIn(page, app, email);
         await page.getByLabel('Code', { exact: true }).fill('000000');
         await page.getByRole('button', { name: 'Continue' }).click();
-        await expect(page.getByText('The code is wrong.')).toBeVisible();
+        await expectFieldError(page, 'Code', 'The code is wrong.');
         await expect(page).toHaveURL(`${app.origin}/two-factor-challenge`);
         await giveCode(page, authenticator);
         await expect(page).toHaveURL(`${app.origin}/account`);
-
-        await logOut(page, app);
-        await logIn(page, app, email);
-        await page.getByLabel('Code', { exact: true }).fill(codes[0] ?? '');
-        await page.getByRole('button', { name: 'Continue' }).click();
-        await expect(page).toHaveURL(`${app.origin}/account`);
-        await logOut(page, app);
-        await logIn(page, app, email);
-        await page.getByLabel('Code', { exact: true }).fill(codes[0] ?? '');
-        await page.getByRole('button', { name: 'Continue' }).click();
-        await expect(page.getByText('The code is wrong.')).toBeVisible();
     },
 );
+
+policyTest('a recovery code logs in once', async ({ page, hostedApp: app }) => {
+    const email = await verifiedAccount(page, app);
+    const { codes } = await turnOnTwoFactor(page, app);
+    await logOut(page, app);
+
+    await logIn(page, app, email);
+    await page.getByLabel('Code', { exact: true }).fill(codes[0] ?? '');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page).toHaveURL(`${app.origin}/account`);
+    await logOut(page, app);
+    await logIn(page, app, email);
+    await page.getByLabel('Code', { exact: true }).fill(codes[0] ?? '');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expectFieldError(page, 'Code', 'The code is wrong.');
+});
 
 policyTest(
     'a re-authentication asks for the code after the password, then turns two-factor sign-in off',
@@ -86,7 +92,7 @@ policyTest(
         await expect(page).toHaveURL(`${app.origin}/confirm-password/two-factor`);
         await page.getByLabel('Code', { exact: true }).fill('000000');
         await page.getByRole('button', { name: 'Continue' }).click();
-        await expect(page.getByText('The code is wrong.')).toBeVisible();
+        await expectFieldError(page, 'Code', 'The code is wrong.');
         await expect(page).toHaveURL(`${app.origin}/confirm-password/two-factor`);
         await giveCode(page, authenticator);
         await expect(page).toHaveURL(`${app.origin}/account/two-factor`);

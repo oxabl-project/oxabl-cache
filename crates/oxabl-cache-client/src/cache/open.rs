@@ -31,7 +31,7 @@ pub(super) async fn open(config: Config) -> Result<Cache, OpenError> {
     let auth = Authenticator::establish(
         &config.credentials,
         &http,
-        &server,
+        &config.server,
         config.pins.tenant,
         &config.pins.client_ids(),
         &state,

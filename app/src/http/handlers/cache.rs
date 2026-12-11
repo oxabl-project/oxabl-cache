@@ -60,6 +60,8 @@ struct CacheTomlView {
     /// The same file without its `[login]` table, for clients older than 0.4.0, which refuse
     /// the table; `None` when `text` has no table.
     text_without_login: Option<String>,
+    /// The first `oxabl-cache-client` release that reads the file with its `[login]` table.
+    min_client: &'static str,
     /// The cache has no roster yet, so the file pins the first roster's version.
     roster_pending: bool,
 }
@@ -466,6 +468,7 @@ fn cache_toml(
     CacheTomlView {
         text: file.render(),
         text_without_login,
+        min_client: file.min_client(),
         roster_pending: info.roster_version == 0,
     }
 }

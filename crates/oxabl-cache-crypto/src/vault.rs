@@ -15,13 +15,13 @@ use crate::identity::Identity;
 use crate::identity_file::WORK_FACTOR;
 use crate::random;
 
+pub use oxabl_cache_format::audience::{MAX_CLIENT_ID_BYTES, client_id_valid};
+
 /// Largest sealed vault accepted.
 pub const MAX_VAULT_BYTES: usize = 64 * 1024;
 /// Words of a generated passphrase: about 77 bits from the 7776-word list.
 pub const PASSPHRASE_WORDS: usize = 6;
 const MAX_OWNER_KEYS: usize = 16;
-/// Longest client id a vault pins, in bytes.
-pub const MAX_CLIENT_ID_BYTES: usize = 256;
 const FORMAT_VERSION: u64 = 2;
 const FIRST_FORMAT_VERSION: u64 = 1;
 const WORDS_COUNT: u16 = 7776;
@@ -46,13 +46,6 @@ pub struct VaultContents {
 /// The client id of a tenant that sets none: `oxabl-cache:<tenant>`.
 pub fn default_client_id(tenant: &TenantId) -> String {
     format!("oxabl-cache:{}", tenant.to_text())
-}
-
-/// Whether `client_id` can be pinned: 1 to [`MAX_CLIENT_ID_BYTES`] printable ASCII characters.
-pub fn client_id_valid(client_id: &str) -> bool {
-    !client_id.is_empty()
-        && client_id.len() <= MAX_CLIENT_ID_BYTES
-        && client_id.bytes().all(|b| b.is_ascii_graphic())
 }
 
 impl std::fmt::Debug for VaultContents {

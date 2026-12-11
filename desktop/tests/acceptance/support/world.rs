@@ -317,11 +317,13 @@ impl Person {
             .expect("identity file")
     }
 
-    /// A sign-in session for the tenant, as `login` stores it, holding `token`.
-    pub fn sign_in(&self, tenant: &str, token: &str) {
+    /// A sign-in session for the tenant at `server`, as `login` stores it, holding `token`.
+    pub fn sign_in(&self, server: &str, tenant: &str, token: &str) {
         let dir = self.paths.state_dir.join("session");
         fs::create_dir_all(&dir).expect("session dir");
-        let path = dir.join(tenant);
+        let server = server.trim_end_matches('/');
+        let hash = blake3::hash(server.as_bytes()).to_hex();
+        let path = dir.join(format!("{tenant}@{}", &hash[..32]));
         let expires = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
@@ -329,7 +331,8 @@ impl Person {
             + 3_600;
         fs::write(
             &path,
-            json!({"token": token, "expires_at": expires}).to_string(),
+            json!({"server": server, "tenant": tenant, "token": token, "expires_at": expires})
+                .to_string(),
         )
         .expect("session");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("mode");

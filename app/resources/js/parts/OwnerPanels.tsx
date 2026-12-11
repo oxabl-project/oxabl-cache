@@ -175,6 +175,7 @@ function OwnerKey({ stored, phase, setPhase, lock, ...props }: OwnerKeyProps) {
                 facts={phase.facts}
                 tenantPair={tenantPairOf(props.signIn)}
                 lock={lock}
+                readCacheToml={phase.worker.readCacheToml}
                 repin={async (pair) => {
                     const done = await phase.worker.repin(pair);
                     if (done.ok) {
@@ -425,11 +426,13 @@ function Unlocked({
     tenantPair,
     lock,
     repin,
+    readCacheToml,
 }: {
     facts: VaultFacts;
     tenantPair: SignInPair | null;
     lock: () => Promise<void>;
     repin: (pair: SignInPair) => Promise<string | null>;
+    readCacheToml: OwnerWorker['readCacheToml'];
 }) {
     const [notice, setNotice] = useState<string | null>(null);
     const differs = tenantPair !== null && !pinsMatch(facts, tenantPair);
@@ -470,6 +473,7 @@ function Unlocked({
                 <RepinForm
                     facts={facts}
                     tenantPair={tenantPair}
+                    readCacheToml={readCacheToml}
                     repin={async (pair) => {
                         const problem = await repin(pair);
                         if (problem === null) {

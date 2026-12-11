@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { expect, policyTest } from './support/fixtures';
 import { expectNowhere, watchResponses } from './support/accounts';
+import { expectFieldError } from './support/fields';
 import { namePair, openWizard, testSignIn } from './support/wizard';
 
 policyTest(
@@ -38,7 +39,7 @@ policyTest(
         await page.getByLabel('Issuer', { exact: true }).fill(`${world.idp.issuer.replace('.test', '.test:8443')}`);
         await page.getByLabel('Client id', { exact: true }).fill('a-client');
         await page.getByRole('button', { name: 'Continue to the test sign-in' }).click();
-        await expect(page.getByText(/must have no port/u)).toBeVisible();
+        await expectFieldError(page, 'Issuer', /must have no port/u);
         const clientId = await namePair(page, world);
         const issuerOrigin = new URL(world.idp.issuer).origin;
         expect(policies.get(`/orgs/${id}/identity-provider`)).toContain(`connect-src 'self' ${issuerOrigin};`);

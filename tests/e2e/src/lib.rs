@@ -16,6 +16,7 @@ pub mod postgres;
 pub mod random;
 pub mod receiver;
 pub mod reexec;
+pub mod released_readers;
 pub mod s3;
 pub mod secret_service;
 pub mod session;

@@ -343,7 +343,23 @@ cache design can detect that.
 - **Gitea Actions** uses a scoped API token held as a CI secret.
 - **Humans:** `oxabl-cache login` runs the OAuth device authorization grant
   (RFC 8628) against the tenant's IdP (or the hosted service's IdP) and exchanges the
-  ID token at the same endpoint for a 12-hour session.
+  ID token at the same endpoint for a 12-hour session. A stored session records the
+  server and the tenant it was opened for, and the client sends its token to no other
+  server: a session of another server is no session. In a repository, the committed
+  `.oxabl/cache.toml` names the server, the tenant and the issuer, and a `--server` or
+  `--tenant` that differs from it is refused. With no repository (a tenant administrator
+  before the first cache), the person names `--server` (or `OXABL_CACHE_SERVER`) and
+  `--tenant`, and the issuer comes from that server's `login-config` unless `--issuer` names
+  it. The server address is then the root of trust, as the committed file is in a
+  repository. The ID token goes to that server, and its operator can present it to any
+  cache server that trusts the issuer and the client id, the real one included: the
+  ordinary exchange has no nonce or single-use check. The audience check does not help,
+  because a lookalike server can name the tenant's real issuer and real device client id,
+  which the real server's `login-config` gives to anyone, and `--issuer` and `--client-id`
+  do not help either. `login` therefore names, on stderr and before the sign-in, the server
+  that receives the token, the issuer, and where each came from (`--server` or
+  `OXABL_CACHE_SERVER`; `--issuer` or the server's `login-config`), so the person can check
+  the address before approving the code.
 - **Access policies** let the IdP decide who signs in: a person whose token carries a
   claim value (such as a group) is registered at first sign-in and gets `read`, or
   `write:personal`, on the policy's caches. A policy never grants `write:trusted` or an

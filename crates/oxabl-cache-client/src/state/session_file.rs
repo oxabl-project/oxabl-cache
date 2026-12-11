@@ -9,19 +9,26 @@ use serde::{Deserialize, Serialize};
 
 const MAX_BYTES: u64 = 16 * 1024;
 
-/// The login session the member CLI stores for one tenant.
+/// The login session the member CLI stores for one tenant at one server. The file records both,
+/// and a file recorded for another server or tenant is no session: its token is never read.
 pub(crate) struct StoredSession {
     path: Option<PathBuf>,
+    server: String,
+    tenant: String,
 }
 
 #[derive(Deserialize)]
 struct Stored {
+    server: String,
+    tenant: String,
     token: String,
     expires_at: u64,
 }
 
 #[derive(Serialize)]
 struct Written<'a> {
+    server: &'a str,
+    tenant: &'a str,
     token: &'a str,
     expires_at: u64,
 }
@@ -31,11 +38,23 @@ fn invalid() -> io::Error {
 }
 
 impl StoredSession {
-    pub fn new(path: Option<PathBuf>) -> Self {
-        Self { path }
+    /// The session at `path` of `tenant` at `server`, the normalised server URL.
+    pub fn new(path: Option<PathBuf>, server: String, tenant: String) -> Self {
+        Self {
+            path,
+            server,
+            tenant,
+        }
     }
 
     fn read(&self) -> io::Result<Option<Stored>> {
+        Ok(self
+            .read_recorded()?
+            .filter(|stored| stored.server == self.server && stored.tenant == self.tenant))
+    }
+
+    /// The file's content, whichever server and tenant it records.
+    fn read_recorded(&self) -> io::Result<Option<Stored>> {
         let Some(path) = &self.path else {
             return Ok(None);
         };
@@ -55,8 +74,9 @@ impl StoredSession {
             .map_err(|_| invalid())
     }
 
-    /// The token of an unexpired session. A file readable by others, or one that cannot be
-    /// parsed, is an error; a missing or expired one is `None`.
+    /// The token of an unexpired session for this server and tenant. A file readable by others,
+    /// or one that cannot be parsed, is an error; a missing or expired one, or one recorded for
+    /// another server or tenant, is `None`.
     pub fn load(&self) -> io::Result<Option<SecretString>> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -67,12 +87,14 @@ impl StoredSession {
             .map(|stored| SecretString::from(stored.token)))
     }
 
-    /// The token of the stored session, expired or not.
+    /// The token of the stored session for this server, expired or not.
     pub fn load_any(&self) -> io::Result<Option<SecretString>> {
         Ok(self.read()?.map(|stored| SecretString::from(stored.token)))
     }
 
-    /// Replaces the stored session atomically, with mode 0600 in a directory of mode 0700.
+    /// Replaces the stored session atomically, with mode 0600 in a directory of mode 0700. A
+    /// file that records another server or tenant is a collision of file names, and is kept:
+    /// replacing it would drop that session without revoking it.
     pub fn save(&self, token: &SecretString, expires_at: u64) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Err(io::Error::new(
@@ -80,6 +102,14 @@ impl StoredSession {
                 "no state directory",
             ));
         };
+        if let Ok(Some(stored)) = self.read_recorded()
+            && (stored.server != self.server || stored.tenant != self.tenant)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "the session file records another server",
+            ));
+        }
         let dir = path.parent().ok_or_else(invalid)?;
         fs::DirBuilder::new()
             .recursive(true)
@@ -96,6 +126,8 @@ impl StoredSession {
             .mode(0o600)
             .open(&staging)?;
         let written = Written {
+            server: &self.server,
+            tenant: &self.tenant,
             token: token.expose_secret(),
             expires_at,
         };
@@ -105,11 +137,15 @@ impl StoredSession {
         File::open(dir)?.sync_all()
     }
 
-    /// Deletes the stored session; whether there was one.
+    /// Deletes the stored session for this server and tenant; whether there was one. A file
+    /// recorded for another server or tenant stays.
     pub fn remove(&self) -> io::Result<bool> {
         let Some(path) = &self.path else {
             return Ok(false);
         };
+        if self.read()?.is_none() {
+            return Ok(false);
+        }
         match fs::remove_file(path) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
