@@ -327,6 +327,7 @@ async fn the_cache_toml_names_the_public_address_and_the_sign_in_pair(app: Appli
                 key(1),
             ),
         )
+        .equals("cache_toml.value.min_client", "0.4.0")
         .equals("cache_toml.value.roster_pending", true);
 }
 

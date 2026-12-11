@@ -3,6 +3,7 @@
 mod credentials;
 mod environment;
 mod error;
+mod format;
 mod owner_key;
 mod program;
 mod repo_file;
@@ -22,6 +23,8 @@ use crate::mode::Mode;
 
 pub use credentials::{Credentials, IdentitySource};
 pub use error::ConfigError;
+pub use format::{CACHE_TOML_FORMAT, cache_toml_min_client};
+pub(crate) use format::{WRITTEN_FORMAT, format_line};
 pub(crate) use owner_key::{owner_key_text, parse_owner_key};
 pub(crate) use program::Program;
 pub(crate) use server::check_server;

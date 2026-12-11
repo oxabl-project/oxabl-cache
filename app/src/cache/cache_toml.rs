@@ -5,6 +5,11 @@ use crate::config::mode::ServerUrl;
 /// The roster version a cache's first roster has.
 const FIRST_ROSTER_VERSION: u64 = 1;
 
+/// Each format of `.oxabl/cache.toml` and the first `oxabl-cache-client` release that reads every
+/// key of it, as the client knows them (`crates/oxabl-cache-client/src/config/format.rs`). Format 1
+/// is the file without `format`; its `[login]` table came with 0.4.0.
+const INTRODUCED_IN: [(u64, &str); 1] = [(1, "0.4.0")];
+
 /// Where the people of a repository sign in: the `[login]` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Login<'a> {
@@ -68,6 +73,22 @@ pub struct CacheToml<'a> {
 }
 
 impl CacheToml<'_> {
+    /// The lowest format that holds what the file holds, so it never asks for a newer client than
+    /// it needs. Every key the app writes is in format 1.
+    pub fn format(&self) -> u64 {
+        1
+    }
+
+    /// The first `oxabl-cache-client` release that reads the file's format.
+    pub fn min_client(&self) -> &'static str {
+        let format = self.format();
+        INTRODUCED_IN
+            .iter()
+            .find(|(known, _)| *known == format)
+            .map(|(_, release)| *release)
+            .expect("the app writes only formats it knows")
+    }
+
     /// The file's text, or `None` for a cache with no owner key, which no client can trust.
     ///
     /// A cache with no roster yet pins version 1, the version its first roster has.
@@ -81,20 +102,31 @@ impl CacheToml<'_> {
             .iter()
             .map(|key| toml_string(&key.to_cache_toml()))
             .collect();
-        let mut text = format!(
+        let mut text = format_line(self.format());
+        text.push_str(&format!(
             "server = {}\ntenant = {}\ncache = {}\nowner_keys = [{}]\nmin_roster_version = {}\n",
             toml_string(self.server.origin()),
             toml_string(self.tenant.as_str()),
             toml_string(self.cache.as_str()),
             keys.join(", "),
             self.roster_version.max(FIRST_ROSTER_VERSION),
-        );
+        ));
         if let Some(login) = &self.login {
             text.push('\n');
             text.push_str(&login.table());
         }
 
         Some(text)
+    }
+}
+
+/// The `format` line the file starts with: none for format 1, so the file stays readable by the
+/// clients that predate the key.
+fn format_line(format: u64) -> String {
+    if format > 1 {
+        format!("format = {format}\n")
+    } else {
+        String::new()
     }
 }
 

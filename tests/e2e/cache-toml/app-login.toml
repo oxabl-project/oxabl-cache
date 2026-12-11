@@ -1,0 +1,9 @@
+server = "https://cache.example.com"
+tenant = "t_2h8k4m6p9q1r3s5t7v0w2x4y6z"
+cache = "c_6v2k9q3m8x1r4t7w0y5z2b8n4d"
+owner_keys = ["ed25519:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc", "ed25519:+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/s"]
+min_roster_version = 12
+
+[login]
+issuer = "https://idp.example.com/people"
+client_id = "spa-client"

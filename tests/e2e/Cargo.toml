@@ -22,6 +22,7 @@ blake3.workspace = true
 rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
 rustls = { workspace = true, features = ["std", "aws_lc_rs"] }
 serde_json.workspace = true
+toml.workspace = true
 nix = { workspace = true, features = ["ioctl", "process", "signal", "term", "user"] }
 reqwest = { workspace = true, features = ["rustls"] }
 rusty-s3.workspace = true

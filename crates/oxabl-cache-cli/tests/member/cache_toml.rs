@@ -4,6 +4,7 @@
 use std::fs;
 
 use oxabl_cache_e2e::netns;
+use oxabl_cache_e2e::released_readers::{BEFORE_LOGIN, OLDEST_SUPPORTED};
 use serde_json::{Value, json};
 
 use crate::approve::{ADDRESS, Joining};
@@ -43,6 +44,23 @@ fn pinned_owner_keys(env: &Joining) -> String {
         .to_owned()
 }
 
+/// The oldest client the project supports reads `text`, and the releases before `[login]` do
+/// when it has no table (`oxabl-cache-client`'s `compat` test checks the app and invites).
+fn read_by_every_supported_client(name: &str, text: &str) {
+    let mut readers = vec![OLDEST_SUPPORTED];
+    if !text.contains("[login]") {
+        readers.push(BEFORE_LOGIN);
+    }
+    for reader in readers {
+        assert_eq!(
+            reader.refusal(text),
+            None,
+            "{name}: oxabl-cache-client {} refuses the file:\n{text}",
+            reader.releases
+        );
+    }
+}
+
 async fn login_config(env: &Joining) -> Value {
     env.world
         .server
@@ -73,6 +91,9 @@ async fn the_file_is_the_one_the_app_writes_and_the_client_accepts_it_as_its_pin
         "a tenant without sign-in has no [login]"
     );
     assert_eq!(before.stderr, "", "a file without [login] needs no note");
+    read_by_every_supported_client("cache-toml", &before.stdout);
+    let init = fs::read_to_string(env.world.repo.path().join(".oxabl/cache.toml")).expect("file");
+    read_by_every_supported_client("init", &init);
 
     let proof = admin.secret_file("proof", &env.proof(GUID, 0, json!({})));
     admin
@@ -110,6 +131,7 @@ release that embeds one, refuses the file and turns the remote cache off. While 
 commit it without the table.\n",
         "the note names the minimum client on stderr, outside the file"
     );
+    read_by_every_supported_client("cache-toml with [login]", &after.stdout);
     let as_json = admin.cli(&["cache-toml"]).ok().json();
     assert_eq!(as_json["cache_toml"], after.stdout.as_str());
     assert_eq!(as_json["cache"], cache);

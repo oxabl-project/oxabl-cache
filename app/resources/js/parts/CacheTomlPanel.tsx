@@ -6,6 +6,8 @@ export interface CacheTomlView {
     text: string | null;
     /** The file without its `[login]` table; `null` when `text` has none. */
     text_without_login: string | null;
+    /** The first `oxabl-cache-client` release that reads the file with its `[login]` table, from its format. */
+    min_client: string;
     roster_pending: boolean;
 }
 
@@ -24,7 +26,7 @@ function withoutClientId(text: string): string {
 
 type Variant = 'with-login' | 'without-login';
 
-/** Clients before 0.4.0 refuse the whole file when it has a `[login]` table. */
+/** Clients before 0.4.0 refuse the whole file when it has a `[login]` table. The panel names the client from the file's format. */
 export const LOGIN_MIN_CLIENT = '0.4.0';
 
 /**
@@ -79,7 +81,7 @@ export default function CacheTomlPanel({ file, clientIdWithheld }: { file: Cache
                 <>
                     <p data-testid="login-min-client">
                         The <code>[login]</code> table pins where people sign in. It needs{' '}
-                        <code>oxabl-cache-client</code> {LOGIN_MIN_CLIENT} or later: an older client, including every{' '}
+                        <code>oxabl-cache-client</code> {file.min_client} or later: an older client, including every{' '}
                         <code>oxabl</code> release that embeds one, refuses the whole file and turns the remote cache
                         off. Commit the file without <code>[login]</code> while any developer or CI job still runs an
                         older client; until you add the table, <code>join</code> and <code>login</code> need{' '}
