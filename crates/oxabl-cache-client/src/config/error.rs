@@ -2,6 +2,8 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use oxabl_cache_format::cache_toml::RepoFileError;
+
 /// Why a configuration is invalid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -45,26 +47,19 @@ impl fmt::Display for ConfigError {
                 path.display()
             ),
             Self::Io(kind) => write!(f, "cannot read the cache configuration: {kind}"),
-            Self::Parse(message) => write!(f, "invalid cache configuration: {message}"),
-            Self::UnknownKey(key) => write!(
-                f,
-                "unknown key `{key}` in the cache configuration; the file may need a newer oxabl-cache-client"
-            ),
+            Self::Parse(message) => RepoFileError::Parse(message.clone()).fmt(f),
+            Self::UnknownKey(key) => RepoFileError::UnknownKey(key.clone()).fmt(f),
             Self::NewerFormat {
                 found,
                 reads,
                 client,
-            } => {
-                write!(
-                    f,
-                    ".oxabl/cache.toml has format {found}; this client reads format {reads} or lower: "
-                )?;
-                match client {
-                    Some(release) => write!(f, "upgrade to oxabl-cache-client {release} or later"),
-                    None => f.write_str("upgrade to a newer oxabl-cache-client"),
-                }
+            } => RepoFileError::NewerFormat {
+                found: *found,
+                reads: *reads,
+                client: *client,
             }
-            Self::Invalid(what) => write!(f, "invalid cache configuration: {what}"),
+            .fmt(f),
+            Self::Invalid(what) => RepoFileError::Invalid(what).fmt(f),
             Self::TrustOverride(variable) => write!(
                 f,
                 "{variable} cannot override a trust field of .oxabl/cache.toml"
@@ -78,3 +73,22 @@ impl fmt::Display for ConfigError {
 }
 
 impl std::error::Error for ConfigError {}
+
+impl From<RepoFileError> for ConfigError {
+    fn from(error: RepoFileError) -> Self {
+        match error {
+            RepoFileError::Parse(message) => Self::Parse(message),
+            RepoFileError::UnknownKey(key) => Self::UnknownKey(key),
+            RepoFileError::NewerFormat {
+                found,
+                reads,
+                client,
+            } => Self::NewerFormat {
+                found,
+                reads,
+                client,
+            },
+            RepoFileError::Invalid(what) => Self::Invalid(what),
+        }
+    }
+}

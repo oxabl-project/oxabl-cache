@@ -42,3 +42,13 @@ pub fn issued_to<'t>(
     };
     (members.contains(&client) && accepted(client)).then_some(client)
 }
+
+/// Longest client id a vault or `.oxabl/cache.toml` pins, in bytes.
+pub const MAX_CLIENT_ID_BYTES: usize = 256;
+
+/// Whether `client_id` can be pinned: 1 to [`MAX_CLIENT_ID_BYTES`] printable ASCII characters.
+pub fn client_id_valid(client_id: &str) -> bool {
+    !client_id.is_empty()
+        && client_id.len() <= MAX_CLIENT_ID_BYTES
+        && client_id.bytes().all(|b| b.is_ascii_graphic())
+}

@@ -14,5 +14,15 @@ exclude = ["tests/", "examples/"]
 [lints]
 workspace = true
 
+[features]
+# The parser of `.oxabl/cache.toml` (`cache_toml::RepoFile`). The format table needs no feature.
+cache-toml = ["dep:base64", "dep:serde", "dep:toml", "dep:url"]
+
+[dependencies]
+base64 = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+toml = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+
 [dev-dependencies]
 blake3.workspace = true
