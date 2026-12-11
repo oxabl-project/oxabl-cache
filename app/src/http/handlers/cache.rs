@@ -57,6 +57,9 @@ struct OwnerKeyRow {
 struct CacheTomlView {
     /// `None` when the cache has no owner key, which no client can trust.
     text: Option<String>,
+    /// The same file without its `[login]` table, for clients older than 0.4.0, which refuse
+    /// the table; `None` when `text` has no table.
+    text_without_login: Option<String>,
     /// The cache has no roster yet, so the file pins the first roster's version.
     roster_pending: bool,
 }
@@ -448,9 +451,21 @@ fn cache_toml(
         roster_version: info.roster_version,
         login: login.map(Login::of),
     };
+    let text_without_login = file
+        .login
+        .is_some()
+        .then(|| {
+            CacheToml {
+                login: None,
+                ..file.clone()
+            }
+            .render()
+        })
+        .flatten();
 
     CacheTomlView {
         text: file.render(),
+        text_without_login,
         roster_pending: info.roster_version == 0,
     }
 }

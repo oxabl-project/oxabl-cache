@@ -294,6 +294,10 @@ test('after the identity provider wizard, the owner finds the sign-in settings a
     const guide = page.getByRole('region', { name: 'Your first cache' });
     await expect(guide.getByTestId('first-cache-guide').locator('li')).toHaveCount(7);
     await expect(guide.getByText(INSTALL)).toBeVisible();
+    await expect(guide.locator('[data-step=cache-toml]')).toContainText(
+        'Its [login] table needs oxabl-cache-client 0.4.0 or later, and an older client, such as an oxabl release ' +
+            'that embeds one, turns the remote cache off: the page also offers the file without the table.',
+    );
     await expect(guide.getByRole('link', { name: 'sign-in settings' })).toHaveAttribute(
         'href',
         `/orgs/${id}/settings/sign-in`,

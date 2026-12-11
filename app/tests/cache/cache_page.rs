@@ -317,6 +317,16 @@ async fn the_cache_toml_names_the_public_address_and_the_sign_in_pair(app: Appli
                 ctx.client_id,
             ),
         )
+        .equals(
+            "cache_toml.value.text_without_login",
+            format!(
+                "server = \"{PUBLIC}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [\"{}\", \"{}\"]\nmin_roster_version = 1\n",
+                ctx.tenant,
+                ctx.cache,
+                key(0),
+                key(1),
+            ),
+        )
         .equals("cache_toml.value.roster_pending", true);
 }
 
@@ -361,7 +371,8 @@ async fn a_tenant_without_sign_in_gets_a_file_without_a_login_table(app: Applica
         .equals("cache_toml.status", "ready")
         .satisfies("cache_toml.value.text", |text: String| {
             text.contains("min_roster_version = 1\n") && !text.contains("[login]")
-        });
+        })
+        .equals("cache_toml.value.text_without_login", serde_json::json!(null));
 }
 
 #[laravel::test]
