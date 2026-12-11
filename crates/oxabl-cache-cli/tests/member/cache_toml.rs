@@ -72,6 +72,7 @@ async fn the_file_is_the_one_the_app_writes_and_the_client_accepts_it_as_its_pin
         app_file(&server, &tenant, &cache, &keys, 1, None),
         "a tenant without sign-in has no [login]"
     );
+    assert_eq!(before.stderr, "", "a file without [login] needs no note");
 
     let proof = admin.secret_file("proof", &env.proof(GUID, 0, json!({})));
     admin
@@ -101,6 +102,13 @@ async fn the_file_is_the_one_the_app_writes_and_the_client_accepts_it_as_its_pin
             Some((named["issuer"].as_str().expect("issuer"), GUID)),
         ),
         "[login] client_id is the one login-config names"
+    );
+    assert_eq!(
+        after.stderr,
+        "note: the [login] table needs oxabl-cache-client 0.4.0 or later; an older client, including an oxabl \
+release that embeds one, refuses the file and turns the remote cache off. While one still reads the file, \
+commit it without the table.\n",
+        "the note names the minimum client on stderr, outside the file"
     );
     let as_json = admin.cli(&["cache-toml"]).ok().json();
     assert_eq!(as_json["cache_toml"], after.stdout.as_str());
