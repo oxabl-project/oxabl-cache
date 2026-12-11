@@ -9,6 +9,15 @@ You need:
 - the server URL, the tenant id and a tenant administrator's token, from the
   [operator](operator.md). If someone else holds that token, they run step 2 for you.
 
+A tenant administrator whose tenant has a sign-in issuer needs no token and no repository for the `tenant …` commands. They sign in once from any directory with the server and the tenant (the app's caches page and its cache page show this command with both filled in), and the session lasts 12 hours:
+
+```sh
+oxabl-cache login --server https://cache.example.com --tenant t_2h8k4m6p9q1r3s5t7v0w2x4y6z
+oxabl-cache tenant issuer list --server https://cache.example.com --tenant t_2h8k4m6p9q1r3s5t7v0w2x4y6z
+```
+
+The server names the identity provider, and the command says so on stderr. Inside a repository, pass nothing: the repository's `.oxabl/cache.toml` names all of it.
+
 In the web app a tenant administrator does steps 1 to 3 from the browser: the caches page creates the cache, and its page makes the owner key, keeps it in an owner vault and publishes the first roster (hosted.md, "The first cache"). That owner approves join requests on the cache's page. The commands below that sign as an owner (`approve`, `member add`, `onboard ci`) need an identity file, which a browser owner does not have.
 
 ## Roles and scopes
@@ -137,7 +146,7 @@ People can join with no hand-off when your identity provider puts them in a grou
    oxabl-cache tenant access-policy add readers --claim groups=/oxabl-readers --scopes read --admin-token-file acme-admin.token
    ```
 
-   `sign-in set` signs the administrator in at the issuer with a device code, as proof that the tenant owns the registration. A shared issuer (Google, GitLab.com, the Entra ID consumer tenant) needs `--required-claim <claim>=<value>` on `issuer add`, such as `hd=example.com`. Without `--admin-token-file`, the commands use the credential every command uses, such as the session of `oxabl-cache login` as an administrator. A member is refused. `tenant issuer list`, `tenant access-policy list`, `tenant users` and `tenant grants` show the result.
+   `sign-in set` signs the administrator in at the issuer with a device code, as proof that the tenant owns the registration. A shared issuer (Google, GitLab.com, the Entra ID consumer tenant) needs `--required-claim <claim>=<value>` on `issuer add`, such as `hd=example.com`. Without `--admin-token-file`, the commands use the credential every command uses, such as the session of `oxabl-cache login` as an administrator. Outside the clone, add `--server` and `--tenant` to each command. A member is refused. `tenant issuer list`, `tenant access-policy list`, `tenant users` and `tenant grants` show the result.
 
 2. Print the `.oxabl/cache.toml` that pins the cache and the sign-in, and commit it:
 

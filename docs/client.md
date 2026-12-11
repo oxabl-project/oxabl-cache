@@ -829,7 +829,30 @@ with the client `--client-id` (also `OXABL_CACHE_OIDC_ISSUER`, `OXABL_CACHE_OIDC
 neither is secret). Without them it uses the `[login]` table of `.oxabl/cache.toml`, and the
 client id is the device flow's, in the order of "Flow client ids" (`--client-id`,
 `device_client_id`, `client_id`, the server's device client, `oxabl-cache:<tenant>`); with no
-issuer, it exits 2 and names the table. When `login-config` hands out a secret for that client,
+issuer, it exits 2 and names the table.
+
+**Without a repository.** A tenant administrator has no cache yet, so no `.oxabl/cache.toml`.
+`oxabl-cache login --server <url> --tenant t_…` (also `OXABL_CACHE_SERVER`) then signs in, from
+any directory, and stores the session for that tenant. Both flags are required without a
+repository: a missing one exits 2 and names it. With no `--issuer`, the issuer is the one the
+server's `GET /v1/auth/login-config?tenant=…` names, and `login` prints a note on stderr that says
+so; with no `--client-id`, the client id is the device client that answer names for that issuer,
+else `oxabl-cache:<tenant>`. This is the one place where the server names the issuer: a repository's
+committed file is the root of trust, and the server is not (docs/security.md, "Flow client ids and
+secrets"). Here the person named the server themselves, the client checks the ID token's audience
+before it sends the token to that server alone, and `--issuer` pins the issuer when they want it
+pinned. `logout --server … --tenant …` revokes that session. The `tenant …`, `webhook` and
+`cache-toml` commands take the same `--server` and `--tenant` and read the stored session
+("Administering the tenant"); `token` and the other cache commands still need a repository.
+
+**With a repository.** The file names the server and the tenant, and a session is stored per
+tenant, not per server. A `--server` or `--tenant` that differs from the file is therefore refused
+(exit 2, naming the flag and both values) and nothing is sent: a session for another server would
+sit where this repository's commands read it and be sent to the server the file names. A flag that
+repeats the file's value is accepted (a trailing slash on `--server` does not matter). To
+sign in elsewhere, run outside the repository. `--issuer` and `--client-id` override the file's
+`[login]` table as before; the repository's issuer never comes from the server, so a repository
+without a `[login]` table and without `--issuer` still exits 2. When `login-config` hands out a secret for that client,
 each token poll carries it; the device authorization request never does. It reads the issuer's discovery document, which must name that issuer, asks
 for a device code with `scope=openid profile email` (the scope `join` asks for, so the issuer gives
 `preferred_username` and `email`) and PKCE S256 (`code_challenge` on the device authorization, the
@@ -844,7 +867,8 @@ anything is sent to the cache server (as for every ID token), exchanges the toke
 `$XDG_STATE_HOME/oxabl-cache/session/<tenant>` with mode 0600, replacing it atomically. Endpoints
 must be `https` (or loopback `http`). `logout` revokes the session with `DELETE /v1/auth/session`
 and deletes the file; it exits 1 when the server could not confirm the revocation, and the file
-is deleted anyway.
+is deleted anyway. `logout` takes the same `--server` and `--tenant` as `login`, with the same
+rules.
 
 ### Verification and dictionaries
 

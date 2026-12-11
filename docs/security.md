@@ -343,7 +343,17 @@ cache design can detect that.
 - **Gitea Actions** uses a scoped API token held as a CI secret.
 - **Humans:** `oxabl-cache login` runs the OAuth device authorization grant
   (RFC 8628) against the tenant's IdP (or the hosted service's IdP) and exchanges the
-  ID token at the same endpoint for a 12-hour session.
+  ID token at the same endpoint for a 12-hour session. In a repository, the committed
+  `.oxabl/cache.toml` names the server, the tenant and the issuer, and a `--server` or
+  `--tenant` that differs from it is refused, because the session file is kept per tenant and
+  holds no server: a session for another server would be sent to the file's. With no
+  repository (a tenant administrator before the first cache), the person names `--server` and
+  `--tenant`, and the issuer comes from that server's `login-config` unless `--issuer` names it.
+  The server is then the only authority for the issuer and the client id, and `login` says so
+  on stderr. A hostile server can make the person approve a device code at an issuer and a
+  client of its choice, as any server the person names could with a link; what that gets it is
+  an ID token for an audience it picked, which only that server receives (the client checks the
+  audience before it sends anything). `--issuer` and `--client-id` pin both.
 - **Access policies** let the IdP decide who signs in: a person whose token carries a
   claim value (such as a group) is registered at first sign-in and gets `read`, or
   `write:personal`, on the policy's caches. A policy never grants `write:trusted` or an
