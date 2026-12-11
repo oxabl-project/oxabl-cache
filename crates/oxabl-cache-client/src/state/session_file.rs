@@ -48,6 +48,13 @@ impl StoredSession {
     }
 
     fn read(&self) -> io::Result<Option<Stored>> {
+        Ok(self
+            .read_recorded()?
+            .filter(|stored| stored.server == self.server && stored.tenant == self.tenant))
+    }
+
+    /// The file's content, whichever server and tenant it records.
+    fn read_recorded(&self) -> io::Result<Option<Stored>> {
         let Some(path) = &self.path else {
             return Ok(None);
         };
@@ -62,8 +69,9 @@ impl StoredSession {
         }
         let mut bytes = Vec::new();
         file.take(MAX_BYTES).read_to_end(&mut bytes)?;
-        let stored: Stored = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        Ok((stored.server == self.server && stored.tenant == self.tenant).then_some(stored))
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| invalid())
     }
 
     /// The token of an unexpired session for this server and tenant. A file readable by others,
@@ -84,7 +92,9 @@ impl StoredSession {
         Ok(self.read()?.map(|stored| SecretString::from(stored.token)))
     }
 
-    /// Replaces the stored session atomically, with mode 0600 in a directory of mode 0700.
+    /// Replaces the stored session atomically, with mode 0600 in a directory of mode 0700. A
+    /// file that records another server or tenant is a collision of file names, and is kept:
+    /// replacing it would drop that session without revoking it.
     pub fn save(&self, token: &SecretString, expires_at: u64) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Err(io::Error::new(
@@ -92,6 +102,14 @@ impl StoredSession {
                 "no state directory",
             ));
         };
+        if let Ok(Some(stored)) = self.read_recorded()
+            && (stored.server != self.server || stored.tenant != self.tenant)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "the session file records another server",
+            ));
+        }
         let dir = path.parent().ok_or_else(invalid)?;
         fs::DirBuilder::new()
             .recursive(true)

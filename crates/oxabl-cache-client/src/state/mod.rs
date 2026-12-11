@@ -69,7 +69,8 @@ impl StateDirs {
     }
 
     /// The login session of `tenant` at `server`. Sessions of one tenant at two servers sit in
-    /// two files.
+    /// two files, named after a hash of the server; the file also records the server, which
+    /// decides whose session it holds.
     pub fn session(&self, server: &Url, tenant: TenantId) -> StoredSession {
         let server = session_server(server);
         let tenant = tenant.to_text();
@@ -90,20 +91,9 @@ fn session_server(server: &Url) -> String {
     server.as_str().trim_end_matches('/').to_owned()
 }
 
-/// `<tenant>@<server>`, with every character of the server but letters, digits, `.` and `-`
-/// spelt `_`. Two servers that map to one name share a file; the server the file records
-/// still decides whose session it holds.
+/// `<tenant>@<hex of the first 16 bytes of blake3(server)>`: one file per server, whatever
+/// characters its URL holds or however long it is.
 fn session_file_name(tenant: &str, server: &str) -> String {
-    let spelt: String = server
-        .chars()
-        .take(200)
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!("{tenant}@{spelt}")
+    let hex = blake3::hash(server.as_bytes()).to_hex();
+    format!("{tenant}@{}", &hex[..32])
 }

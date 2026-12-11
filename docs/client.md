@@ -538,13 +538,13 @@ is the same as no passphrase there.
 Unlocking (scrypt) runs on a blocking thread.
 
 The stored login session of a tenant at a server is
-`$XDG_STATE_HOME/oxabl-cache/session/<tenant id>@<server>`, where every character of the server
-URL but letters, digits, `.` and `-` is `_` (default state directory `~/.local/state`). It is a
+`$XDG_STATE_HOME/oxabl-cache/session/<tenant id>@<hash>`, where `<hash>` is the hex of the first
+16 bytes of the BLAKE3 hash of the server URL (default state directory `~/.local/state`). It is a
 JSON file `{"server": "https://…", "tenant": "t_…", "token": "oxs_…", "expires_at": <unix
 seconds>}`, a regular file of at most 16 KiB, and must have mode 0600: any group or other
 permission bit is an error, not ignored. `oxabl-cache login` writes it. The client reads it only
 for the server and the tenant it records, so its token never goes to another server (see
-"Login").
+"Login"), and `login` refuses to replace a file that records another server or tenant.
 
 Before sending any ID token, the client decodes its payload and refuses to send it
 (`OpenError`) unless it was issued to `oxabl-cache:<tenant>` or a client id of `[login]`: `aud` is
@@ -841,7 +841,7 @@ issuer, it exits 2 and names the table.
 
 **With a repository.** The file names the server and the tenant, and `login` and `logout` act on the session the repository's commands use. A `--server` or `--tenant` that differs from the file is refused (exit 2, naming the flag and both values) and nothing is sent; a flag that repeats the file's value is accepted (a trailing slash on `--server` does not matter, and `--server` wins over `OXABL_CACHE_SERVER`). `OXABL_CACHE_SERVER` replaces the file's server for every repository command, so `login` and `logout` follow it too and print a note that names the variable and both servers; a session opened that way belongs to the variable's server and is read only while the variable names it. To sign in elsewhere, run outside the repository. `--issuer` and `--client-id` override the file's `[login]` table as before; the repository's issuer never comes from the server, so a repository without a `[login]` table and without `--issuer` still exits 2.
 
-**Sessions are per server and tenant.** A stored session records the server (the URL as the `--server` check compares it: lower-case host, no default port, no trailing slash) and the tenant it was opened for, and the client sends its token only to that server: a session of another server is no session, so the command asks for a login instead of sending a bearer. Sessions of one tenant at two servers sit side by side. A session file written by a client older than this rule records no server and is ignored; log in again (and `logout` with that older client first if you want the old session revoked rather than left to expire).
+**Sessions are per server and tenant.** A stored session records the server (the URL as the `--server` check compares it: lower-case host, no default port, no trailing slash) and the tenant it was opened for, and the client sends its token only to that server: a session of another server is no session, so the command asks for a login instead of sending a bearer. Sessions of one tenant at two servers sit side by side, in two files named after a hash of the server; a login never replaces another server's session. A session file written by a client older than this rule records no server and is ignored; log in again (and `logout` with that older client first if you want the old session revoked rather than left to expire).
 
 When `login-config` hands out a secret for the device client,
 each token poll carries it; the device authorization request never does. It reads the issuer's discovery document, which must name that issuer, asks
@@ -855,7 +855,7 @@ generates client ids, such as Entra ID, puts the client id; one that lists sever
 such as Zitadel, must name the client in `azp`). The client refuses any other audience before
 anything is sent to the cache server (as for every ID token), exchanges the token at
 `/v1/auth/oidc` and writes `{"server", "tenant", "token", "expires_at"}` to
-`$XDG_STATE_HOME/oxabl-cache/session/<tenant>@<server>` with mode 0600, replacing it atomically. Endpoints
+`$XDG_STATE_HOME/oxabl-cache/session/<tenant>@<hash>` with mode 0600, replacing it atomically. Endpoints
 must be `https` (or loopback `http`). `logout` revokes the session with `DELETE /v1/auth/session`
 and deletes the file; it exits 1 when the server could not confirm the revocation, and the file
 is deleted anyway. `logout` takes the same `--server` and `--tenant` as `login`, with the same

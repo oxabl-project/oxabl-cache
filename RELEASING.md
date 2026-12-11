@@ -26,6 +26,8 @@ A package that was never released sets `initial-version` (the desktop app: `0.1.
 
 The three crates version independently, starting at `0.1.0`. [release-please](https://github.com/googleapis/release-please) reads conventional commits on `main` and keeps a release PR open with the version bumps and changelogs (`feat` bumps the minor, `fix` the patch, while the major is 0). Dependents of a bumped crate are bumped with it. Path dependencies between the published crates carry `version` as well as `path`; release-please keeps both in step.
 
+A change that a published dependent needs (a new feature or API) must be a `feat` or `fix` commit, not `refactor` or `chore`: release-please bumps only for those, and the publish job would otherwise package the dependent against the old version on crates.io. `scripts/check-publishable.sh` packages each crate against crates.io on the release PR (CI job `publishable`) and fails on a missing bump.
+
 Merging the release PR tags `<crate>-v<version>` and starts the build and publish jobs of `.github/workflows/release.yml`:
 
 1. build and test the workspace with `--locked --release`;
@@ -61,6 +63,9 @@ A release publishes no crate and no tarball. The tag starts `.github/workflows/i
 cargo package -p oxabl-cache-format -p oxabl-cache-crypto -p oxabl-cache-client --locked
 cargo publish --dry-run -p oxabl-cache-format -p oxabl-cache-crypto -p oxabl-cache-client --locked
 cargo package -p oxabl-cache-client --list
+scripts/check-publishable.sh
 ```
+
+The first two resolve the three crates from this tree; the script resolves each crate's dependencies from crates.io, as the publish job does for every version crates.io already has.
 
 A package holds `src/`, the manifest and a README only; tests and examples are excluded.

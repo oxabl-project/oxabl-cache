@@ -350,7 +350,7 @@ async fn with_no_repository_a_session_goes_only_to_the_server_it_was_opened_at()
         .json();
     assert_eq!(
         out["removed"], false,
-        "a server whose file name matches is still another server"
+        "a server whose address differs only in punctuation is another server"
     );
     assert!(stored.exists());
 
@@ -389,6 +389,79 @@ async fn with_no_repository_a_session_goes_only_to_the_server_it_was_opened_at()
         "OXABL_CACHE_SERVER names the server of a logout with no repository"
     );
     assert!(!stored.exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_servers_whose_addresses_differ_only_in_punctuation_keep_a_session_each() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let (dana, login) = env.administrator_signing_in_without_a_repository().await;
+    login.ok();
+    let server = env.world.url();
+    let tenant = env.world.tenant.clone();
+    let (host, port) = server
+        .trim_start_matches("http://")
+        .rsplit_once(':')
+        .expect("a port");
+    let lookalike_url = format!("http://{host}/{port}");
+    let token = "lookalike-session-token-fake";
+    let lookalike = Recorder::opening_sessions(&format!("{host}:80"), &lookalike_url, token);
+    let at_lookalike = |dana: &Person| {
+        dana.cli(&[
+            "login",
+            "--server",
+            &lookalike_url,
+            "--tenant",
+            &tenant,
+            "--issuer",
+            &env.issuer,
+            "--client-id",
+            SIGN_IN_CLIENT,
+            "--ca-file",
+            &env.ca_file,
+        ])
+    };
+
+    let out = at_lookalike(&dana).ok().json();
+    assert_eq!(out["logged_in"], true, "{out}");
+    assert!(
+        lookalike
+            .heads()
+            .iter()
+            .any(|head| head.contains("/v1/auth/oidc")),
+        "the lookalike opened the session: {:?}",
+        lookalike.heads()
+    );
+    let first = session::file(&dana.state, &server, &tenant).expect("the first server's session");
+    let second =
+        session::file(&dana.state, &lookalike_url, &tenant).expect("the lookalike's session");
+    assert_ne!(first, second, "two servers, two session files");
+    let listed = dana
+        .cli(&[
+            "tenant", "issuer", "list", "--server", &server, "--tenant", &tenant,
+        ])
+        .ok()
+        .json();
+    assert_eq!(
+        listed["issuers"][0]["issuer"], env.issuer,
+        "the first server's session survives the lookalike's login: {listed}"
+    );
+
+    // A file of the lookalike's name that records another server is a name collision: the
+    // login refuses to replace it.
+    let recorded = std::fs::read_to_string(&second).expect("session file");
+    let collided = recorded.replace(&lookalike_url, "http://elsewhere.example.test");
+    assert_ne!(collided, recorded);
+    std::fs::write(&second, &collided).expect("session file");
+    let refused = at_lookalike(&dana).exits(1);
+    assert_eq!(
+        std::fs::read_to_string(&second).expect("session file"),
+        collided,
+        "the other server's session is kept: {}",
+        refused.stderr
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
