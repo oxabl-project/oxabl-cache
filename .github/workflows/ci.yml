@@ -86,6 +86,28 @@ jobs:
       - name: release-please can read the workspace
         run: nix develop --command scripts/check-release-graph.sh
 
+  # Only on the release PR: until it bumps a dependency, `main` may need an
+  # unpublished change in it, so a missing bump shows only here.
+  publishable:
+    name: Crates package against crates.io
+    if: ${{ startsWith(github.head_ref, 'release-please--') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.rustup/toolchains
+          key: publishable-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'flake.lock') }}
+          restore-keys: publishable-${{ runner.os }}-
+      - name: Install the pinned toolchain
+        run: nix develop --command rustup toolchain install
+      - name: Each published crate packages against crates.io
+        run: nix develop --command scripts/check-publishable.sh
+
   fuzz-smoke:
     name: Fuzz smoke
     runs-on: ubuntu-latest
