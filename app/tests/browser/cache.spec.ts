@@ -203,6 +203,18 @@ test('a tenant admin without a grant opens a cache and gives it its own limit or
     await expect(fact(panel(page, 'Quota and usage'), 'Hard quota')).toHaveText("2.5 GiB, this cache's own limit");
     await expect(panel(page, 'Quota and usage').getByRole('status')).toContainText('its own hard quota now');
 
+    await world.setTenantQuota(2 ** 30);
+    try {
+        await page.reload();
+        await expect(fact(panel(page, 'Quota and usage'), 'Hard quota')).toHaveText(
+            "1.0 GiB, the tenant's, which is below this cache's own limit of 2.5 GiB",
+        );
+    } finally {
+        await world.setTenantQuota(null);
+    }
+    await page.reload();
+    await expect(fact(panel(page, 'Quota and usage'), 'Hard quota')).toHaveText("2.5 GiB, this cache's own limit");
+
     await panel(page, 'Quota and usage').getByRole('button', { name: "Follow the tenant's quota" }).click();
     await expect(fact(panel(page, 'Quota and usage'), 'Hard quota')).toHaveText(
         "20.0 GiB, the tenant's: it follows the tenant's quota",

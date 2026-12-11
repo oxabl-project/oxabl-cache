@@ -192,3 +192,67 @@ async fn a_size_that_is_not_gib_with_three_decimals_is_refused_before_any_call(a
         );
     }
 }
+
+/// Both quota writes of the page, as `(method, path)`.
+fn quota_writes() -> [(&'static str, String); 2] {
+    let path = format!("{}/quota", address());
+    [("PUT", path.clone()), ("DELETE", path)]
+}
+
+#[laravel::test]
+async fn a_quota_change_from_another_site_is_refused_and_no_call_is_made(app: Application) {
+    let http = serve(&[]);
+
+    for (method, path) in quota_writes() {
+        let request = match method {
+            "PUT" => app.put(&path),
+            _ => app.delete(&path),
+        };
+        request
+            .header("sec-fetch-site", "cross-site")
+            .with_session(member_session(TOKEN))
+            .json(json!({"gib": "10"}))
+            .await
+            .assert_status(419);
+    }
+    http.assert_nothing_sent();
+}
+
+#[laravel::test]
+async fn a_guest_gets_401_for_a_quota_change_and_no_call_is_made(app: Application) {
+    let http = serve(&[]);
+
+    for (method, path) in quota_writes() {
+        let request = match method {
+            "PUT" => app.put(&path),
+            _ => app.delete(&path),
+        };
+        request
+            .header("accept", "application/json")
+            .json(json!({"gib": "10"}))
+            .await
+            .assert_status(401);
+    }
+    http.assert_nothing_sent();
+}
+
+#[laravel::test]
+async fn a_cache_the_server_does_not_know_is_the_apps_404(app: Application) {
+    let mut missing = Recorded::load("cache.404");
+    missing.method = "PUT".to_owned();
+    missing.path = quota_path();
+
+    for (method, path) in quota_writes() {
+        let http = serve(std::slice::from_ref(&missing));
+        let request = match method {
+            "PUT" => app.put(&path),
+            _ => app.delete(&path),
+        };
+        request
+            .with_session(member_session(TOKEN))
+            .json(json!({"gib": "10"}))
+            .await
+            .assert_not_found();
+        http.assert_sent(|request| request.url().ends_with(&quota_path()));
+    }
+}

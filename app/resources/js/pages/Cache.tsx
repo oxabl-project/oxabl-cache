@@ -131,11 +131,20 @@ function QuotaFacts({ cache }: { cache: Overview }) {
                 rows={[
                     [
                         'Hard quota',
-                        <span key="hard" data-quota-source={quota.own_hard_bytes === null ? 'tenant' : 'own'}>
+                        <span
+                            key="hard"
+                            data-quota-source={
+                                quota.own_hard_bytes === null || quota.own_hard_bytes > quota.hard_bytes
+                                    ? 'tenant'
+                                    : 'own'
+                            }
+                        >
                             {formatBytes(quota.hard_bytes)},{' '}
                             {quota.own_hard_bytes === null
                                 ? "the tenant's: it follows the tenant's quota"
-                                : "this cache's own limit"}
+                                : quota.own_hard_bytes > quota.hard_bytes
+                                  ? `the tenant's, which is below this cache's own limit of ${formatBytes(quota.own_hard_bytes)}`
+                                  : "this cache's own limit"}
                         </span>,
                     ],
                     ['Live', formatBytes(quota.live_bytes)],
@@ -179,9 +188,10 @@ function OwnQuotaForm({ cache }: { cache: Overview }) {
             </h3>
             <p>
                 A cache without a limit of its own follows the tenant&apos;s hard quota: a plan change or an
-                operator&apos;s edit applies to it at once. Give it a limit of its own to keep it smaller than the
-                tenant&apos;s; the limit can never be above the tenant&apos;s, which also bounds all the tenant&apos;s
-                caches together.
+                operator&apos;s edit applies to it at once. Give it a limit of its own, at most the tenant&apos;s, to
+                keep it smaller. When the tenant&apos;s quota is later lowered below that limit, the tenant&apos;s is in
+                force until it rises above it again. The tenant&apos;s quota also bounds all the tenant&apos;s caches
+                together.
             </p>
             {notice?.kind === 'error' ? (
                 <p className="notice error" role="alert">
