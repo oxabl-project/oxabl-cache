@@ -288,15 +288,19 @@ impl EntriesTx for SqliteTx<'_> {
         cache: &CacheId,
         namespace: &NamespaceKey,
         lookup_id: &LookupId,
+        segment: &SegmentId,
     ) -> Result<bool> {
         let key = [
             cache.as_bytes().as_slice(),
             namespace.as_slice(),
             lookup_id.as_bytes().as_slice(),
+            segment.as_bytes().as_slice(),
         ];
         self.conn
             .prepare_cached(
-                "DELETE FROM entry_access WHERE cache_id = ?1 AND ns = ?2 AND lookup_id = ?3",
+                "DELETE FROM entry_access WHERE cache_id = ?1 AND ns = ?2 AND lookup_id = ?3
+                 AND EXISTS (SELECT 1 FROM entries WHERE cache_id = ?1 AND ns = ?2
+                             AND lookup_id = ?3 AND segment_id = ?4)",
             )
             .db()?
             .execute(key)
@@ -304,7 +308,8 @@ impl EntriesTx for SqliteTx<'_> {
         let deleted = self
             .conn
             .prepare_cached(
-                "DELETE FROM entries WHERE cache_id = ?1 AND ns = ?2 AND lookup_id = ?3",
+                "DELETE FROM entries WHERE cache_id = ?1 AND ns = ?2 AND lookup_id = ?3
+                 AND segment_id = ?4",
             )
             .db()?
             .execute(key)

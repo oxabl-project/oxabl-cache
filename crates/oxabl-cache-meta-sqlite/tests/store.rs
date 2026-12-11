@@ -2,11 +2,14 @@
 
 use oxabl_cache_core::Error;
 use oxabl_cache_core::domain::cache::Cache;
+use oxabl_cache_core::domain::entry::Entry;
 use oxabl_cache_core::domain::oidc::{ClaimCondition, ClientSecret, FlowClient, FlowState, SignIn};
 use oxabl_cache_core::domain::pack::{Pack, PackState};
 use oxabl_cache_core::domain::segment::{Segment, SegmentKind};
 use oxabl_cache_core::domain::tenant::{Tenant, TenantStatus};
-use oxabl_cache_core::ids::{CacheId, ClientRef, NodeId, PackId, PrincipalId, SegmentId, TenantId};
+use oxabl_cache_core::ids::{
+    CacheId, ClientRef, LookupId, NodeId, PackId, PrincipalId, SegmentId, TenantId,
+};
 use oxabl_cache_core::ports::MetadataStore;
 use oxabl_cache_meta_sqlite::SqliteStore;
 use std::path::{Path, PathBuf};
@@ -713,5 +716,79 @@ async fn an_upgrade_lets_a_cache_with_a_default_quota_follow_its_tenant_and_keep
         (cleared, stored_hard_bytes(id)),
         ((true, None, false), 4_242),
         "a cache's own quota is set and cleared, with the limit in force, only within its tenant"
+    );
+}
+
+#[tokio::test]
+async fn deleting_an_entry_by_a_stale_segment_removes_nothing() {
+    let owner = tenant();
+    let owned = cache(owner.id);
+    let row = pack(owned.id);
+    let segment = |id: SegmentId| Segment {
+        cache: owned.id,
+        id,
+        pack: row.id,
+        offset: 24,
+        length: 10,
+        kind: SegmentKind::Artifact,
+        created_at: 1,
+        dead_since: None,
+    };
+    let (old, current) = (SegmentId::random(), SegmentId::random());
+    let (namespace, lookup_id) = ([7u8; 16], LookupId::random());
+    let entry = Entry {
+        cache: owned.id,
+        namespace,
+        lookup_id,
+        segment_id: current,
+        dict_id: None,
+        epoch: 0,
+        record: vec![1, 2, 3],
+        created_at: 1,
+    };
+    let (owner_row, owned_row, pack_row) = (owner.clone(), owned.clone(), row.clone());
+    let (old_row, current_row) = (segment(old), segment(current));
+    let dir = Scratch::new();
+    let store = SqliteStore::open(&dir.db()).expect("open");
+    store
+        .transact(move |tx| {
+            tx.insert_tenant(&owner_row)?;
+            tx.insert_cache(&owned_row, 1_000)?;
+            tx.insert_pack(&pack_row)?;
+            tx.insert_segment(&old_row)?;
+            tx.insert_segment(&current_row)?;
+            tx.insert_entry(&entry, 1)
+        })
+        .await
+        .expect("setup");
+    let cache_id = owned.id;
+    let delete = |segment: SegmentId| {
+        store.transact(move |tx| tx.delete_entry(&cache_id, &namespace, &lookup_id, &segment))
+    };
+    let exists = || {
+        store.read(move |tx| {
+            Ok(tx
+                .entries_naming_segment(&cache_id, &current)?
+                .iter()
+                .any(|found| found.lookup_id == lookup_id))
+        })
+    };
+
+    assert_eq!(
+        delete(old).await,
+        Ok(false),
+        "an entry created again under another segment is not the one that was read"
+    );
+    assert_eq!(exists().await, Ok(true), "the stale delete changed nothing");
+    assert_eq!(
+        delete(current).await,
+        Ok(true),
+        "the current segment deletes it"
+    );
+    assert_eq!(exists().await, Ok(false));
+    assert_eq!(
+        delete(current).await,
+        Ok(false),
+        "a second delete finds nothing"
     );
 }

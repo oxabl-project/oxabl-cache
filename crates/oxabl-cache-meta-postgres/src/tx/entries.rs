@@ -307,21 +307,27 @@ impl EntriesTx for PgTx<'_> {
         cache: &CacheId,
         namespace: &NamespaceKey,
         lookup_id: &LookupId,
+        segment: &SegmentId,
     ) -> Result<bool> {
         self.execute(
-            "DELETE FROM entry_access WHERE cache_id = $1 AND ns = $2 AND lookup_id = $3",
+            "DELETE FROM entry_access WHERE cache_id = $1 AND ns = $2 AND lookup_id = $3
+             AND EXISTS (SELECT 1 FROM entries WHERE cache_id = $1 AND ns = $2
+                         AND lookup_id = $3 AND segment_id = $4)",
             args![
                 cache.as_bytes().as_slice(),
                 namespace.as_slice(),
-                lookup_id.as_bytes().as_slice()
+                lookup_id.as_bytes().as_slice(),
+                segment.as_bytes().as_slice()
             ],
         )?;
         let deleted = self.execute(
-            "DELETE FROM entries WHERE cache_id = $1 AND ns = $2 AND lookup_id = $3",
+            "DELETE FROM entries WHERE cache_id = $1 AND ns = $2 AND lookup_id = $3
+             AND segment_id = $4",
             args![
                 cache.as_bytes().as_slice(),
                 namespace.as_slice(),
-                lookup_id.as_bytes().as_slice()
+                lookup_id.as_bytes().as_slice(),
+                segment.as_bytes().as_slice()
             ],
         )?;
         Ok(deleted == 1)

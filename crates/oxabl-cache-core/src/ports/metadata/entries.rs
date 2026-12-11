@@ -85,11 +85,14 @@ pub trait EntriesTx {
     -> Result<Vec<EntryRef>>;
     /// Whether any entry names the segment as its dictionary.
     fn dictionary_in_use(&self, cache: &CacheId, segment: &SegmentId) -> Result<bool>;
-    /// Deletes an entry and its access row; `false` if it does not exist.
+    /// Deletes an entry and its access row only while the entry still names `segment`;
+    /// `false`, changing nothing, if it does not exist or names another segment (it was
+    /// deleted and created again since the caller read it).
     fn delete_entry(
         &mut self,
         cache: &CacheId,
         namespace: &NamespaceKey,
         lookup_id: &LookupId,
+        segment: &SegmentId,
     ) -> Result<bool>;
 }

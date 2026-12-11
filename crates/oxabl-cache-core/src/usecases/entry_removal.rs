@@ -29,7 +29,7 @@ pub(crate) fn remove_entries(
     let mut removal = Removal::default();
     let mut dictionaries: BTreeSet<SegmentId> = BTreeSet::new();
     for entry in entries {
-        if !tx.delete_entry(cache, &entry.namespace, &entry.lookup_id)? {
+        if !tx.delete_entry(cache, &entry.namespace, &entry.lookup_id, &entry.segment_id)? {
             continue;
         }
         removal.entries += 1;

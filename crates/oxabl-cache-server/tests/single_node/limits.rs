@@ -471,12 +471,10 @@ impl Crowded {
                 .as_secs(),
         )
         .expect("seconds");
-        // The tie test stays within one access day; the clock stays near real time for S3.
+        // The tie test stays within one access day: near midnight the clock starts a
+        // minute in the past, which keeps it in the same day and valid for S3 URLs.
         let start = match start % DAY > DAY - 60 {
-            true => {
-                std::thread::sleep(std::time::Duration::from_secs(61));
-                start + 61
-            }
+            true => start - 60,
             false => start,
         };
         set_clock(&clock, start);
