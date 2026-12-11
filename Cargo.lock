@@ -2691,6 +2691,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
+ "oxabl-cache-client",
  "oxabl-cache-crypto",
  "oxabl-cache-format",
  "p256",

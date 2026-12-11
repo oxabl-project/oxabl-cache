@@ -17,6 +17,19 @@ export interface SignInPair {
     readonly clientId: string;
 }
 
+/** The pins of a repository's `.oxabl/cache.toml`, as the client reads the file. */
+export interface RepoPins {
+    readonly tenant: string;
+    readonly cache: string;
+    /** `[login] issuer`, as a vault pins it; `null` when the file has no `[login]` table. */
+    readonly issuer: string | null;
+    /**
+     * The client id join tokens carry: `loopback_client_id`, else `client_id`; `null` when the file
+     * names neither, which is the tenant's default audience.
+     */
+    readonly clientId: string | null;
+}
+
 /**
  * `base` is where the cache's owner routes are: empty in a self-hosted install, `/orgs/{id}` in an
  * organization of the hosted service.
@@ -44,6 +57,8 @@ export type WorkerRequest =
     | { readonly kind: 'repin'; readonly pair: SignInPair; readonly csrf: string }
     /** A public key for a new cache, whose private half the worker drops at once. */
     | { readonly kind: 'placeholder'; readonly tenant: string }
+    /** Reads a `.oxabl/cache.toml` with the client's parser. */
+    | { readonly kind: 'readCacheToml'; readonly text: string }
     | { readonly kind: 'lock' };
 
 export interface RequestMessage {
@@ -103,6 +118,7 @@ export type WorkerReply =
     | { readonly kind: 'approved'; readonly report: PassReport }
     /** The placeholder key, as 64 lowercase hex characters. */
     | { readonly kind: 'placeholder'; readonly key: string }
+    | { readonly kind: 'pins'; readonly pins: RepoPins }
     | { readonly kind: 'locked' }
     | { readonly kind: 'failed'; readonly message: string };
 
@@ -207,6 +223,10 @@ function requestOf(source: Source): WorkerRequest | null {
             const tenant = text(source, 'tenant');
             return tenant === null ? null : { kind: 'placeholder', tenant };
         }
+        case 'readCacheToml': {
+            const toml = text(source, 'text');
+            return toml === null ? null : { kind: 'readCacheToml', text: toml };
+        }
         default:
             return null;
     }
@@ -241,6 +261,8 @@ export function requestBytes(request: WorkerRequest): number {
             return pairBytes(request.pair);
         case 'placeholder':
             return request.tenant.length;
+        case 'readCacheToml':
+            return request.text.length;
         case 'lock':
             return 0;
     }
@@ -277,6 +299,25 @@ function factsOf(value: unknown): VaultFacts | null {
         return null;
     }
     return { tenant, cache, signingKey, issuer, clientId, highWater, version };
+}
+
+export function pinsOf(value: unknown): RepoPins | null {
+    const source = recordOf(value);
+    if (source === null) {
+        return null;
+    }
+    const [tenant, cache] = ['tenant', 'cache'].map((name) => text(source, name));
+    const issuer = source['issuer'] === null ? null : text(source, 'issuer');
+    const clientId = source['clientId'] === null ? null : text(source, 'clientId');
+    if (
+        tenant == null ||
+        cache == null ||
+        (issuer === null && source['issuer'] !== null) ||
+        (clientId === null && source['clientId'] !== null)
+    ) {
+        return null;
+    }
+    return { tenant, cache, issuer, clientId };
 }
 
 function reviewedOf(value: unknown): ReviewedRequest | null {
@@ -369,6 +410,10 @@ function replyOf(source: Source): WorkerReply | null {
         case 'placeholder': {
             const key = text(source, 'key');
             return key === null || !/^[0-9a-f]{64}$/u.test(key) ? null : { kind: 'placeholder', key };
+        }
+        case 'pins': {
+            const pins = pinsOf(source['pins']);
+            return pins === null ? null : { kind: 'pins', pins };
         }
         default:
             return null;

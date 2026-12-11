@@ -2,19 +2,27 @@ import { Button } from '@ui-sdk/react/button';
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { Textarea } from '@ui-sdk/react/textarea';
-import { type ChangeEvent, useState } from 'react';
-import { readCacheToml } from '../owner/cache-toml';
+import { type ChangeEvent, useEffect, useState } from 'react';
 import { CACHE_TOML_BYTES_MAX } from '../owner/limits';
-import type { SignInPair, VaultFacts } from '../owner/messages';
+import type { RepoPins, SignInPair, VaultFacts } from '../owner/messages';
+import type { Result } from '../sign-in/result';
 
 interface Props {
     facts: VaultFacts;
     /** The tenant's current pair, for the warning only: the form never shows it. */
     tenantPair: SignInPair;
     repin: (pair: SignInPair) => Promise<string | null>;
+    /** Reads a `cache.toml` with the client's own parser, in the owner worker. */
+    readCacheToml: (text: string) => Promise<Result<RepoPins, string>>;
 }
 
 type Candidate = { pair: SignInPair } | { problem: string } | null;
+
+/** What the worker said of the text it was given; the form uses it only while the text is unchanged. */
+interface Read {
+    readonly text: string;
+    readonly result: Result<RepoPins, string>;
+}
 
 function withoutSlash(address: string): string {
     return address.endsWith('/') ? address.slice(0, -1) : address;
@@ -22,18 +30,24 @@ function withoutSlash(address: string): string {
 
 /**
  * The pair to pin: from a pasted or dropped `cache.toml` when there is one (its loopback client id,
- * else its client id), else the typed client id.
+ * else its client id), else the typed client id. `null` while the file is being read.
  */
-function candidateOf(facts: VaultFacts, clientId: string, toml: string): Candidate {
+function candidateOf(facts: VaultFacts, clientId: string, toml: string, read: Read | null): Candidate {
     if (toml.trim() !== '') {
-        const read = readCacheToml(toml);
-        if (!read.ok) {
-            return { problem: read.problem };
+        if (read?.text !== toml) {
+            return null;
         }
-        if (read.pins.tenant !== facts.tenant || read.pins.cache !== facts.cache) {
+        if (!read.result.ok) {
+            return { problem: read.result.error };
+        }
+        const pins = read.result.value;
+        if (pins.tenant !== facts.tenant || pins.cache !== facts.cache) {
             return { problem: 'This cache.toml names another tenant or cache than the vault.' };
         }
-        return { pair: { issuer: read.pins.issuer, clientId: read.pins.clientId ?? `oxabl-cache:${facts.tenant}` } };
+        if (pins.issuer === null) {
+            return { problem: 'The file has no [login] issuer, so it pins no sign-in.' };
+        }
+        return { pair: { issuer: pins.issuer, clientId: pins.clientId ?? `oxabl-cache:${facts.tenant}` } };
     }
     const typed = clientId.trim();
     if (typed === '') {
@@ -49,12 +63,28 @@ function candidateOf(facts: VaultFacts, clientId: string, toml: string): Candida
  * Pins another client id, from the owner's own source: a client id typed from the identity
  * provider's console, or the repository's `cache.toml`. The server's new client id is never offered.
  */
-export default function RepinForm({ facts, tenantPair, repin }: Props) {
+export default function RepinForm({ facts, tenantPair, repin, readCacheToml }: Props) {
     const [clientId, setClientId] = useState('');
     const [toml, setToml] = useState('');
+    const [read, setRead] = useState<Read | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
-    const candidate = candidateOf(facts, clientId, toml);
+    const candidate = candidateOf(facts, clientId, toml, read);
+
+    useEffect(() => {
+        if (toml.trim() === '') {
+            return;
+        }
+        let current = true;
+        void readCacheToml(toml).then((result) => {
+            if (current) {
+                setRead({ text: toml, result });
+            }
+        });
+        return () => {
+            current = false;
+        };
+    }, [toml, readCacheToml]);
     const pair = candidate !== null && 'pair' in candidate ? candidate.pair : null;
     const stillDiffers =
         pair !== null &&
