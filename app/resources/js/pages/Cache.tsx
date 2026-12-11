@@ -87,6 +87,8 @@ export default function Cache({ overview, cache_toml, vault, join_requests, sign
                             <FirstCacheGuide
                                 stage={overview.value.roster_version === 0 ? 'no-owner' : 'owned'}
                                 settings={`${base}/settings/sign-in`}
+                                server={overview.value.server}
+                                tenant={overview.value.tenant}
                             />
                         </Panel>
                     )}

@@ -56,6 +56,10 @@ test('a tenant admin creates a cache in the browser and its first owner key is i
     };
     expect(placeholder.owner_keys, 'the cache was created with one placeholder key').toHaveLength(1);
     await expect(panel(page, 'Next steps').getByText(INSTALL)).toBeVisible();
+    await expect(
+        panel(page, 'Next steps').getByText(`oxabl-cache login --server ${world.server} --tenant ${world.tenant}`),
+        'the guide names the server and the tenant, so no cache.toml is needed to sign in',
+    ).toBeVisible();
 
     const signingKey = await makeFirstOwner(page);
 
@@ -294,6 +298,7 @@ test('after the identity provider wizard, the owner finds the sign-in settings a
     const guide = page.getByRole('region', { name: 'Your first cache' });
     await expect(guide.getByTestId('first-cache-guide').locator('li')).toHaveCount(7);
     await expect(guide.getByText(INSTALL)).toBeVisible();
+    await expect(guide.getByText(/^oxabl-cache login --server https?:\/\/\S+ --tenant t_[0-9a-z]{26}$/u)).toBeVisible();
     await expect(guide.getByRole('link', { name: 'sign-in settings' })).toHaveAttribute(
         'href',
         `/orgs/${id}/settings/sign-in`,

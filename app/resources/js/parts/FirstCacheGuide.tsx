@@ -23,11 +23,27 @@ function Command({ text }: { text: string }) {
     );
 }
 
+/** The command that signs a tenant admin in with no repository: the server and the tenant name it. */
+export function loginCommand(server: string | null, tenant: string | null): string {
+    return `oxabl-cache login --server ${server ?? '<server url>'} --tenant ${tenant ?? '<tenant id>'}`;
+}
+
 /**
  * What a tenant admin does from a new cache to people and CI using it, in order. `settings` is the
- * sign-in settings page, a full page load: its policy names the tenant's issuers.
+ * sign-in settings page, a full page load: its policy names the tenant's issuers. `server` and
+ * `tenant` fill in the commands that name them, where the page knows them.
  */
-export default function FirstCacheGuide({ stage, settings }: { stage: GuideStage; settings: string }) {
+export default function FirstCacheGuide({
+    stage,
+    settings,
+    server,
+    tenant,
+}: {
+    stage: GuideStage;
+    settings: string;
+    server: string | null;
+    tenant: string | null;
+}) {
     return (
         <ol className="flex max-w-3xl list-decimal flex-col gap-4 pl-6" data-testid="first-cache-guide">
             <li data-step="owner">
@@ -51,6 +67,12 @@ export default function FirstCacheGuide({ stage, settings }: { stage: GuideStage
                     later.
                 </p>
                 <Command text={INSTALL_COMMAND} />
+                <p>
+                    To work on the tenant from a terminal before a repository pins this cache (its caches, issuers and
+                    access policies), sign in as a tenant admin. It needs no <code>.oxabl/cache.toml</code>: the server
+                    and the tenant name the sign-in, and the server names the identity provider.
+                </p>
+                <Command text={loginCommand(server, tenant)} />
             </li>
             <li data-step="join">
                 <p>

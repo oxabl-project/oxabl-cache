@@ -27,6 +27,7 @@ type Panel<T> = { status: 'ready'; value: T } | { status: 'failed'; message: str
 
 interface CacheList {
     tenant: string;
+    server: string | null;
     tenant_admin: boolean;
     caches: Cache[];
 }
@@ -70,7 +71,12 @@ export default function Caches({ list, admin, pending }: Props) {
                     )}
                     {list.value.tenant_admin && list.value.caches.length === 0 && (
                         <Section id="first-cache" title="Your first cache">
-                            <FirstCacheGuide stage="no-cache" settings={`${base}/settings/sign-in`} />
+                            <FirstCacheGuide
+                                stage="no-cache"
+                                settings={`${base}/settings/sign-in`}
+                                server={list.value.server}
+                                tenant={list.value.tenant}
+                            />
                         </Section>
                     )}
                 </>

@@ -10,6 +10,7 @@ use laravel::validation::{ValidRequest, invalid};
 use serde::Serialize;
 
 use crate::cache::{AdminCache, CacheClient, CacheId, CacheSummary, Error, Me, OwnerKey};
+use crate::config::mode::AppMode;
 use crate::http::handlers::owner_scope::{
     Answer, Created, OWNER_SCOPES, Taking, remember_placeholder, take_owner_scope,
 };
@@ -41,6 +42,9 @@ impl<T> Panel<T> {
 #[derive(Serialize)]
 pub struct CacheList {
     tenant: String,
+    /// The address people's clients reach, for the commands the page shows; `None` when the
+    /// app has none configured.
+    server: Option<String>,
     tenant_admin: bool,
     caches: Vec<CacheSummary>,
 }
@@ -63,6 +67,11 @@ pub async fn index(Authenticated(member): Authenticated<Member>, client: Inject<
     let (admin, pending) = (admin.map_err(refused)?, pending.map_err(refused)?);
     let list = CacheList {
         tenant: me.tenant.to_string(),
+        server: laravel::config()
+            .section::<AppMode>()
+            .cache_server_public_url
+            .as_ref()
+            .map(|url| url.origin().to_owned()),
         tenant_admin: me.tenant_admin,
         caches: me.caches,
     };
