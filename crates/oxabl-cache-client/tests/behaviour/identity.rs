@@ -99,17 +99,8 @@ async fn a_stored_session_is_used_when_nothing_else_is_given() {
     let dir = state.path().join("oxabl-cache/session");
     fs::create_dir_all(&dir).expect("directory");
     let server = world.proxy.url().trim_end_matches('/').to_owned();
-    let spelt: String = server
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let file = dir.join(format!("{}@{spelt}", world.tenant));
+    let hash = blake3::hash(server.as_bytes()).to_hex();
+    let file = dir.join(format!("{}@{}", world.tenant, &hash[..32]));
     let env = vec![
         ("OXABL_CACHE_IDENTITY".to_owned(), world.ci.identity.clone()),
         (

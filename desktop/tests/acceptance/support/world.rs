@@ -322,17 +322,8 @@ impl Person {
         let dir = self.paths.state_dir.join("session");
         fs::create_dir_all(&dir).expect("session dir");
         let server = server.trim_end_matches('/');
-        let spelt: String = server
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let path = dir.join(format!("{tenant}@{spelt}"));
+        let hash = blake3::hash(server.as_bytes()).to_hex();
+        let path = dir.join(format!("{tenant}@{}", &hash[..32]));
         let expires = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
