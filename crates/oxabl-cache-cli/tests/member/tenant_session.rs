@@ -10,6 +10,8 @@ use serde_json::json;
 
 use crate::approve::{ADDRESS, Joining, PREFIX};
 use crate::support::person::Person;
+use crate::support::recorder::Recorder;
+use crate::support::session;
 
 /// The client id the tenant's sign-in names in the tests that take the issuer from the server.
 const SIGN_IN_CLIENT: &str = "3f2c1d4e-8a7b-4c6d-9e0f-1a2b3c4d5e6f";
@@ -228,10 +230,15 @@ async fn an_administrator_with_no_repository_signs_in_with_a_server_and_a_tenant
     let (dana, login) = env.administrator_signing_in_without_a_repository().await;
     assert!(dana.repo.is_none());
     let login = login.ok();
+    let note = format!(
+        "the ID token goes to {} (from --server), signed by the issuer {} (from the login-config of {})",
+        env.world.url(),
+        env.issuer,
+        env.world.url()
+    );
     assert!(
-        login.stderr.contains("no .oxabl/cache.toml pins an issuer")
-            && login.stderr.contains(&env.issuer),
-        "the person is told that the server named the issuer:\n{}",
+        login.stderr.contains(&note) && login.stderr.contains("check the address"),
+        "the person is told which server receives the token and where it and the issuer came from:\n{}",
         login.stderr
     );
     assert_eq!(login.json()["logged_in"], true);
@@ -242,8 +249,8 @@ async fn an_administrator_with_no_repository_signs_in_with_a_server_and_a_tenant
         "the client id is the one the server names: {}",
         asked[0]
     );
-    let session = dana.state.join("session").join(&env.world.tenant);
-    assert!(session.exists(), "the session is stored for the tenant");
+    let session = session::file(&dana.state, &env.world.url(), &env.world.tenant)
+        .expect("the session is stored for the server and the tenant");
 
     let server = env.world.url();
     let tenant = env.world.tenant.clone();
@@ -297,4 +304,119 @@ async fn login_and_logout_with_no_repository_name_the_flag_they_miss() {
         "nothing was asked of the identity provider"
     );
     assert!(!nobody.state.join("session").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_no_repository_a_session_goes_only_to_the_server_it_was_opened_at() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let (dana, login) = env.administrator_signing_in_without_a_repository().await;
+    login.ok();
+    let server = env.world.url();
+    let tenant = env.world.tenant.clone();
+    let stored = session::file(&dana.state, &server, &tenant).expect("a session at the server");
+    let other = Recorder::start();
+    let elsewhere = other.url();
+
+    let out = dana
+        .cli(&["logout", "--server", &elsewhere, "--tenant", &tenant])
+        .ok()
+        .json();
+    assert_eq!(out["removed"], false, "the other server has no session");
+    let refused = dana
+        .cli(&[
+            "tenant", "issuer", "list", "--server", &elsewhere, "--tenant", &tenant,
+        ])
+        .exits(2);
+    assert!(
+        refused.stderr.contains("no credentials"),
+        "{}",
+        refused.stderr
+    );
+    assert!(
+        !other.saw_a_credential(),
+        "the other server received no bearer: {:?}",
+        other.heads()
+    );
+    assert!(stored.exists(), "the session of the first server stays");
+
+    let port = server.rsplit_once(':').expect("a port").1;
+    let lookalike = format!("http://127.0.0.1/{port}");
+    let out = dana
+        .cli(&["logout", "--server", &lookalike, "--tenant", &tenant])
+        .ok()
+        .json();
+    assert_eq!(
+        out["removed"], false,
+        "a server whose file name matches is still another server"
+    );
+    assert!(stored.exists());
+
+    let empty = dana
+        .cli_with(
+            &["logout", "--tenant", &tenant],
+            &[("OXABL_CACHE_SERVER", "")],
+        )
+        .exits(2);
+    assert!(
+        empty.stderr.contains("pass --server") && !empty.stderr.contains("not a URL"),
+        "an empty OXABL_CACHE_SERVER is unset: {}",
+        empty.stderr
+    );
+    let listed = dana
+        .cli_with(
+            &["tenant", "issuer", "list", "--tenant", &tenant],
+            &[("OXABL_CACHE_SERVER", &server)],
+        )
+        .ok()
+        .json();
+    assert_eq!(
+        listed["issuers"][0]["issuer"], env.issuer,
+        "the session still opens the first server: {listed}"
+    );
+    let out = dana
+        .cli_with(
+            &["logout", "--tenant", &tenant],
+            &[("OXABL_CACHE_SERVER", &server)],
+        )
+        .ok()
+        .json();
+    assert_eq!(
+        (out["removed"].as_bool(), out["revoked"].as_bool()),
+        (Some(true), Some(true)),
+        "OXABL_CACHE_SERVER names the server of a logout with no repository"
+    );
+    assert!(!stored.exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_with_no_repository_names_the_variable_that_chose_the_server() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let (dana, login) = env.administrator_signing_in_without_a_repository().await;
+    login.ok();
+    let server = env.world.url();
+    let again = dana
+        .cli_with(
+            &[
+                "login",
+                "--tenant",
+                &env.world.tenant,
+                "--issuer",
+                &env.issuer,
+                "--ca-file",
+                &env.ca_file,
+            ],
+            &[("OXABL_CACHE_SERVER", &server)],
+        )
+        .ok();
+    let note = format!(
+        "the ID token goes to {server} (from OXABL_CACHE_SERVER), signed by the issuer {} (from --issuer)",
+        env.issuer
+    );
+    assert!(again.stderr.contains(&note), "{}", again.stderr);
 }

@@ -32,6 +32,7 @@ pub fn site(context: &Context, args: &TargetArgs) -> Result<Site, Failure> {
     let server_flag = args
         .server
         .as_deref()
+        .filter(|s| !s.is_empty())
         .map(|s| url(s, "--server"))
         .transpose()?;
     let (mut target, pinned) = match (&args.tenant, config) {

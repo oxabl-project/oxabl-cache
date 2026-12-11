@@ -318,7 +318,7 @@ impl Wire {
         let auth = Authenticator::establish(
             &target.credentials,
             &http,
-            &server,
+            &target.server,
             target.tenant,
             &target.client_ids,
             &state,

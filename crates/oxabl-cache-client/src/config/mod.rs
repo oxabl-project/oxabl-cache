@@ -66,6 +66,7 @@ impl Pins {
 pub struct Config {
     pub(crate) pins: Pins,
     pub(crate) server: Url,
+    pub(crate) repo_server: Url,
     pub(crate) mode: Mode,
     pub(crate) credentials: Credentials,
     pub(crate) identity: IdentitySource,
@@ -91,7 +92,7 @@ impl Config {
         let file = RepoFile::read(root)?;
         let server = match environment.server {
             Some(text) => Url::parse(&text).map_err(|_| ConfigError::Invalid("server"))?,
-            None => file.server,
+            None => file.server.clone(),
         };
         Ok(Config {
             pins: Pins {
@@ -102,6 +103,7 @@ impl Config {
                 login: file.login,
             },
             server,
+            repo_server: file.server,
             mode: environment.mode,
             credentials: Credentials::Auto,
             identity: IdentitySource::Auto,
@@ -118,6 +120,12 @@ impl Config {
     /// The server this configuration talks to.
     pub fn server(&self) -> &Url {
         &self.server
+    }
+
+    /// The server `.oxabl/cache.toml` names, whatever `OXABL_CACHE_SERVER` or
+    /// [`Config::with_server`] set.
+    pub fn repo_server(&self) -> &Url {
+        &self.repo_server
     }
 
     /// The tenant id, `t_…`.

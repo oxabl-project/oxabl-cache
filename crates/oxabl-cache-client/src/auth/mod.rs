@@ -10,6 +10,7 @@ use oxabl_cache_crypto::SecretString;
 use oxabl_cache_format::TenantId;
 use reqwest::Client;
 use tracing::debug;
+use url::Url;
 
 use crate::config::Credentials;
 use crate::error::OpenError;
@@ -43,16 +44,17 @@ fn environment(name: &str) -> Option<String> {
 impl Authenticator {
     /// Resolves `credentials`, exchanging an ID token for a session where one is the source.
     /// An ID token whose audience is neither `oxabl-cache:<tenant>` nor one of `client_ids`, the
-    /// client ids of the repository's `[login]` table, never leaves the process.
+    /// client ids of the repository's `[login]` table, never leaves the process. A stored login
+    /// session is read only when it records `server`.
     pub async fn establish(
         credentials: &Credentials,
         http: &Client,
-        server: &str,
+        server: &Url,
         tenant: TenantId,
         client_ids: &[String],
         state: &StateDirs,
     ) -> Result<Self, OpenError> {
-        let exchange = Exchange::new(http.clone(), server, tenant);
+        let exchange = Exchange::new(http.clone(), server.as_str().trim_end_matches('/'), tenant);
         let audiences = Audiences::new(&tenant, client_ids);
         let (token, renewal) = match credentials {
             Credentials::Token(token) => (token.clone(), Renewal::None),
@@ -80,7 +82,7 @@ impl Authenticator {
                     )
                 } else {
                     let stored = state
-                        .session(&tenant.to_text())
+                        .session(server, tenant)
                         .load()
                         .map_err(|e| OpenError::State(e.kind()))?;
                     (stored.ok_or(OpenError::NoCredentials)?, Renewal::None)

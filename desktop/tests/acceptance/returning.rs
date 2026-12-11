@@ -29,7 +29,7 @@ fn a_locked_identity_is_unlocked_once_and_remembered() {
         &["read", "write:personal"],
         &[&cache.id, &other.id],
     ));
-    person.sign_in(&org.tenant, &token);
+    person.sign_in(&org.url(), &org.tenant, &token);
     runtime.block_on(org.add_member(
         &cache,
         &identity.descriptor_string().expect("descriptor"),
@@ -95,7 +95,7 @@ fn the_last_numbers_show_at_once_and_a_lost_server_is_said_plainly() {
     )
     .expect("keyring");
     let token = runtime.block_on(org.token("alice", &["read", "write:personal"], &[&cache.id]));
-    person.sign_in(&org.tenant, &token);
+    person.sign_in(&org.url(), &org.tenant, &token);
     runtime.block_on(org.add_member(
         &cache,
         &identity.descriptor_string().expect("descriptor"),
@@ -159,7 +159,7 @@ fn a_computer_waiting_for_its_owner_still_sees_the_cache_and_its_size() {
     let cache = runtime.block_on(org.cache("ERP codebase"));
     let person = Person::new("person");
     let token = runtime.block_on(org.token("alice", &["read", "write:personal"], &[&cache.id]));
-    person.sign_in(&org.tenant, &token);
+    person.sign_in(&org.url(), &org.tenant, &token);
     person.joined(&[&cache.invite]);
 
     let mut window = Window::open(&person.paths);

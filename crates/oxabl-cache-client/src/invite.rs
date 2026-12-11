@@ -240,6 +240,7 @@ impl Invite {
                 }),
             },
             server: self.server.clone(),
+            repo_server: self.server.clone(),
             mode: Mode::Developer,
             credentials: crate::Credentials::Auto,
             identity: crate::IdentitySource::Auto,

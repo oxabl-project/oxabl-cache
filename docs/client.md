@@ -498,8 +498,10 @@ a missing prefix, or non-zero trailing bits are `ConfigError::Invalid`.
   `oxabl-cache:<tenant>`. The client never takes an audience from the server. The `--client-id`
   flag and `OXABL_CACHE_OIDC_CLIENT_ID` name the OAuth client for one sign-in; they never widen
   what an owner accepts.
-- `server` may be overridden by `OXABL_CACHE_SERVER` or `with_server`. The server is
-  untrusted anyway.
+- `server` may be overridden by `OXABL_CACHE_SERVER` (an empty value is unset) or
+  `with_server`; `Config::repo_server` still names the file's. The server is untrusted for
+  cache data anyway, but it receives the credentials: a stored session is sent only to the
+  server it was opened at.
 - Tuning (concurrency, zstd level, plaintext cap) is set by the caller through
   `Config` methods. oxabl takes those values from its own `oxabl.toml`.
 
@@ -535,11 +537,14 @@ the service `oxabl-cache` and the identity file's absolute path. No keyring, or 
 is the same as no passphrase there.
 Unlocking (scrypt) runs on a blocking thread.
 
-The stored login session is `$XDG_STATE_HOME/oxabl-cache/session/<tenant id>`
-(default state directory `~/.local/state`). It is a JSON file
-`{"token": "oxs_…", "expires_at": <unix seconds>}`, a regular file of at most 16 KiB,
-and must have mode 0600: any group or other permission bit is an error, not ignored.
-`oxabl-cache login` writes it.
+The stored login session of a tenant at a server is
+`$XDG_STATE_HOME/oxabl-cache/session/<tenant id>@<server>`, where every character of the server
+URL but letters, digits, `.` and `-` is `_` (default state directory `~/.local/state`). It is a
+JSON file `{"server": "https://…", "tenant": "t_…", "token": "oxs_…", "expires_at": <unix
+seconds>}`, a regular file of at most 16 KiB, and must have mode 0600: any group or other
+permission bit is an error, not ignored. `oxabl-cache login` writes it. The client reads it only
+for the server and the tenant it records, so its token never goes to another server (see
+"Login").
 
 Before sending any ID token, the client decodes its payload and refuses to send it
 (`OpenError`) unless it was issued to `oxabl-cache:<tenant>` or a client id of `[login]`: `aud` is
@@ -832,28 +837,13 @@ client id is the device flow's, in the order of "Flow client ids" (`--client-id`
 `device_client_id`, `client_id`, the server's device client, `oxabl-cache:<tenant>`); with no
 issuer, it exits 2 and names the table.
 
-**Without a repository.** A tenant administrator has no cache yet, so no `.oxabl/cache.toml`.
-`oxabl-cache login --server <url> --tenant t_…` (also `OXABL_CACHE_SERVER`) then signs in, from
-any directory, and stores the session for that tenant. Both flags are required without a
-repository: a missing one exits 2 and names it. With no `--issuer`, the issuer is the one the
-server's `GET /v1/auth/login-config?tenant=…` names, and `login` prints a note on stderr that says
-so; with no `--client-id`, the client id is the device client that answer names for that issuer,
-else `oxabl-cache:<tenant>`. This is the one place where the server names the issuer: a repository's
-committed file is the root of trust, and the server is not (docs/security.md, "Flow client ids and
-secrets"). Here the person named the server themselves, the client checks the ID token's audience
-before it sends the token to that server alone, and `--issuer` pins the issuer when they want it
-pinned. `logout --server … --tenant …` revokes that session. The `tenant …`, `webhook` and
-`cache-toml` commands take the same `--server` and `--tenant` and read the stored session
-("Administering the tenant"); `token` and the other cache commands still need a repository.
+**Without a repository.** A tenant administrator has no cache yet, so no `.oxabl/cache.toml`. `oxabl-cache login --server <url> --tenant t_…` (else `OXABL_CACHE_SERVER`; an empty variable is unset) then signs in, from any directory, and stores the session for that tenant at that server. Both are required without a repository: a missing one exits 2 and names it. With no `--issuer`, the issuer is the one the server's `GET /v1/auth/login-config?tenant=…` names; with no `--client-id`, the client id is the device client that answer names for that issuer, else `oxabl-cache:<tenant>`. This is the one place where the server names the issuer: a repository's committed file is the root of trust, and the server is not (docs/security.md, "Flow client ids and secrets"). Here the server address is the root of trust, as the committed file is in a repository. The ID token goes to the server the person named, and whoever runs that server can present it to any cache server that trusts the issuer and the client id, the real one included: the audience check stops a token for another audience, not this. `--issuer` and `--client-id` do not change that, because a lookalike server can name the real issuer and the real client id, which the real server's `login-config` gives to anyone. So `login` prints a note on stderr before the sign-in that names the server that receives the token, the issuer, and where each came from (`--server` or `OXABL_CACHE_SERVER`; `--issuer` or the server's `login-config`); check the address before you approve the code. `logout --server … --tenant …` revokes that session. The `tenant …`, `webhook` and `cache-toml` commands take the same `--server` and `--tenant` and read the stored session of that tenant at that server ("Administering the tenant"); `token` and the other cache commands still need a repository.
 
-**With a repository.** The file names the server and the tenant, and a session is stored per
-tenant, not per server. A `--server` or `--tenant` that differs from the file is therefore refused
-(exit 2, naming the flag and both values) and nothing is sent: a session for another server would
-sit where this repository's commands read it and be sent to the server the file names. A flag that
-repeats the file's value is accepted (a trailing slash on `--server` does not matter). To
-sign in elsewhere, run outside the repository. `--issuer` and `--client-id` override the file's
-`[login]` table as before; the repository's issuer never comes from the server, so a repository
-without a `[login]` table and without `--issuer` still exits 2. When `login-config` hands out a secret for that client,
+**With a repository.** The file names the server and the tenant, and `login` and `logout` act on the session the repository's commands use. A `--server` or `--tenant` that differs from the file is refused (exit 2, naming the flag and both values) and nothing is sent; a flag that repeats the file's value is accepted (a trailing slash on `--server` does not matter, and `--server` wins over `OXABL_CACHE_SERVER`). `OXABL_CACHE_SERVER` replaces the file's server for every repository command, so `login` and `logout` follow it too and print a note that names the variable and both servers; a session opened that way belongs to the variable's server and is read only while the variable names it. To sign in elsewhere, run outside the repository. `--issuer` and `--client-id` override the file's `[login]` table as before; the repository's issuer never comes from the server, so a repository without a `[login]` table and without `--issuer` still exits 2.
+
+**Sessions are per server and tenant.** A stored session records the server (the URL as the `--server` check compares it: lower-case host, no default port, no trailing slash) and the tenant it was opened for, and the client sends its token only to that server: a session of another server is no session, so the command asks for a login instead of sending a bearer. Sessions of one tenant at two servers sit side by side. A session file written by a client older than this rule records no server and is ignored; log in again (and `logout` with that older client first if you want the old session revoked rather than left to expire).
+
+When `login-config` hands out a secret for the device client,
 each token poll carries it; the device authorization request never does. It reads the issuer's discovery document, which must name that issuer, asks
 for a device code with `scope=openid profile email` (the scope `join` asks for, so the issuer gives
 `preferred_username` and `email`) and PKCE S256 (`code_challenge` on the device authorization, the
@@ -864,8 +854,8 @@ must put `oxabl-cache:<tenant>` or the client id in the ID token's audience (an 
 generates client ids, such as Entra ID, puts the client id; one that lists several clients in `aud`,
 such as Zitadel, must name the client in `azp`). The client refuses any other audience before
 anything is sent to the cache server (as for every ID token), exchanges the token at
-`/v1/auth/oidc` and writes `{"token", "expires_at"}` to
-`$XDG_STATE_HOME/oxabl-cache/session/<tenant>` with mode 0600, replacing it atomically. Endpoints
+`/v1/auth/oidc` and writes `{"server", "tenant", "token", "expires_at"}` to
+`$XDG_STATE_HOME/oxabl-cache/session/<tenant>@<server>` with mode 0600, replacing it atomically. Endpoints
 must be `https` (or loopback `http`). `logout` revokes the session with `DELETE /v1/auth/session`
 and deletes the file; it exits 1 when the server could not confirm the revocation, and the file
 is deleted anyway. `logout` takes the same `--server` and `--tenant` as `login`, with the same

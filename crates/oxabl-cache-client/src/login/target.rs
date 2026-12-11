@@ -85,8 +85,23 @@ pub enum SignInNotice {
     Pending { flow: SignInFlow, client_id: String },
     /// Another tenant holds the client id, so a sign-in with it opens no session.
     Held { flow: SignInFlow, client_id: String },
-    /// No repository pins an issuer, so the sign-in uses the one `server` names for the tenant.
-    ServerIssuer { issuer: String, server: String },
+    /// No repository names the server or pins the issuer. The ID token goes to `server`, and
+    /// whoever runs it can present the token to any cache server that accepts the issuer and
+    /// the client id: the server's address is the only root of trust.
+    NoRepository {
+        server: String,
+        issuer: String,
+        issuer_source: IssuerSource,
+    },
+}
+
+/// Where the issuer of a sign-in without a repository came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssuerSource {
+    /// The caller passed it (`--issuer`).
+    Argument,
+    /// The server's `login-config` named it for the tenant.
+    Server,
 }
 
 impl fmt::Display for SignInNotice {
@@ -109,10 +124,23 @@ impl fmt::Display for SignInNotice {
                 f,
                 "the server says another tenant holds client id {client_id} of the {flow} sign-in, so it opens no session until the operator releases it"
             ),
-            Self::ServerIssuer { issuer, server } => write!(
-                f,
-                "no .oxabl/cache.toml pins an issuer: signing in at {issuer}, the issuer {server} names for this tenant; pass --issuer to sign in elsewhere"
-            ),
+            Self::NoRepository {
+                server,
+                issuer,
+                issuer_source,
+            } => {
+                write!(
+                    f,
+                    "no .oxabl/cache.toml names this server: the ID token goes to {server}, and whoever runs {server} can use it at any cache server that trusts the issuer; the issuer is {issuer}"
+                )?;
+                match issuer_source {
+                    IssuerSource::Argument => f.write_str(", from --issuer"),
+                    IssuerSource::Server => write!(
+                        f,
+                        ", the one {server} names for this tenant in its login-config; pass --issuer to sign in elsewhere"
+                    ),
+                }
+            }
         }
     }
 }
@@ -236,12 +264,17 @@ pub(crate) async fn resolve(
         server.as_ref(),
         &site.tenant,
     );
-    if from_server {
+    if !site.repository {
         target.notices.insert(
             0,
-            SignInNotice::ServerIssuer {
-                issuer: target.issuer.as_str().trim_end_matches('/').to_owned(),
+            SignInNotice::NoRepository {
                 server: site.server.as_str().trim_end_matches('/').to_owned(),
+                issuer: target.issuer.as_str().trim_end_matches('/').to_owned(),
+                issuer_source: if from_server {
+                    IssuerSource::Server
+                } else {
+                    IssuerSource::Argument
+                },
             },
         );
     }

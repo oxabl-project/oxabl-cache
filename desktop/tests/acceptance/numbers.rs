@@ -38,7 +38,7 @@ fn the_team_and_this_computer_see_their_hit_rates_pull_times_and_size() {
     )
     .expect("the keyring keeps the passphrase");
     let token = runtime.block_on(org.token("alice", &["read", "write:personal"], &[&cache.id]));
-    person.sign_in(&org.tenant, &token);
+    person.sign_in(&org.url(), &org.tenant, &token);
     runtime.block_on(org.add_member(
         &cache,
         &identity.descriptor_string().expect("descriptor"),

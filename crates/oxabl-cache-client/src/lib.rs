@@ -60,8 +60,8 @@ pub use keyring::{
     stored_token,
 };
 pub use login::{
-    Challenge, DeviceLogin, FlowState, JoinFiled, LoginError, LoginSession, Logout, ProofLogin,
-    SignInFlow, SignInNotice, join, logout, logout_tenant,
+    Challenge, DeviceLogin, FlowState, IssuerSource, JoinFiled, LoginError, LoginSession, Logout,
+    ProofLogin, SignInFlow, SignInNotice, join, logout, logout_tenant,
 };
 pub use me::{Me, VisibleCache, me, round_trip, signed_in};
 pub use mode::Mode;
