@@ -480,3 +480,73 @@ async fn login_takes_the_issuer_and_client_from_the_committed_login_table() {
     );
     assert!(env.session_file().exists());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_or_tenant_flag_that_differs_from_the_repository_is_refused_before_anything_is_sent()
+ {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Login::start().await;
+    let other_tenant = "t_00000000000000000000000000";
+    for (flag, value, named) in [
+        ("--server", "https://other.example.test", "--server"),
+        ("--tenant", other_tenant, "--tenant"),
+    ] {
+        for command in [
+            vec!["login", "--issuer", &env.issuer, "--client-id", CLIENT],
+            vec!["logout"],
+        ] {
+            let mut args = command.clone();
+            args.extend([flag, value, "--ca-file", &env.ca_file]);
+            let refused = env.owner.cli(&args).exits(2);
+            assert!(
+                refused.stderr.contains(named)
+                    && refused.stderr.contains("is not the")
+                    && refused.stderr.contains(".oxabl/cache.toml"),
+                "{args:?}: {}",
+                refused.stderr
+            );
+        }
+    }
+    assert!(
+        env.idp.device_requests(PREFIX).is_empty(),
+        "no device code was requested"
+    );
+    assert!(!env.session_file().exists(), "no session was stored");
+
+    let server = format!("{}/", env.world.url());
+    let tenant = env.world.tenant.clone();
+    env.owner
+        .cli(&[
+            "login",
+            "--server",
+            &server,
+            "--tenant",
+            &tenant,
+            "--issuer",
+            &env.issuer,
+            "--client-id",
+            CLIENT,
+            "--ca-file",
+            &env.ca_file,
+        ])
+        .ok();
+    assert!(
+        env.session_file().exists(),
+        "flags that repeat the file are accepted"
+    );
+    let refused = env
+        .owner
+        .cli(&["logout", "--server", "https://other.example.test"])
+        .exits(2);
+    assert!(refused.stderr.contains("--server"), "{}", refused.stderr);
+    assert!(
+        env.session_file().exists(),
+        "a refused logout leaves the session"
+    );
+    env.owner
+        .cli(&["logout", "--server", &server, "--tenant", &tenant])
+        .ok();
+    assert!(!env.session_file().exists());
+}

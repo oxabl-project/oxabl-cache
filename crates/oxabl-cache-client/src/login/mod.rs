@@ -9,6 +9,7 @@ mod error;
 mod pkce;
 mod proof;
 mod server_hint;
+mod site;
 mod target;
 
 use std::time::Duration;
@@ -23,6 +24,8 @@ use crate::auth::Exchange;
 use crate::auth::id_token::{Audiences, string_claim};
 use crate::config::{Config, check_server, roots};
 use crate::state::StateDirs;
+use crate::tenant::TenantTarget;
+use site::Site;
 
 pub use device::Challenge;
 pub use error::LoginError;
@@ -59,33 +62,38 @@ impl DeviceLogin {
         let issuer = Url::parse(issuer).map_err(|_| LoginError::Issuer("not a URL"))?;
         endpoint::check_endpoint(&issuer)
             .map_err(|_| LoginError::Issuer("the issuer URL must be https"))?;
-        Self::build(config, issuer, client_id, None, Vec::new())
+        Self::build(
+            &Site::from_config(config),
+            issuer,
+            client_id,
+            None,
+            Vec::new(),
+        )
     }
 
     fn build(
-        config: &Config,
+        site: &Site,
         issuer: Url,
         client_id: &str,
         secret: Option<SecretString>,
         notices: Vec<SignInNotice>,
     ) -> Result<Self, LoginError> {
-        check_server(&config.server)?;
+        check_server(&site.server)?;
         if !endpoint::displayable(client_id) {
             return Err(LoginError::Config(crate::config::ConfigError::Invalid(
                 "client id",
             )));
         }
-        let roots = roots::load(config.ca_file.as_deref())?;
+        let roots = roots::load(site.ca_file.as_deref())?;
         Ok(Self {
-            http: http_client(1, &roots, &config.program)
-                .map_err(|e| LoginError::unreachable(&e))?,
+            http: http_client(1, &roots, &site.program).map_err(|e| LoginError::unreachable(&e))?,
             issuer,
             client_id: client_id.to_owned(),
             secret,
-            audiences: Audiences::new(&config.pins.tenant, &[client_id.to_owned()]),
-            server: config.server.as_str().trim_end_matches('/').to_owned(),
-            tenant: config.pins.tenant,
-            state: StateDirs::new(config.state_dir.as_deref()),
+            audiences: Audiences::new(&site.tenant, &[client_id.to_owned()]),
+            server: site.server.as_str().trim_end_matches('/').to_owned(),
+            tenant: site.tenant,
+            state: StateDirs::new(site.state_dir.as_deref()),
             notices,
         })
     }
@@ -101,9 +109,30 @@ impl DeviceLogin {
         issuer: Option<&str>,
         client_id: Option<&str>,
     ) -> Result<Self, LoginError> {
-        let target = target::resolve(config, SignInFlow::Device, issuer, client_id).await?;
+        Self::for_site(&Site::from_config(config), issuer, client_id).await
+    }
+
+    /// A device login for the tenant and server of `target`, which need no repository. The
+    /// issuer is `issuer`, else the one the server's `login-config` names for the tenant; the
+    /// server is then the only authority for it, so [`SignInNotice::ServerIssuer`] says so.
+    /// The client id is `client_id`, else the device client the server names for the issuer,
+    /// else `oxabl-cache:<tenant>`.
+    pub async fn for_tenant(
+        target: &TenantTarget,
+        issuer: Option<&str>,
+        client_id: Option<&str>,
+    ) -> Result<Self, LoginError> {
+        Self::for_site(&Site::from_target(target), issuer, client_id).await
+    }
+
+    async fn for_site(
+        site: &Site,
+        issuer: Option<&str>,
+        client_id: Option<&str>,
+    ) -> Result<Self, LoginError> {
+        let target = target::resolve(site, SignInFlow::Device, issuer, client_id).await?;
         Self::build(
-            config,
+            site,
             target.issuer,
             &target.client_id,
             target.secret,
@@ -183,13 +212,14 @@ pub async fn join(
     notify: &dyn Fn(&SignInNotice),
     open: &dyn Fn(&str),
 ) -> Result<JoinFiled, LoginError> {
-    let target = target::resolve(config, SignInFlow::Loopback, issuer, client_id).await?;
+    let site = Site::from_config(config);
+    let target = target::resolve(&site, SignInFlow::Loopback, issuer, client_id).await?;
     for notice in &target.notices {
         notify(notice);
     }
     let client_id = target.client_id.clone();
     let login = DeviceLogin::build(
-        config,
+        &site,
         target.issuer,
         &target.client_id,
         target.secret,
@@ -272,9 +302,17 @@ pub struct Logout {
 /// Revokes the stored session at the server and deletes its file. The file goes even when
 /// the server cannot be reached.
 pub async fn logout(config: &Config) -> Result<Logout, LoginError> {
-    check_server(&config.server)?;
-    let session =
-        StateDirs::new(config.state_dir.as_deref()).session(&config.pins.tenant.to_text());
+    sign_out(&Site::from_config(config)).await
+}
+
+/// [`logout`] for the tenant and server of `target`, which need no repository.
+pub async fn logout_tenant(target: &TenantTarget) -> Result<Logout, LoginError> {
+    sign_out(&Site::from_target(target)).await
+}
+
+async fn sign_out(site: &Site) -> Result<Logout, LoginError> {
+    check_server(&site.server)?;
+    let session = StateDirs::new(site.state_dir.as_deref()).session(&site.tenant.to_text());
     let Some(token) = session
         .load_any()
         .map_err(|e| LoginError::State(e.kind()))?
@@ -284,12 +322,12 @@ pub async fn logout(config: &Config) -> Result<Logout, LoginError> {
             revoked: false,
         });
     };
-    let roots = roots::load(config.ca_file.as_deref())?;
-    let http = http_client(1, &roots, &config.program).map_err(|e| LoginError::unreachable(&e))?;
+    let roots = roots::load(site.ca_file.as_deref())?;
+    let http = http_client(1, &roots, &site.program).map_err(|e| LoginError::unreachable(&e))?;
     let answer = http
         .delete(format!(
             "{}/v1/auth/session",
-            config.server.as_str().trim_end_matches('/')
+            site.server.as_str().trim_end_matches('/')
         ))
         .bearer_auth(oxabl_cache_crypto::ExposeSecret::expose_secret(&token))
         .timeout(Duration::from_secs(30))

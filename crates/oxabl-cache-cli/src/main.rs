@@ -37,7 +37,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::Join(args) => commands::join::run(&context, args).await,
         Command::Approve(args) => commands::approve::run(&context, args).await,
         Command::Login(args) => commands::login::run(&context, args).await,
-        Command::Logout => commands::login::run_logout(&context).await,
+        Command::Logout(args) => commands::login::run_logout(&context, args).await,
         Command::Status => commands::status::run(&context).await,
         Command::Dict(command @ DictCommand::Train { .. }) => {
             commands::dict::run(&context, command).await
