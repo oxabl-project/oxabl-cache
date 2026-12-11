@@ -1,6 +1,6 @@
 # Plan: a versioned `.oxabl/cache.toml`
 
-Status: decided, not implemented. The client's behaviour for today's keys does not change until the implementation lands.
+Status: implemented. Format 1 is the file without `format`; no format 2 exists yet.
 
 ## The problem
 
