@@ -261,7 +261,7 @@ Who may use it: in hosted mode, accounts with the operator role, which only the 
 
 ## Hosting the hosted service
 
-Both parts run on Laravel Cloud, as two applications from the same repository. Fly.io stays the fallback for the server, as it hosts it today.
+Both parts run on Laravel Cloud, as two applications from the same repository. Fly.io stays the fallback for the server: the Fly instance that hosted it before was retired once both ran on Cloud, and `deploy/fly/` deploys a new one when needed.
 
 | Part | Cloud application | Notes |
 | --- | --- | --- |
