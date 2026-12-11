@@ -57,7 +57,7 @@ pub async fn list_join_requests(
     let auth = Authenticator::establish(
         &config.credentials,
         &http,
-        &server,
+        &config.server,
         config.pins.tenant,
         &config.pins.client_ids(),
         &dirs,

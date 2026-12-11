@@ -8,6 +8,27 @@ use crate::pages::{answer, member_session, refusal, serve};
 use crate::recorded::{Recorded, SERVER, context};
 
 const TOKEN: &str = "oxs_member_session_of_the_page";
+const PUBLIC: &str = "https://cache.example.com";
+
+/// The app calls the server at an internal address and gives people's clients another one.
+fn public_address() -> Application {
+    app::testing::configure()
+        .with_env("CACHE_SERVER_PUBLIC_URL", PUBLIC)
+        .create()
+}
+
+/// No address for people's clients: what the app has when neither `CACHE_SERVER_PUBLIC_URL`
+/// nor `CACHE_SERVER_URL` is set. The app still needs an address to call, so the test keeps
+/// `CACHE_SERVER_URL` for the calls and clears the public one after the environment is read.
+fn no_public_address() -> Application {
+    app::testing::configure()
+        .with_config(|config, _| {
+            config
+                .section_mut::<app::config::mode::AppMode>()
+                .cache_server_public_url = None;
+        })
+        .create()
+}
 
 fn by_member(request: &Request) -> bool {
     request.has_header("authorization", &format!("Bearer {TOKEN}"))
@@ -61,6 +82,32 @@ async fn a_member_sees_its_caches(app: Application) {
         .equals("pending", json!({}));
     http.assert_sent_count(1);
     http.assert_sent(by_member);
+}
+
+#[laravel::test(app = public_address)]
+async fn the_commands_name_the_public_address_and_not_the_one_the_app_calls(app: Application) {
+    let http = serve(&[Recorded::load("me.200")]);
+    assert_ne!(PUBLIC, SERVER, "the test needs two addresses");
+
+    app.get("/caches")
+        .with_session(member_session(TOKEN))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("list.value.server", PUBLIC);
+    http.assert_sent(|request: &Request| request.url().starts_with(SERVER));
+}
+
+#[laravel::test(app = no_public_address)]
+async fn with_no_public_address_the_commands_name_none(app: Application) {
+    let _http = serve(&[Recorded::load("me.200")]);
+
+    app.get("/caches")
+        .with_session(member_session(TOKEN))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("list.value.server", json!(null));
 }
 
 #[laravel::test]

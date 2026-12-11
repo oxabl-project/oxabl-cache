@@ -48,7 +48,7 @@ pub async fn me(config: &Config) -> Result<Me, OpenError> {
     let auth = Authenticator::establish(
         &config.credentials,
         &http,
-        &server,
+        &config.server,
         config.pins.tenant,
         &config.pins.client_ids(),
         &state,
@@ -105,11 +105,12 @@ pub async fn round_trip(config: &Config, tries: usize) -> Result<Duration, OpenE
     best.ok_or(OpenError::Unreachable)
 }
 
-/// Whether a stored login session for the tenant of `config` is present and unexpired. Says
+/// Whether a stored login session for the tenant and server of `config` is present and
+/// unexpired. Says
 /// nothing about whether the server still honours it.
 pub fn signed_in(config: &Config) -> bool {
     StateDirs::new(config.state_dir.as_deref())
-        .session(&config.pins.tenant.to_text())
+        .session(&config.server, config.pins.tenant)
         .load()
         .ok()
         .flatten()

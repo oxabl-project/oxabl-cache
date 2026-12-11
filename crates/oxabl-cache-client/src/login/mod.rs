@@ -31,7 +31,7 @@ pub use device::Challenge;
 pub use error::LoginError;
 pub use proof::ProofLogin;
 pub(crate) use server_hint::fetch as fetch_server_login;
-pub use target::{FlowState, SignInFlow, SignInNotice};
+pub use target::{FlowState, IssuerSource, SignInFlow, SignInNotice};
 
 /// A person's login against one issuer for one tenant.
 pub struct DeviceLogin {
@@ -40,7 +40,7 @@ pub struct DeviceLogin {
     client_id: String,
     secret: Option<SecretString>,
     audiences: Audiences,
-    server: String,
+    server: Url,
     tenant: TenantId,
     state: StateDirs,
     notices: Vec<SignInNotice>,
@@ -91,7 +91,7 @@ impl DeviceLogin {
             client_id: client_id.to_owned(),
             secret,
             audiences: Audiences::new(&site.tenant, &[client_id.to_owned()]),
-            server: site.server.as_str().trim_end_matches('/').to_owned(),
+            server: site.server.clone(),
             tenant: site.tenant,
             state: StateDirs::new(site.state_dir.as_deref()),
             notices,
@@ -114,9 +114,9 @@ impl DeviceLogin {
 
     /// A device login for the tenant and server of `target`, which need no repository. The
     /// issuer is `issuer`, else the one the server's `login-config` names for the tenant; the
-    /// server is then the only authority for it, so [`SignInNotice::ServerIssuer`] says so.
-    /// The client id is `client_id`, else the device client the server names for the issuer,
-    /// else `oxabl-cache:<tenant>`.
+    /// server is then the only authority for it. Either way the ID token goes to the server of
+    /// `target`, which [`SignInNotice::NoRepository`] says. The client id is `client_id`, else
+    /// the device client the server names for the issuer, else `oxabl-cache:<tenant>`.
     pub async fn for_tenant(
         target: &TenantTarget,
         issuer: Option<&str>,
@@ -138,6 +138,10 @@ impl DeviceLogin {
             target.secret,
             target.notices,
         )
+    }
+
+    fn server_text(&self) -> &str {
+        self.server.as_str().trim_end_matches('/')
     }
 
     /// The client id this login signs in as.
@@ -170,12 +174,12 @@ impl DeviceLogin {
         self.audiences
             .check(&id_token)
             .map_err(LoginError::IdToken)?;
-        let opened = Exchange::new(self.http.clone(), &self.server, self.tenant)
+        let opened = Exchange::new(self.http.clone(), self.server_text(), self.tenant)
             .open_session(&id_token)
             .await
             .map_err(LoginError::Exchange)?;
         self.state
-            .session(&self.tenant.to_text())
+            .session(&self.server, self.tenant)
             .save(&opened.token, opened.expires_at)
             .map_err(|e| LoginError::State(e.kind()))?;
         Ok(LoginSession {
@@ -253,20 +257,20 @@ pub async fn join(
             "the ID token does not carry this sign-in's nonce",
         ));
     }
-    let opened = Exchange::new(login.http.clone(), &login.server, login.tenant)
+    let opened = Exchange::new(login.http.clone(), login.server_text(), login.tenant)
         .open_session(&secret)
         .await
         .map_err(LoginError::Exchange)?;
     login
         .state
-        .session(&login.tenant.to_text())
+        .session(&login.server, login.tenant)
         .save(&opened.token, opened.expires_at)
         .map_err(|e| LoginError::State(e.kind()))?;
     let response = login
         .http
         .post(format!(
             "{}/v1/caches/{}/join-requests",
-            login.server,
+            login.server_text(),
             config.pins.cache.to_text()
         ))
         .bearer_auth(oxabl_cache_crypto::ExposeSecret::expose_secret(
@@ -312,7 +316,7 @@ pub async fn logout_tenant(target: &TenantTarget) -> Result<Logout, LoginError> 
 
 async fn sign_out(site: &Site) -> Result<Logout, LoginError> {
     check_server(&site.server)?;
-    let session = StateDirs::new(site.state_dir.as_deref()).session(&site.tenant.to_text());
+    let session = StateDirs::new(site.state_dir.as_deref()).session(&site.server, site.tenant);
     let Some(token) = session
         .load_any()
         .map_err(|e| LoginError::State(e.kind()))?

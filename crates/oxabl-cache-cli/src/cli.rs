@@ -331,14 +331,14 @@ pub struct InviteArgs {
     pub loopback_client_id: Option<String>,
 }
 
-/// The tenant of a session. A repository's `.oxabl/cache.toml` names it; without one, both
-/// flags do. With one, a flag that differs from the file is refused: the session file is kept
-/// per tenant, so a session must not be stored for the server or the tenant of another file.
+/// The tenant and server of a session. A repository's `.oxabl/cache.toml` names them; without
+/// one, both flags do. With one, a flag that differs from the file is refused: login and logout
+/// in a repository act on the session the repository's commands use.
 #[derive(Args)]
 pub struct SessionTarget {
-    /// The cache server URL; default: the repository's `.oxabl/cache.toml`. Without a
-    /// repository, it is required.
-    #[arg(long, env = "OXABL_CACHE_SERVER")]
+    /// The cache server URL; default: OXABL_CACHE_SERVER, else the repository's
+    /// `.oxabl/cache.toml`. Without a repository, it or OXABL_CACHE_SERVER is required.
+    #[arg(long)]
     pub server: Option<String>,
     /// The tenant id, t_…; default: the repository's `.oxabl/cache.toml`. Without a
     /// repository, it is required.

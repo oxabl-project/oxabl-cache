@@ -98,7 +98,18 @@ async fn a_stored_session_is_used_when_nothing_else_is_given() {
     let state = TestDir::new("state").expect("directory");
     let dir = state.path().join("oxabl-cache/session");
     fs::create_dir_all(&dir).expect("directory");
-    let file = dir.join(&world.tenant);
+    let server = world.proxy.url().trim_end_matches('/').to_owned();
+    let spelt: String = server
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let file = dir.join(format!("{}@{spelt}", world.tenant));
     let env = vec![
         ("OXABL_CACHE_IDENTITY".to_owned(), world.ci.identity.clone()),
         (
@@ -110,17 +121,42 @@ async fn a_stored_session_is_used_when_nothing_else_is_given() {
         .duration_since(UNIX_EPOCH)
         .expect("clock")
         .as_secs();
-    let write = |expires: u64, mode: u32| {
+    let write_for = |server: &str, expires: u64, mode: u32| {
         fs::write(
             &file,
-            serde_json::json!({"token": world.ci.token, "expires_at": expires}).to_string(),
+            serde_json::json!({
+                "server": server,
+                "tenant": world.tenant,
+                "token": world.ci.token,
+                "expires_at": expires,
+            })
+            .to_string(),
         )
         .expect("write");
         fs::set_permissions(&file, fs::Permissions::from_mode(mode)).expect("mode");
     };
+    let write = |expires: u64, mode: u32| write_for(&server, expires, mode);
 
     let none = driver::open(world.repo(), env.clone()).await;
     assert_eq!(none["open_error"], "NoCredentials", "{none}");
+    let older = dir.join(&world.tenant);
+    fs::write(
+        &older,
+        serde_json::json!({"token": world.ci.token, "expires_at": now + 3_600}).to_string(),
+    )
+    .expect("write");
+    fs::set_permissions(&older, fs::Permissions::from_mode(0o600)).expect("mode");
+    assert_eq!(
+        driver::open(world.repo(), env.clone()).await["open_error"],
+        "NoCredentials",
+        "a session file of an older client, which records no server, is ignored"
+    );
+    write_for("https://elsewhere.example.test", now + 3_600, 0o600);
+    assert_eq!(
+        driver::open(world.repo(), env.clone()).await["open_error"],
+        "NoCredentials",
+        "a session recorded for another server is no session"
+    );
     write(now - 10, 0o600);
     assert_eq!(
         driver::open(world.repo(), env.clone()).await["open_error"],

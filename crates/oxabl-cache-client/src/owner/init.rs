@@ -112,7 +112,7 @@ pub async fn init(request: InitRequest) -> Result<InitReport, OwnerError> {
     let auth = Authenticator::establish(
         &request.credentials,
         &http,
-        &server,
+        &request.server,
         tenant,
         &request.client_ids,
         &state,

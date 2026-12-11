@@ -9,19 +9,26 @@ use serde::{Deserialize, Serialize};
 
 const MAX_BYTES: u64 = 16 * 1024;
 
-/// The login session the member CLI stores for one tenant.
+/// The login session the member CLI stores for one tenant at one server. The file records both,
+/// and a file recorded for another server or tenant is no session: its token is never read.
 pub(crate) struct StoredSession {
     path: Option<PathBuf>,
+    server: String,
+    tenant: String,
 }
 
 #[derive(Deserialize)]
 struct Stored {
+    server: String,
+    tenant: String,
     token: String,
     expires_at: u64,
 }
 
 #[derive(Serialize)]
 struct Written<'a> {
+    server: &'a str,
+    tenant: &'a str,
     token: &'a str,
     expires_at: u64,
 }
@@ -31,8 +38,13 @@ fn invalid() -> io::Error {
 }
 
 impl StoredSession {
-    pub fn new(path: Option<PathBuf>) -> Self {
-        Self { path }
+    /// The session at `path` of `tenant` at `server`, the normalised server URL.
+    pub fn new(path: Option<PathBuf>, server: String, tenant: String) -> Self {
+        Self {
+            path,
+            server,
+            tenant,
+        }
     }
 
     fn read(&self) -> io::Result<Option<Stored>> {
@@ -50,13 +62,13 @@ impl StoredSession {
         }
         let mut bytes = Vec::new();
         file.take(MAX_BYTES).read_to_end(&mut bytes)?;
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|_| invalid())
+        let stored: Stored = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        Ok((stored.server == self.server && stored.tenant == self.tenant).then_some(stored))
     }
 
-    /// The token of an unexpired session. A file readable by others, or one that cannot be
-    /// parsed, is an error; a missing or expired one is `None`.
+    /// The token of an unexpired session for this server and tenant. A file readable by others,
+    /// or one that cannot be parsed, is an error; a missing or expired one, or one recorded for
+    /// another server or tenant, is `None`.
     pub fn load(&self) -> io::Result<Option<SecretString>> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -67,7 +79,7 @@ impl StoredSession {
             .map(|stored| SecretString::from(stored.token)))
     }
 
-    /// The token of the stored session, expired or not.
+    /// The token of the stored session for this server, expired or not.
     pub fn load_any(&self) -> io::Result<Option<SecretString>> {
         Ok(self.read()?.map(|stored| SecretString::from(stored.token)))
     }
@@ -96,6 +108,8 @@ impl StoredSession {
             .mode(0o600)
             .open(&staging)?;
         let written = Written {
+            server: &self.server,
+            tenant: &self.tenant,
             token: token.expose_secret(),
             expires_at,
         };
@@ -105,11 +119,15 @@ impl StoredSession {
         File::open(dir)?.sync_all()
     }
 
-    /// Deletes the stored session; whether there was one.
+    /// Deletes the stored session for this server and tenant; whether there was one. A file
+    /// recorded for another server or tenant stays.
     pub fn remove(&self) -> io::Result<bool> {
         let Some(path) = &self.path else {
             return Ok(false);
         };
+        if self.read()?.is_none() {
+            return Ok(false);
+        }
         match fs::remove_file(path) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),

@@ -42,7 +42,7 @@ impl Environment {
             None => Mode::Developer,
         };
         Ok(Self {
-            server: text("OXABL_CACHE_SERVER")?,
+            server: text("OXABL_CACHE_SERVER")?.filter(|v| !v.is_empty()),
             mode,
         })
     }

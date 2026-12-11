@@ -15,6 +15,8 @@ use oxabl_cache_e2e::workdir::TestDir;
 use serde_json::{Value, json};
 
 use crate::support::person::Person;
+use crate::support::recorder::Recorder;
+use crate::support::session;
 use crate::support::world::World;
 
 const ADDRESS: &str = "10.99.0.10";
@@ -141,8 +143,9 @@ impl Login {
         ])
     }
 
-    fn session_file(&self) -> std::path::PathBuf {
-        self.owner.state.join("session").join(&self.world.tenant)
+    /// The owner's stored session of the tenant at the world's server.
+    fn session(&self) -> Option<std::path::PathBuf> {
+        session::file(&self.owner.state, &self.world.url(), &self.world.tenant)
     }
 
     fn exchanges(&self) -> usize {
@@ -185,7 +188,9 @@ async fn a_person_logs_in_with_a_device_code_and_the_session_works_until_logout_
         asked[0]
     );
 
-    let file = env.session_file();
+    let file = env
+        .session()
+        .expect("the session is stored for the server and the tenant");
     assert_eq!(
         fs::metadata(&file).expect("session").permissions().mode() & 0o777,
         0o600
@@ -326,7 +331,7 @@ async fn a_login_whose_id_token_has_another_audience_sends_nothing_to_the_server
         before,
         "the ID token never left the process"
     );
-    assert!(!env.session_file().exists());
+    assert!(env.session().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -340,7 +345,7 @@ async fn a_denied_login_stores_nothing_and_fails() {
     env.idp.device(PREFIX, denied);
     let refused = env.login().exits(1);
     assert!(refused.stderr.contains("denied"), "{}", refused.stderr);
-    assert!(!env.session_file().exists());
+    assert!(env.session().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -356,7 +361,7 @@ async fn a_login_for_a_person_the_tenant_does_not_know_is_refused() {
     env.idp.device(PREFIX, stranger);
     let refused = env.login().exits(1);
     assert!(refused.stderr.contains("session"), "{}", refused.stderr);
-    assert!(!env.session_file().exists());
+    assert!(env.session().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -376,7 +381,7 @@ async fn a_discovery_document_that_names_another_issuer_is_refused() {
         env.idp.device_requests(PREFIX).is_empty(),
         "no device code was requested"
     );
-    assert!(!env.session_file().exists());
+    assert!(env.session().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -478,7 +483,7 @@ async fn login_takes_the_issuer_and_client_from_the_committed_login_table() {
         "{}",
         asked[0]
     );
-    assert!(env.session_file().exists());
+    assert!(env.session().is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -513,7 +518,7 @@ async fn a_server_or_tenant_flag_that_differs_from_the_repository_is_refused_bef
         env.idp.device_requests(PREFIX).is_empty(),
         "no device code was requested"
     );
-    assert!(!env.session_file().exists(), "no session was stored");
+    assert!(env.session().is_none(), "no session was stored");
 
     let server = format!("{}/", env.world.url());
     let tenant = env.world.tenant.clone();
@@ -533,7 +538,7 @@ async fn a_server_or_tenant_flag_that_differs_from_the_repository_is_refused_bef
         ])
         .ok();
     assert!(
-        env.session_file().exists(),
+        env.session().is_some(),
         "flags that repeat the file are accepted"
     );
     let refused = env
@@ -542,11 +547,66 @@ async fn a_server_or_tenant_flag_that_differs_from_the_repository_is_refused_bef
         .exits(2);
     assert!(refused.stderr.contains("--server"), "{}", refused.stderr);
     assert!(
-        env.session_file().exists(),
+        env.session().is_some(),
         "a refused logout leaves the session"
     );
     env.owner
         .cli(&["logout", "--server", &server, "--tenant", &tenant])
         .ok();
-    assert!(!env.session_file().exists());
+    assert!(env.session().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_a_repository_a_session_goes_only_to_the_server_it_was_opened_at() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Login::start().await;
+    env.login().ok();
+    let stored = env.session().expect("a session at the repository's server");
+    let other = Recorder::start();
+    let elsewhere = [("OXABL_CACHE_SERVER", other.url())];
+    let elsewhere: Vec<(&str, &str)> = elsewhere.iter().map(|(k, v)| (*k, v.as_str())).collect();
+
+    env.owner.cli_with(&["status"], &elsewhere);
+    let out = env.owner.cli_with(&["logout"], &elsewhere).ok();
+    assert_eq!(
+        out.json()["removed"],
+        false,
+        "the variable's server has no session"
+    );
+    assert!(
+        out.stderr.contains("OXABL_CACHE_SERVER")
+            && out.stderr.contains(&env.world.url())
+            && out.stderr.contains(&other.url()),
+        "the person is told the variable replaces the file's server:\n{}",
+        out.stderr
+    );
+    assert!(
+        !other.saw_a_credential(),
+        "the other server received no bearer: {:?}",
+        other.heads()
+    );
+    assert!(stored.exists(), "the session of the file's server stays");
+
+    let server = env.world.url();
+    let out = env
+        .owner
+        .cli_with(&["logout", "--server", &server], &elsewhere)
+        .ok()
+        .json();
+    assert_eq!(
+        (out["removed"].as_bool(), out["revoked"].as_bool()),
+        (Some(true), Some(true)),
+        "--server that repeats the file is accepted while the variable names another server"
+    );
+    assert!(env.session().is_none());
+    assert!(!other.saw_a_credential(), "{:?}", other.heads());
+
+    let unset = env
+        .owner
+        .cli_with(&["logout"], &[("OXABL_CACHE_SERVER", "")])
+        .ok()
+        .json();
+    assert_eq!(unset["removed"], false, "an empty variable is unset");
 }
