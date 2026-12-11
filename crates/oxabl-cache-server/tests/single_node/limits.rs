@@ -1,12 +1,15 @@
 //! Size limits enforced while streaming, quotas and the per-tenant rate.
 
-use crate::support::fixture::{World, create_cache, owner_key, token};
+use crate::support::fixture::{World, create_cache, owner_key, token, wait_until};
 use crate::support::frames::{self, Entry};
 use crate::support::http::{connect, head_text, read_response, request};
-use crate::support::server::Options;
+use crate::support::server::{Client, Options};
 use oxabl_cache_format as format;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
 fn a_body_over_the_limit_is_refused_with_413_while_it_is_still_streaming() {
@@ -275,6 +278,484 @@ fn a_cache_quota_is_bounded_by_the_tenants() {
     );
     create_cache(&world.admin, "equal", json!({"hard_bytes": 1_000_000}));
     create_cache(&world.admin, "smaller", json!({"hard_bytes": 10}));
+}
+
+fn listed_quota(world: &World) -> (Value, Value) {
+    let listed = world.admin.json("GET", "/v1/tenant/caches", None).json();
+    let cache = listed["caches"]
+        .as_array()
+        .expect("caches")
+        .iter()
+        .find(|cache| cache["id"] == world.cache.as_str())
+        .expect("the cache is listed")
+        .clone();
+    (cache["hard_bytes"].clone(), cache["own_hard_bytes"].clone())
+}
+
+fn set_tenant_quota(world: &World, hard_bytes: u64) {
+    let changed = world.server.admin_call(
+        "PUT",
+        &format!("/admin/v1/tenants/{}/quota", world.tenant),
+        Some(&json!({"hard_bytes": hard_bytes, "rate": 50, "burst": 200})),
+    );
+    assert_eq!(changed.status, 200);
+}
+
+#[test]
+fn a_cache_without_its_own_quota_follows_the_tenants_and_an_own_one_is_at_most_it() {
+    let world = World::build(
+        "cache-quota-follows",
+        Options::default(),
+        json!({"hard_bytes": 1_000_000}),
+        json!({}),
+    );
+    let quota = world.info(&world.ci)["quota"].clone();
+    assert_eq!(
+        (&quota["hard_bytes"], &quota["own_hard_bytes"]),
+        (&json!(1_000_000), &Value::Null)
+    );
+    assert_eq!(listed_quota(&world), (json!(1_000_000), Value::Null));
+    let over = world.reserve(&world.ci, "trusted", 1_500_000);
+    assert_eq!(over.json()["packs"][0]["status"], "quota_exceeded");
+
+    set_tenant_quota(&world, 3_000_000);
+    assert_eq!(
+        world.info(&world.ci)["quota"]["hard_bytes"],
+        3_000_000,
+        "a raised tenant quota applies to the cache at once"
+    );
+    assert_eq!(listed_quota(&world), (json!(3_000_000), Value::Null));
+    let fits = world.reserve(&world.ci, "trusted", 1_500_000);
+    assert_eq!(
+        fits.json()["packs"][0]["status"],
+        "ok",
+        "admission follows the raised tenant quota"
+    );
+
+    let quota_path = format!("/v1/tenant/caches/{}/quota", world.cache);
+    let above = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 3_000_001})));
+    assert_eq!(above.status, 400, "an own quota above the tenant's");
+    assert!(
+        String::from_utf8_lossy(&above.body).contains("3000000"),
+        "the refusal names the tenant's quota"
+    );
+    let zero = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 0})));
+    assert_eq!(
+        zero.status, 400,
+        "an own quota of 0 would refuse every write"
+    );
+    let created_zero = world.admin.json(
+        "POST",
+        "/v1/tenant/caches",
+        Some(&json!({"display_name": "zero", "hard_bytes": 0, "owner_keys": [owner_key()]})),
+    );
+    assert_eq!(
+        created_zero.status, 400,
+        "an own quota of 0 is refused at create too"
+    );
+    let missing = world.admin.json("PUT", &quota_path, Some(&json!({})));
+    assert_eq!(
+        missing.status, 400,
+        "hard_bytes must be named, null to clear"
+    );
+    let member = world
+        .ci
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 10})));
+    assert_eq!(member.status, 403, "a member is not a tenant administrator");
+
+    let own = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 1_000_000})));
+    assert_eq!(own.status, 200);
+    assert_eq!(
+        (&own.json()["hard_bytes"], &own.json()["own_hard_bytes"]),
+        (&json!(1_000_000), &json!(1_000_000))
+    );
+    assert_eq!(listed_quota(&world), (json!(1_000_000), json!(1_000_000)));
+    let held = world.reserve(&world.ci, "trusted", 4_096);
+    assert_eq!(
+        held.json()["packs"][0]["status"],
+        "quota_exceeded",
+        "1,500,000 pending bytes are over the cache's own 1,000,000"
+    );
+
+    let cleared = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": null})));
+    assert_eq!(cleared.status, 200);
+    assert_eq!(
+        (
+            &cleared.json()["hard_bytes"],
+            &cleared.json()["own_hard_bytes"]
+        ),
+        (&json!(3_000_000), &Value::Null),
+        "a cleared cache follows the tenant again"
+    );
+    let freed = world.reserve(&world.ci, "trusted", 4_096);
+    assert_eq!(freed.json()["packs"][0]["status"], "ok");
+
+    let own = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 2_500_000})));
+    assert_eq!(own.status, 200);
+    set_tenant_quota(&world, 2_000_000);
+    let quota = world.info(&world.ci)["quota"].clone();
+    assert_eq!(
+        (&quota["hard_bytes"], &quota["own_hard_bytes"]),
+        (&json!(2_000_000), &json!(2_500_000)),
+        "a tenant quota lowered below an own quota is in force; the own one stays stored"
+    );
+    assert_eq!(listed_quota(&world), (json!(2_000_000), json!(2_500_000)));
+    set_tenant_quota(&world, 3_000_000);
+    assert_eq!(
+        listed_quota(&world),
+        (json!(2_500_000), json!(2_500_000)),
+        "the own quota is in force again once the tenant's rises above it"
+    );
+    let changes: Vec<Value> = world
+        .server
+        .stderr()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["event"] == "cache_quota_changed")
+        .collect();
+    assert_eq!(
+        changes
+            .iter()
+            .map(|line| (line["cache"].clone(), line["own_hard_bytes"].clone()))
+            .collect::<Vec<_>>(),
+        [json!(1_000_000), Value::Null, json!(2_500_000)]
+            .map(|own| (json!(world.cache), own))
+            .to_vec(),
+        "each change leaves an audit line, a refusal none"
+    );
+}
+
+const DAY: i64 = 24 * 60 * 60;
+const ENTRY: usize = 11_500;
+/// Under a user's personal cap of 10% of the quota, pack header included.
+const PERSONAL: usize = 9_000;
+
+fn set_clock(file: &Path, at: i64) {
+    let output = Command::new("date")
+        .args(["-u", "-d", &format!("@{at}"), "+%Y-%m-%d %H:%M:%S"])
+        .output()
+        .expect("date");
+    assert!(output.status.success(), "date failed");
+    let next = file.with_extension("next");
+    std::fs::write(&next, output.stdout).expect("clock file");
+    std::fs::rename(&next, file).expect("clock file");
+}
+
+/// A tenant with a quota of 100,000 bytes and a clock the test moves a day at a time.
+struct Crowded {
+    world: World,
+    clock: PathBuf,
+    start: i64,
+}
+
+impl Crowded {
+    fn start(name: &str) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("{name}-clock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("clock dir");
+        let clock = dir.join("clock");
+        let start = i64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_secs(),
+        )
+        .expect("seconds");
+        // The tie test stays within one access day: near midnight the clock starts a
+        // minute in the past, which keeps it in the same day and valid for S3 URLs.
+        let start = match start % DAY > DAY - 60 {
+            true => start - 60,
+            false => start,
+        };
+        set_clock(&clock, start);
+        let world = World::build(
+            name,
+            Options {
+                clock_file: Some(clock.clone()),
+                ..Options::default()
+            },
+            json!({"hard_bytes": 100_000}),
+            json!({}),
+        );
+        Self {
+            world,
+            clock,
+            start,
+        }
+    }
+
+    fn day(&self, day: i64) {
+        self.at(day * DAY);
+    }
+
+    /// Seconds after the start.
+    fn at(&self, seconds: i64) {
+        set_clock(&self.clock, self.start + seconds);
+    }
+
+    /// A second cache of the tenant, and a client of it holding `scopes`.
+    fn second_cache(&self, scopes: &[&str]) -> (String, Client) {
+        let id = create_cache(&self.world.admin, "second", json!({}));
+        let created = token(&self.world.admin, "second-user", scopes, &[&id]);
+        let client = self
+            .world
+            .admin
+            .with_token(created["token"].as_str().expect("token"));
+        (id, client)
+    }
+
+    /// Publishes one entry of `size` bytes and returns its lookup id.
+    fn put(&self, client: &Client, cache: &str, ns: format::Namespace, size: usize) -> [u8; 32] {
+        let bytes = format::CacheId::from_text(cache).expect("cache id").0;
+        let id = frames::lookup_id();
+        self.world.publish_in(
+            client,
+            cache,
+            ns,
+            &frames::pack(bytes, &[size]),
+            &[Entry::new(id, 0)],
+        );
+        id
+    }
+
+    fn live(&self) -> u64 {
+        let listed = self
+            .world
+            .admin
+            .json("GET", "/v1/tenant/caches", None)
+            .json();
+        listed["caches"]
+            .as_array()
+            .expect("caches")
+            .iter()
+            .map(|cache| cache["live_bytes"].as_u64().expect("live bytes"))
+            .sum()
+    }
+
+    fn live_of(&self, cache: &str) -> u64 {
+        let listed = self
+            .world
+            .admin
+            .json("GET", "/v1/tenant/caches", None)
+            .json();
+        listed["caches"]
+            .as_array()
+            .expect("caches")
+            .iter()
+            .find(|listed| listed["id"] == cache)
+            .expect("cache")["live_bytes"]
+            .as_u64()
+            .expect("live bytes")
+    }
+
+    fn evicted_down_to_80_percent(&self) {
+        assert!(
+            wait_until(std::time::Duration::from_secs(30), || self.live() <= 80_000),
+            "the tenant is evicted down to 80% of its quota: {}",
+            self.live()
+        );
+    }
+
+    /// Whether `client` finds `id` in its cache, in the namespace.
+    fn present(&self, client: &Client, cache: &str, id: [u8; 32], ns: format::Namespace) -> bool {
+        let trusted = matches!(ns, format::Namespace::Trusted);
+        let (frame, shape) = frames::lookup(&[id], false, false, trusted, !trusted);
+        let answer = client.binary("POST", &format!("/v1/caches/{cache}/lookup"), &frame);
+        format::LookupResponse::decode(&answer.body, &shape)
+            .expect("OXLR")
+            .hits
+            .len()
+            == 1
+    }
+}
+
+#[test]
+fn gc_makes_room_across_a_tenants_caches_oldest_entry_first_when_together_they_near_its_quota() {
+    let crowd = Crowded::start("tenant-eviction");
+    let world = &crowd.world;
+    let (second, second_ci) = crowd.second_cache(&["read", "write:trusted"]);
+    let trusted = format::Namespace::Trusted;
+    let first = world.cache.clone();
+    crowd.day(0);
+    let a_oldest = crowd.put(&world.ci, &first, trusted, ENTRY);
+    crowd.day(1);
+    let b_older = crowd.put(&second_ci, &second, trusted, ENTRY);
+    crowd.day(4);
+    let a_newer = crowd.put(&world.ci, &first, trusted, ENTRY);
+    crowd.day(8);
+    let mut later = Vec::new();
+    for _ in 0..3 {
+        later.push((
+            &world.ci,
+            &first,
+            crowd.put(&world.ci, &first, trusted, ENTRY),
+        ));
+    }
+    for _ in 0..2 {
+        later.push((
+            &second_ci,
+            &second,
+            crowd.put(&second_ci, &second, trusted, ENTRY),
+        ));
+    }
+    assert_eq!(crowd.live(), 8 * ENTRY as u64, "92% of the quota together");
+
+    crowd.evicted_down_to_80_percent();
+    assert!(
+        crowd.live() >= 80_000 - ENTRY as u64,
+        "at most one entry below the low watermark: {}",
+        crowd.live()
+    );
+    assert!(
+        !crowd.present(&world.ci, &first, a_oldest, trusted),
+        "the oldest entry of all goes"
+    );
+    assert!(
+        !crowd.present(&second_ci, &second, b_older, trusted),
+        "the next oldest, in the other cache, goes before a newer entry of the first"
+    );
+    assert!(
+        crowd.present(&world.ci, &first, a_newer, trusted),
+        "an entry newer than the target needs stays"
+    );
+    for (client, cache, id) in later {
+        assert!(
+            crowd.present(client, cache, id, trusted),
+            "a newer entry stays"
+        );
+    }
+    let room = world.reserve(&world.ci, "trusted", 15_000);
+    assert_eq!(
+        room.json()["packs"][0]["status"],
+        "ok",
+        "a trusted upload fits in the room made"
+    );
+}
+
+#[test]
+fn gc_breaks_a_tie_of_access_days_by_creation_time_across_caches() {
+    let crowd = Crowded::start("tenant-eviction-ties");
+    let world = &crowd.world;
+    let (second, second_ci) = crowd.second_cache(&["read", "write:trusted"]);
+    let trusted = format::Namespace::Trusted;
+    let first = world.cache.clone();
+    let mut early = Vec::new();
+    let mut late = Vec::new();
+    for (seconds, cache, client) in [
+        (1, &first, &world.ci),
+        (2, &second, &second_ci),
+        (3, &first, &world.ci),
+        (4, &second, &second_ci),
+    ] {
+        crowd.at(seconds);
+        let id = crowd.put(client, cache, trusted, ENTRY);
+        match seconds {
+            1 | 2 => early.push((client, cache, id)),
+            _ => late.push((client, cache, id)),
+        }
+    }
+    crowd.day(3);
+    let mut newer = Vec::new();
+    for _ in 0..2 {
+        newer.push((
+            &world.ci,
+            &first,
+            crowd.put(&world.ci, &first, trusted, ENTRY),
+        ));
+        newer.push((
+            &second_ci,
+            &second,
+            crowd.put(&second_ci, &second, trusted, ENTRY),
+        ));
+    }
+    assert_eq!(crowd.live(), 8 * ENTRY as u64);
+
+    crowd.evicted_down_to_80_percent();
+    for (client, cache, id) in &early {
+        assert!(
+            !crowd.present(client, cache, *id, trusted),
+            "the two entries created first on the oldest day go, one from each cache"
+        );
+    }
+    for (client, cache, id) in late.iter().chain(&newer) {
+        assert!(
+            crowd.present(client, cache, *id, trusted),
+            "a later entry stays"
+        );
+    }
+}
+
+#[test]
+fn gc_evicts_every_personal_entry_of_one_cache_before_any_trusted_entry_of_another() {
+    let crowd = Crowded::start("tenant-eviction-scopes");
+    let world = &crowd.world;
+    let (second, _) = crowd.second_cache(&["read"]);
+    let (trusted, personal) = (format::Namespace::Trusted, format::Namespace::Personal);
+    let first = world.cache.clone();
+    crowd.day(0);
+    let first_bytes = world.cache_bytes;
+    let ids: Vec<[u8; 32]> = (0..4).map(|_| frames::lookup_id()).collect();
+    let entries: Vec<Entry> = ids
+        .iter()
+        .enumerate()
+        .map(|(n, id)| Entry::new(*id, u32::try_from(n).expect("small")))
+        .collect();
+    world.publish(
+        &world.ci,
+        trusted,
+        &frames::pack(first_bytes, &[ENTRY; 4]),
+        &entries,
+    );
+    let mut users = Vec::new();
+    for day in 1..=5 {
+        crowd.day(day);
+        let created = token(
+            &world.admin,
+            &format!("dev-{day}"),
+            &["read", "write:personal"],
+            &[&second],
+        );
+        let user = world
+            .admin
+            .with_token(created["token"].as_str().expect("token"));
+        let id = crowd.put(&user, &second, personal, PERSONAL);
+        users.push((user, id));
+    }
+    assert_eq!(crowd.live(), 91_000, "91% of the quota together");
+
+    crowd.evicted_down_to_80_percent();
+    assert!(
+        crowd.live() >= 80_000 - PERSONAL as u64,
+        "at most one entry below the low watermark: {}",
+        crowd.live()
+    );
+    assert_eq!(
+        crowd.live_of(&first),
+        4 * ENTRY as u64,
+        "no trusted entry goes while a personal one remains"
+    );
+    for id in ids {
+        assert!(crowd.present(&world.ci, &first, id, trusted));
+    }
+    let present: Vec<bool> = users
+        .iter()
+        .map(|(user, id)| crowd.present(user, &second, *id, personal))
+        .collect();
+    assert_eq!(
+        present,
+        [false, false, true, true, true],
+        "the oldest personal entries go first"
+    );
 }
 
 #[test]

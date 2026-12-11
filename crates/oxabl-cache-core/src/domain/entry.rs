@@ -86,6 +86,8 @@ pub struct EntryRef {
     pub dict_id: Option<SegmentId>,
     /// Day the entry was last read.
     pub access_day: i64,
+    /// Time the entry was created; breaks ties within an access day.
+    pub created_at: i64,
 }
 
 /// A hit of a lookup, with the location of its segment.

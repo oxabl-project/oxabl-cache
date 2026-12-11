@@ -1,0 +1,33 @@
+{
+  "body": {
+    "dictionary_version": 0,
+    "display_name": "codebase",
+    "epoch": 1,
+    "id": "c_271x3mc4eh5arcpz4vnk6ea5dt",
+    "limits": {
+      "commit_entries": 2000,
+      "lookup_ids": 10000,
+      "pack_bytes": 33554432
+    },
+    "quota": {
+      "hard_bytes": 53687091200,
+      "live_bytes": 0,
+      "own_hard_bytes": null,
+      "pending_bytes": 0,
+      "reclaimable_bytes": 0,
+      "stored_bytes": 0
+    },
+    "roster_version": 1,
+    "store": {
+      "checksum_sha256": false,
+      "if_none_match": false,
+      "kind": "fs"
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "GET",
+  "path": "/v1/caches/c_271x3mc4eh5arcpz4vnk6ea5dt",
+  "status": 200
+}

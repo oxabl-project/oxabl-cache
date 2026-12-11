@@ -8,7 +8,7 @@ use oxabl_cache_core::{Error, Result};
 use tokio_postgres::Row;
 
 pub(in crate::tx) const CACHE_COLUMNS: &str = "cache_id, tenant_id, display_name, retention_days, \
-     hard_bytes, epoch, roster_version, live_bytes, pending_bytes, created_at";
+     own_hard_bytes, epoch, roster_version, live_bytes, pending_bytes, created_at";
 
 pub(in crate::tx) fn cache_of(row: &Row) -> Result<Cache> {
     Ok(Cache {
@@ -16,7 +16,7 @@ pub(in crate::tx) fn cache_of(row: &Row) -> Result<Cache> {
         tenant: TenantId::from_bytes(row.blob(1)?),
         display_name: row.text(2)?,
         retention_days: row.small(3)?,
-        hard_bytes: row.unsigned(4)?,
+        own_hard_bytes: row.opt_unsigned(4)?,
         epoch: row.small(5)?,
         roster_version: row.unsigned(6)?,
         live_bytes: row.unsigned(7)?,
@@ -26,11 +26,11 @@ pub(in crate::tx) fn cache_of(row: &Row) -> Result<Cache> {
 }
 
 impl CachesTx for PgTx<'_> {
-    fn insert_cache(&mut self, cache: &Cache) -> Result<bool> {
+    fn insert_cache(&mut self, cache: &Cache, hard_bytes: u64) -> Result<bool> {
         let changed = self.execute(
             &format!(
-                "INSERT INTO caches ({CACHE_COLUMNS})
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                "INSERT INTO caches ({CACHE_COLUMNS}, hard_bytes)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                  ON CONFLICT (cache_id) DO NOTHING"
             ),
             args![
@@ -38,12 +38,13 @@ impl CachesTx for PgTx<'_> {
                 cache.tenant.as_bytes().as_slice(),
                 cache.display_name,
                 i64::from(cache.retention_days),
-                int(cache.hard_bytes),
+                cache.own_hard_bytes.map(int),
                 i64::from(cache.epoch),
                 int(cache.roster_version),
                 int(cache.live_bytes),
                 int(cache.pending_bytes),
                 cache.created_at,
+                int(hard_bytes),
             ],
         )?;
         Ok(changed == 1)
@@ -60,6 +61,26 @@ impl CachesTx for PgTx<'_> {
         .as_ref()
         .map(cache_of)
         .transpose()
+    }
+
+    fn set_cache_hard_bytes(
+        &mut self,
+        tenant: &TenantId,
+        id: &CacheId,
+        own_hard_bytes: Option<u64>,
+        hard_bytes: u64,
+    ) -> Result<bool> {
+        let changed = self.execute(
+            "UPDATE caches SET own_hard_bytes = $3, hard_bytes = $4
+             WHERE cache_id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            args![
+                id.as_bytes().as_slice(),
+                tenant.as_bytes().as_slice(),
+                own_hard_bytes.map(int),
+                int(hard_bytes),
+            ],
+        )?;
+        Ok(changed == 1)
     }
 
     fn cache_tenant(&self, id: &CacheId) -> Result<Option<TenantId>> {

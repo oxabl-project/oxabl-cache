@@ -190,3 +190,40 @@ fn missing_wrong_revoked_and_suspended_credentials_are_refused() {
     );
     assert_eq!(world.reader.json("GET", &world.path(""), None).status, 200);
 }
+
+#[test]
+fn a_tenant_administrator_reads_any_caches_info_but_not_its_entries_or_writes() {
+    let world = World::start("admin-reads-info", Options::default());
+    let info = world.admin.json("GET", &world.path(""), None);
+    assert_eq!(
+        info.status, 200,
+        "tenant:admin without a grant on the cache reads its info"
+    );
+    assert_eq!(info.json()["id"], world.cache.as_str());
+
+    let (frame, _) = frames::lookup(&[frames::lookup_id()], true, false, true, false);
+    let lookup = world.admin.binary("POST", &world.path("/lookup"), &frame);
+    assert_eq!(lookup.status, 403, "entries need read on the cache");
+    let reserved = world.reserve(&world.admin, "trusted", 4_096);
+    assert_eq!(reserved.status, 403, "writes need a write scope");
+    let sample = world
+        .admin
+        .json("GET", &world.path("/sample?namespace=trusted&n=3"), None);
+    assert_eq!(sample.status, 403, "a sample of entries needs read");
+    let joins = world.admin.json("GET", &world.path("/join-requests"), None);
+    assert_eq!(joins.status, 403, "join requests need cache:admin");
+    let purge = world.admin.json(
+        "POST",
+        &world.path("/purge"),
+        Some(&json!({"below_epoch": 1})),
+    );
+    assert_eq!(purge.status, 403, "owner routes need cache:admin");
+
+    let other_tenant = world.server.create_tenant("other", json!({}));
+    let other_admin = world.server.tenant_admin(&other_tenant);
+    let theirs = other_admin.json("GET", &world.path(""), None);
+    assert_eq!(
+        theirs.status, 404,
+        "another tenant's administrator does not see the cache"
+    );
+}

@@ -538,7 +538,8 @@ fenced.
   entries still name. Deleting an entry lowers that sum in the same transaction, so
   eviction always reaches its target. When live bytes exceed 90% of the hard quota,
   the oldest entries by `access_day` are deleted until live bytes are at or below
-  80%. Personal namespaces go before trusted. Bytes still waiting for compaction or
+  80%. Personal namespaces go before trusted. The same runs across a tenant's caches
+  against the tenant's hard quota ("Quotas" below). Bytes still waiting for compaction or
   the grace are reported separately as `reclaimable_bytes` and never drive eviction.
   `reclaimable_bytes` counts the dead segment bytes inside live packs plus every byte
   of packs in grace. It excludes the framing of live packs (header, footer, trailer),
@@ -608,7 +609,10 @@ fenced.
 - **Orphans.** Weekly, the sweeper lists the cache prefix and deletes objects that
   have no pack row and are older than twice the lease. This covers a lost database
   and a crash between deleting an object and deleting its row.
-- **Quotas.** `uploads` refuses a pack when `live_bytes + pending_bytes + size`
+- **Quotas.** A cache's hard quota is resolved at every check: the smaller of its own
+  limit and the tenant's hard quota, or the one of them that is set (`[defaults]
+  hard_quota` when neither is), so a change of the tenant's quota applies at once to
+  every cache that follows it, and a lowered one to every cache whose own limit is above it. `uploads` refuses a pack when `live_bytes + pending_bytes + size`
   would exceed the hard quota, with two rules that protect the trusted tier:
   - **Personal cap.** Each user's personal namespace (its live plus pending bytes)
     is capped at 10% of the cache's hard quota. A personal upload over the cap is
@@ -633,7 +637,10 @@ fenced.
     cache and the tenant limit. Trusted admission evicts personal entries only in
     the admitting cache. If the tenant limit still fails after that, the pack is
     refused (fail closed). This is stricter than the cache rule, which admits over
-    the quota by personal pending bytes.
+    the quota by personal pending bytes. The garbage collector makes room across the
+    tenant's caches: when their live bytes together pass 90% of the tenant's limit, it
+    evicts personal entries of all of them first, then the oldest trusted entries of
+    all of them, down to 80%.
 
   `uploads` also refuses a pack when stored bytes (every pack byte
   that is `pending`, `live` or in grace) would exceed 3x the hard quota. That ceiling

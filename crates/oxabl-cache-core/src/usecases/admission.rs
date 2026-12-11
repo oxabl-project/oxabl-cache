@@ -22,14 +22,13 @@ pub(crate) fn admit(
     size: u64,
     now: i64,
 ) -> Result<bool> {
+    let tenant = tx.tenant(&cache.tenant)?.ok_or(Error::NotFound)?;
+    let hard_bytes = cache.hard_bytes(tenant.hard_bytes, config.default_hard_bytes);
     let totals = tx.pack_totals(&cache.id)?;
-    let ceiling = cache
-        .hard_bytes
-        .saturating_mul(config.stored_ceiling_factor);
+    let ceiling = hard_bytes.saturating_mul(config.stored_ceiling_factor);
     if totals.stored_bytes.saturating_add(size) > ceiling {
         return Ok(false);
     }
-    let tenant = tx.tenant(&cache.tenant)?.ok_or(Error::NotFound)?;
     if let Some(limit) = tenant.hard_bytes {
         let stored = tx.tenant_stored_bytes(&cache.tenant)?;
         if stored.saturating_add(size) > limit.saturating_mul(config.stored_ceiling_factor) {
@@ -39,7 +38,7 @@ pub(crate) fn admit(
     let over = |tx: &mut dyn MetaTx| -> Result<u64> {
         let current = tx.cache(&cache.tenant, &cache.id)?.ok_or(Error::NotFound)?;
         let by_cache =
-            (current.live_bytes + current.pending_bytes + size).saturating_sub(current.hard_bytes);
+            (current.live_bytes + current.pending_bytes + size).saturating_sub(hard_bytes);
         let by_tenant = match tenant.hard_bytes {
             Some(limit) => {
                 let (live, pending) = tx.tenant_bytes(&cache.tenant)?;
@@ -51,13 +50,13 @@ pub(crate) fn admit(
     };
     match kind {
         NamespaceKind::Personal => {
-            let cap = cache.hard_bytes / 1000 * config.personal_cap_permille;
+            let cap = hard_bytes / 1000 * config.personal_cap_permille;
             let held = tx.namespace_bytes(&cache.id, &namespace.key())?;
             Ok(held.saturating_add(size) <= cap && over(tx)? == 0)
         }
         NamespaceKind::Trusted => {
             let trusted = tx.namespace_bytes(&cache.id, &Namespace::Trusted.key())?;
-            if trusted.saturating_add(size) > cache.hard_bytes {
+            if trusted.saturating_add(size) > hard_bytes {
                 return Ok(false);
             }
             let excess = over(tx)?;

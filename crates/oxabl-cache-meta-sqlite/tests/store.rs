@@ -2,11 +2,14 @@
 
 use oxabl_cache_core::Error;
 use oxabl_cache_core::domain::cache::Cache;
+use oxabl_cache_core::domain::entry::Entry;
 use oxabl_cache_core::domain::oidc::{ClaimCondition, ClientSecret, FlowClient, FlowState, SignIn};
 use oxabl_cache_core::domain::pack::{Pack, PackState};
 use oxabl_cache_core::domain::segment::{Segment, SegmentKind};
 use oxabl_cache_core::domain::tenant::{Tenant, TenantStatus};
-use oxabl_cache_core::ids::{CacheId, ClientRef, NodeId, PackId, PrincipalId, SegmentId, TenantId};
+use oxabl_cache_core::ids::{
+    CacheId, ClientRef, LookupId, NodeId, PackId, PrincipalId, SegmentId, TenantId,
+};
 use oxabl_cache_core::ports::MetadataStore;
 use oxabl_cache_meta_sqlite::SqliteStore;
 use std::path::{Path, PathBuf};
@@ -51,7 +54,7 @@ fn cache(tenant: TenantId) -> Cache {
         tenant,
         display_name: "c".into(),
         retention_days: 30,
-        hard_bytes: 1000,
+        own_hard_bytes: Some(1000),
         epoch: 0,
         roster_version: 0,
         live_bytes: 0,
@@ -150,7 +153,7 @@ async fn the_schema_refuses_rows_that_break_its_invariants() {
     store
         .transact(move |tx| {
             tx.insert_tenant(&owner_row)?;
-            tx.insert_cache(&owned_row)?;
+            tx.insert_cache(&owned_row, 1_000)?;
             tx.insert_pack(&pack_row)
         })
         .await
@@ -564,5 +567,228 @@ async fn a_version_12_sign_in_upgrades_unchanged_and_its_flow_clients_round_trip
     assert_eq!(
         rows, 0,
         "deleting the sign-in issuer deletes its flow clients"
+    );
+}
+
+/// The shipped `[defaults] hard_quota`, 20 GiB.
+const SHIPPED_DEFAULT: i64 = 20 * 1024 * 1024 * 1024;
+
+#[tokio::test]
+async fn an_upgrade_lets_a_cache_with_a_default_quota_follow_its_tenant_and_keeps_a_chosen_one() {
+    let dir = Scratch::new();
+    let raw = rusqlite::Connection::open(dir.db()).expect("raw");
+    raw.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+    )
+    .expect("migrations table");
+    let thirteen = BEFORE_AUDIENCES
+        .iter()
+        .chain(BEFORE_SIGN_IN_CLIENTS.iter())
+        .chain([&include_str!("../schema/0013_sign_in_clients.sql")]);
+    for (index, sql) in thirteen.enumerate() {
+        raw.execute_batch(sql).expect("old schema");
+        raw.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
+            [index as i64 + 1],
+        )
+        .expect("old version");
+    }
+    let (limited, open) = (TenantId::random(), TenantId::random());
+    for (tenant, hard) in [(limited, Some(50_000i64)), (open, None)] {
+        raw.execute(
+            "INSERT INTO tenants (tenant_id, name, status, hard_bytes, rate, burst, created_at)
+             VALUES (?1, ?2, 0, ?3, 50, 200, 1)",
+            rusqlite::params![tenant.as_bytes().as_slice(), tenant.to_string(), hard],
+        )
+        .expect("tenant");
+    }
+    let rows = [
+        (
+            limited,
+            50_000i64,
+            None,
+            "equal to the tenant's quota: it got it by default",
+        ),
+        (
+            limited,
+            1_000_000,
+            None,
+            "above the tenant's quota: the smaller of the two is the tenant's",
+        ),
+        (limited, SHIPPED_DEFAULT, None, "the shipped default"),
+        (
+            limited,
+            10_000,
+            Some(10_000u64),
+            "below the tenant's quota: chosen",
+        ),
+        (
+            open,
+            SHIPPED_DEFAULT,
+            Some(SHIPPED_DEFAULT as u64),
+            "the shipped default, tenant without a quota: a lower custom default would shrink it",
+        ),
+        (
+            open,
+            5_000,
+            Some(5_000),
+            "a chosen quota, tenant without one",
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (tenant, hard, own, why) in rows {
+        let id = CacheId::random();
+        raw.execute(
+            "INSERT INTO caches (cache_id, tenant_id, display_name, retention_days, hard_bytes,
+                                 epoch, roster_version, live_bytes, pending_bytes, created_at)
+             VALUES (?1, ?2, ?3, 30, ?4, 0, 0, 0, 0, 1)",
+            rusqlite::params![
+                id.as_bytes().as_slice(),
+                tenant.as_bytes().as_slice(),
+                id.to_string(),
+                hard
+            ],
+        )
+        .expect("cache");
+        expected.push((tenant, id, own, hard, why));
+    }
+    drop(raw);
+
+    let store = SqliteStore::open(&dir.db()).expect("upgrade");
+    let stored_hard_bytes = |id: CacheId| -> i64 {
+        rusqlite::Connection::open(dir.db())
+            .expect("raw")
+            .query_row(
+                "SELECT hard_bytes FROM caches WHERE cache_id = ?1",
+                [id.as_bytes().as_slice()],
+                |row| row.get(0),
+            )
+            .expect("hard_bytes")
+    };
+    for (tenant, id, own, hard, why) in expected {
+        let found = store
+            .read(move |tx| tx.cache(&tenant, &id))
+            .await
+            .expect("read")
+            .expect("the cache survives");
+        assert_eq!(found.own_hard_bytes, own, "{why}");
+        assert_eq!(
+            stored_hard_bytes(id),
+            hard,
+            "the previous release still reads hard_bytes: {why}"
+        );
+    }
+
+    let (tenant, id) = (open, CacheId::random());
+    let mut made = cache(tenant);
+    made.id = id;
+    made.own_hard_bytes = None;
+    store
+        .transact(move |tx| tx.insert_cache(&made, 4_242))
+        .await
+        .expect("insert");
+    assert_eq!(
+        stored_hard_bytes(id),
+        4_242,
+        "a new cache's row holds the limit in force for the previous release"
+    );
+    let set = store
+        .transact(move |tx| {
+            let set = tx.set_cache_hard_bytes(&tenant, &id, Some(7), 7)?;
+            Ok((set, tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes))
+        })
+        .await
+        .expect("set");
+    assert_eq!((set, stored_hard_bytes(id)), ((true, Some(7)), 7));
+    let cleared = store
+        .transact(move |tx| {
+            let cleared = tx.set_cache_hard_bytes(&tenant, &id, None, 4_242)?;
+            let elsewhere = tx.set_cache_hard_bytes(&limited, &id, Some(9), 9)?;
+            Ok((
+                cleared,
+                tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes,
+                elsewhere,
+            ))
+        })
+        .await
+        .expect("clear");
+    assert_eq!(
+        (cleared, stored_hard_bytes(id)),
+        ((true, None, false), 4_242),
+        "a cache's own quota is set and cleared, with the limit in force, only within its tenant"
+    );
+}
+
+#[tokio::test]
+async fn deleting_an_entry_by_a_stale_segment_removes_nothing() {
+    let owner = tenant();
+    let owned = cache(owner.id);
+    let row = pack(owned.id);
+    let segment = |id: SegmentId| Segment {
+        cache: owned.id,
+        id,
+        pack: row.id,
+        offset: 24,
+        length: 10,
+        kind: SegmentKind::Artifact,
+        created_at: 1,
+        dead_since: None,
+    };
+    let (old, current) = (SegmentId::random(), SegmentId::random());
+    let (namespace, lookup_id) = ([7u8; 16], LookupId::random());
+    let entry = Entry {
+        cache: owned.id,
+        namespace,
+        lookup_id,
+        segment_id: current,
+        dict_id: None,
+        epoch: 0,
+        record: vec![1, 2, 3],
+        created_at: 1,
+    };
+    let (owner_row, owned_row, pack_row) = (owner.clone(), owned.clone(), row.clone());
+    let (old_row, current_row) = (segment(old), segment(current));
+    let dir = Scratch::new();
+    let store = SqliteStore::open(&dir.db()).expect("open");
+    store
+        .transact(move |tx| {
+            tx.insert_tenant(&owner_row)?;
+            tx.insert_cache(&owned_row, 1_000)?;
+            tx.insert_pack(&pack_row)?;
+            tx.insert_segment(&old_row)?;
+            tx.insert_segment(&current_row)?;
+            tx.insert_entry(&entry, 1)
+        })
+        .await
+        .expect("setup");
+    let cache_id = owned.id;
+    let delete = |segment: SegmentId| {
+        store.transact(move |tx| tx.delete_entry(&cache_id, &namespace, &lookup_id, &segment))
+    };
+    let exists = || {
+        store.read(move |tx| {
+            Ok(tx
+                .entries_naming_segment(&cache_id, &current)?
+                .iter()
+                .any(|found| found.lookup_id == lookup_id))
+        })
+    };
+
+    assert_eq!(
+        delete(old).await,
+        Ok(false),
+        "an entry created again under another segment is not the one that was read"
+    );
+    assert_eq!(exists().await, Ok(true), "the stale delete changed nothing");
+    assert_eq!(
+        delete(current).await,
+        Ok(true),
+        "the current segment deletes it"
+    );
+    assert_eq!(exists().await, Ok(false));
+    assert_eq!(
+        delete(current).await,
+        Ok(false),
+        "a second delete finds nothing"
     );
 }

@@ -9,6 +9,7 @@ mod audit;
 mod authenticate;
 mod cache_create;
 mod cache_info;
+mod cache_quota;
 mod commit_apply;
 mod commit_validate;
 mod credential_text;
@@ -104,6 +105,7 @@ pub use sign_in::{
 pub use sign_in_proof::MAX_PROOF_AGE_SECS;
 pub use tenant_bootstrap::AdminProof;
 pub use tenant_create::TenantSpec;
+pub use tenant_listing::ListedCache;
 pub use tenant_teardown::TeardownReport;
 pub use token_create::{NewCredential, TokenSpec};
 pub use upload_reserve::{PackRequest, UploadOutcome};

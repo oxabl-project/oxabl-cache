@@ -9,7 +9,11 @@ pub struct AdminCache {
     pub id: CacheId,
     pub display_name: String,
     pub retention_days: u64,
+    /// The hard quota in force.
     pub hard_bytes: u64,
+    /// The cache's own hard quota; `None` while it follows the tenant's.
+    #[serde(deserialize_with = "nullable")]
+    pub own_hard_bytes: Option<u64>,
     pub epoch: u64,
     pub roster_version: u64,
     pub live_bytes: u64,

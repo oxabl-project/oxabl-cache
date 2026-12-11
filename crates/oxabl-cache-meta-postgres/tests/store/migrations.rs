@@ -2,8 +2,9 @@
 
 use crate::support::{fresh, options};
 use oxabl_cache_core::Error;
+use oxabl_cache_core::domain::cache::Cache;
 use oxabl_cache_core::domain::oidc::{ClaimCondition, ClientSecret, FlowClient, FlowState, SignIn};
-use oxabl_cache_core::ids::TenantId;
+use oxabl_cache_core::ids::{CacheId, TenantId};
 use oxabl_cache_core::ports::MetadataStore;
 use oxabl_cache_e2e::postgres::Postgres;
 use oxabl_cache_meta_postgres::PostgresStore;
@@ -37,7 +38,10 @@ async fn nodes_starting_together_migrate_once() {
         .iter()
         .map(|row| row.get(0))
         .collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    assert_eq!(
+        versions,
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -463,4 +467,188 @@ async fn a_version_12_sign_in_upgrades_unchanged_and_its_flow_clients_round_trip
         rows, 0,
         "deleting the sign-in issuer deletes its flow clients"
     );
+}
+
+/// The shipped `[defaults] hard_quota`, 20 GiB.
+const SHIPPED_DEFAULT: i64 = 20 * 1024 * 1024 * 1024;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upgrade_lets_a_cache_with_a_default_quota_follow_its_tenant_and_keeps_a_chosen_one() {
+    let database = tokio::task::spawn_blocking(Postgres::shared)
+        .await
+        .expect("cluster")
+        .create_database()
+        .await
+        .expect("create database");
+    let client = database.connect().await.expect("sql");
+    client
+        .batch_execute(
+            "CREATE TABLE schema_migrations (version BIGINT PRIMARY KEY, applied_at BIGINT NOT NULL)",
+        )
+        .await
+        .expect("migrations table");
+    let thirteen = BEFORE_AUDIENCES
+        .iter()
+        .chain(BEFORE_SIGN_IN_CLIENTS.iter())
+        .chain([&include_str!("../../schema/0013_sign_in_clients.sql")]);
+    for (index, sql) in thirteen.enumerate() {
+        client.batch_execute(sql).await.expect("old schema");
+        client
+            .execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES ($1, 0)",
+                &[&(index as i64 + 1)],
+            )
+            .await
+            .expect("old version");
+    }
+    let (limited, open) = (TenantId::random(), TenantId::random());
+    for (tenant, hard) in [(limited, Some(50_000i64)), (open, None)] {
+        client
+            .execute(
+                "INSERT INTO tenants (tenant_id, name, status, hard_bytes, rate, burst, created_at)
+                 VALUES ($1, $2, 0, $3, 50, 200, 1)",
+                &[&tenant.as_bytes().as_slice(), &tenant.to_string(), &hard],
+            )
+            .await
+            .expect("tenant");
+    }
+    let rows = [
+        (
+            limited,
+            50_000i64,
+            None,
+            "equal to the tenant's quota: it got it by default",
+        ),
+        (
+            limited,
+            1_000_000,
+            None,
+            "above the tenant's quota: the smaller of the two is the tenant's",
+        ),
+        (limited, SHIPPED_DEFAULT, None, "the shipped default"),
+        (
+            limited,
+            10_000,
+            Some(10_000u64),
+            "below the tenant's quota: chosen",
+        ),
+        (
+            open,
+            SHIPPED_DEFAULT,
+            Some(SHIPPED_DEFAULT as u64),
+            "the shipped default, tenant without a quota: a lower custom default would shrink it",
+        ),
+        (
+            open,
+            5_000,
+            Some(5_000),
+            "a chosen quota, tenant without one",
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (tenant, hard, own, why) in rows {
+        let id = CacheId::random();
+        client
+            .execute(
+                "INSERT INTO caches (cache_id, tenant_id, display_name, retention_days, hard_bytes,
+                                     epoch, roster_version, live_bytes, pending_bytes, created_at)
+                 VALUES ($1, $2, $3, 30, $4, 0, 0, 0, 0, 1)",
+                &[
+                    &id.as_bytes().as_slice(),
+                    &tenant.as_bytes().as_slice(),
+                    &id.to_string(),
+                    &hard,
+                ],
+            )
+            .await
+            .expect("cache");
+        expected.push((tenant, id, own, hard, why));
+    }
+
+    let store = PostgresStore::connect(&options(&database))
+        .await
+        .expect("upgrade");
+    let stored_hard_bytes = async |id: CacheId| -> i64 {
+        client
+            .query_one(
+                "SELECT hard_bytes FROM caches WHERE cache_id = $1",
+                &[&id.as_bytes().as_slice()],
+            )
+            .await
+            .expect("hard_bytes")
+            .get(0)
+    };
+    for (tenant, id, own, hard, why) in expected {
+        let found = store
+            .read(move |tx| tx.cache(&tenant, &id))
+            .await
+            .expect("read")
+            .expect("the cache survives");
+        assert_eq!(found.own_hard_bytes, own, "{why}");
+        assert_eq!(
+            stored_hard_bytes(id).await,
+            hard,
+            "the previous release still reads hard_bytes: {why}"
+        );
+    }
+    let (tenant, id) = (limited, expected_first_chosen(&store, limited).await);
+    let set = store
+        .transact(move |tx| {
+            let set = tx.set_cache_hard_bytes(&tenant, &id, Some(7), 7)?;
+            Ok((set, tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes))
+        })
+        .await
+        .expect("set");
+    assert_eq!((set, stored_hard_bytes(id).await), ((true, Some(7)), 7));
+    let cleared = store
+        .transact(move |tx| {
+            let cleared = tx.set_cache_hard_bytes(&tenant, &id, None, 50_000)?;
+            let elsewhere = tx.set_cache_hard_bytes(&open, &id, Some(9), 9)?;
+            Ok((
+                cleared,
+                tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes,
+                elsewhere,
+            ))
+        })
+        .await
+        .expect("clear");
+    assert_eq!(
+        (cleared, stored_hard_bytes(id).await),
+        ((true, None, false), 50_000),
+        "a cache's own quota is set and cleared, with the limit in force, only within its tenant"
+    );
+
+    let made = Cache {
+        id: CacheId::random(),
+        tenant: open,
+        display_name: "made after the upgrade".to_owned(),
+        retention_days: 30,
+        own_hard_bytes: None,
+        epoch: 0,
+        roster_version: 0,
+        live_bytes: 0,
+        pending_bytes: 0,
+        created_at: 1,
+    };
+    let made_id = made.id;
+    store
+        .transact(move |tx| tx.insert_cache(&made, 4_242))
+        .await
+        .expect("insert");
+    assert_eq!(
+        stored_hard_bytes(made_id).await,
+        4_242,
+        "a new cache's row holds the limit in force for the previous release"
+    );
+}
+
+async fn expected_first_chosen(store: &PostgresStore, tenant: TenantId) -> CacheId {
+    store
+        .read(move |tx| tx.caches_of(&tenant))
+        .await
+        .expect("caches")
+        .into_iter()
+        .find(|cache| cache.own_hard_bytes.is_some())
+        .expect("a chosen quota")
+        .id
 }

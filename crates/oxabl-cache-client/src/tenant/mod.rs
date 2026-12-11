@@ -1,8 +1,9 @@
-//! The tenant administrator's API: tokens, issuers, sign-in, access policies and reads of the
-//! tenant's users, grants and policies.
+//! The tenant administrator's API: tokens, issuers, sign-in, access policies, the caches' own
+//! hard quotas and reads of the tenant's users, grants and policies.
 
 mod access_policies;
 mod cache_toml;
+mod caches;
 mod issuers;
 mod listings;
 mod sign_in;
@@ -28,6 +29,7 @@ use crate::me::Me;
 use crate::state::StateDirs;
 
 pub use access_policies::{AccessPolicyInfo, NewAccessPolicy};
+pub use caches::TenantCacheInfo;
 pub use issuers::{IssuerInfo, NewIssuer, RequiredClaim};
 pub use listings::{GrantInfo, PolicyInfo, UserInfo};
 pub use sign_in::{

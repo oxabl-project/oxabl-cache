@@ -24,6 +24,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (11, include_str!("../schema/0011_event_outbox.sql")),
     (12, include_str!("../schema/0012_webhooks.sql")),
     (13, include_str!("../schema/0013_sign_in_clients.sql")),
+    (14, include_str!("../schema/0014_cache_own_quota.sql")),
 ];
 
 /// The version whose rows [`default_audiences`] fills in.

@@ -4,8 +4,6 @@ import { openCache, panel, signIn } from './support/flows';
 
 /** The quota the bars are measured against. */
 const HARD_BYTES = 1_000_000_000;
-/** A new cache's quota, which the worker's other tests see. */
-const DEFAULT_HARD_BYTES = 20 * 1024 ** 3;
 const CACHE = 'Monorepo main';
 
 type Rgb = readonly [number, number, number];
@@ -157,7 +155,8 @@ function quotaBar(page: Page): Locator {
 }
 
 test.afterEach(({ world }) => {
-    world.setUsage(CACHE, { hard: DEFAULT_HARD_BYTES, live: 0, pending: 0 });
+    // A new cache has no quota of its own, which the worker's other tests see.
+    world.setUsage(CACHE, { hard: null, live: 0, pending: 0 });
 });
 
 for (const scheme of ['light', 'dark'] as const) {

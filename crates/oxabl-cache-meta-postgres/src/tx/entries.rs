@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use tokio_postgres::Row;
 
 const TRUSTED: [u8; 16] = [0; 16];
-const REF_COLUMNS: &str = "e.ns, e.lookup_id, e.segment_id, e.dict_id, a.access_day";
+const REF_COLUMNS: &str = "e.ns, e.lookup_id, e.segment_id, e.dict_id, a.access_day, e.created_at";
 const REF_FROM: &str = "FROM entry_access a JOIN entries e \
      ON e.cache_id = a.cache_id AND e.ns = a.ns AND e.lookup_id = a.lookup_id";
 
@@ -21,6 +21,7 @@ fn ref_of(row: &Row) -> Result<EntryRef> {
         segment_id: SegmentId::from_bytes(row.blob(2)?),
         dict_id: row.opt_blob(3)?.map(SegmentId::from_bytes),
         access_day: row.int(4)?,
+        created_at: row.int(5)?,
     })
 }
 
@@ -306,21 +307,27 @@ impl EntriesTx for PgTx<'_> {
         cache: &CacheId,
         namespace: &NamespaceKey,
         lookup_id: &LookupId,
+        segment: &SegmentId,
     ) -> Result<bool> {
         self.execute(
-            "DELETE FROM entry_access WHERE cache_id = $1 AND ns = $2 AND lookup_id = $3",
+            "DELETE FROM entry_access WHERE cache_id = $1 AND ns = $2 AND lookup_id = $3
+             AND EXISTS (SELECT 1 FROM entries WHERE cache_id = $1 AND ns = $2
+                         AND lookup_id = $3 AND segment_id = $4)",
             args![
                 cache.as_bytes().as_slice(),
                 namespace.as_slice(),
-                lookup_id.as_bytes().as_slice()
+                lookup_id.as_bytes().as_slice(),
+                segment.as_bytes().as_slice()
             ],
         )?;
         let deleted = self.execute(
-            "DELETE FROM entries WHERE cache_id = $1 AND ns = $2 AND lookup_id = $3",
+            "DELETE FROM entries WHERE cache_id = $1 AND ns = $2 AND lookup_id = $3
+             AND segment_id = $4",
             args![
                 cache.as_bytes().as_slice(),
                 namespace.as_slice(),
-                lookup_id.as_bytes().as_slice()
+                lookup_id.as_bytes().as_slice(),
+                segment.as_bytes().as_slice()
             ],
         )?;
         Ok(deleted == 1)

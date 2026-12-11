@@ -1,8 +1,12 @@
-import { Link } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { Button } from '@ui-sdk/react/button';
+import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field';
+import { Input } from '@ui-sdk/react/input';
 import { useState } from 'react';
 import CacheTomlPanel, { type CacheTomlView } from '../parts/CacheTomlPanel';
 import Facts from '../parts/Facts';
 import FirstCacheGuide from '../parts/FirstCacheGuide';
+import { noticeOf } from '../parts/notice';
 import { formatBytes } from '../parts/format';
 import { usePlace } from '../parts/organization';
 import OwnerPanels, { type SignInView, type VaultView } from '../parts/OwnerPanels';
@@ -88,6 +92,7 @@ export default function Cache({ overview, cache_toml, vault, join_requests, sign
                     )}
                     <Panel id="quota" title="Quota and usage">
                         <QuotaFacts cache={overview.value} />
+                        {overview.value.tenant_admin && <OwnQuotaForm cache={overview.value} />}
                     </Panel>
                     <TenantPanels data={tenant} now={overview.value.now} />
                 </>
@@ -124,13 +129,103 @@ function QuotaFacts({ cache }: { cache: Overview }) {
             {quota.hard_bytes > 0 && <UsageMeter quota={quota} name={cache.display_name} />}
             <Facts
                 rows={[
-                    ['Hard quota', formatBytes(quota.hard_bytes)],
+                    [
+                        'Hard quota',
+                        <span
+                            key="hard"
+                            data-quota-source={
+                                quota.own_hard_bytes === null || quota.own_hard_bytes > quota.hard_bytes
+                                    ? 'tenant'
+                                    : 'own'
+                            }
+                        >
+                            {formatBytes(quota.hard_bytes)},{' '}
+                            {quota.own_hard_bytes === null
+                                ? "the tenant's: it follows the tenant's quota"
+                                : quota.own_hard_bytes > quota.hard_bytes
+                                  ? `the tenant's, which is below this cache's own limit of ${formatBytes(quota.own_hard_bytes)}`
+                                  : "this cache's own limit"}
+                        </span>,
+                    ],
                     ['Live', formatBytes(quota.live_bytes)],
                     ['Pending', formatBytes(quota.pending_bytes)],
                     ['Stored (billed)', formatBytes(quota.stored_bytes)],
                     ['Reclaimable', formatBytes(quota.reclaimable_bytes)],
                 ]}
             />
+        </div>
+    );
+}
+
+/**
+ * A tenant admin gives the cache its own hard quota, at most the tenant's, or lets it follow the
+ * tenant's again. The cache server checks the bound and says the tenant's quota when it refuses.
+ */
+function OwnQuotaForm({ cache }: { cache: Overview }) {
+    const { base } = usePlace();
+    const notice = noticeOf(usePage().flash['notice']);
+    const own = cache.quota.own_hard_bytes;
+    const [gib, setGib] = useState(own === null ? '' : String(Math.round((own / 2 ** 30) * 1000) / 1000));
+    const [busy, setBusy] = useState(false);
+    const path = `${base}/caches/${encodeURIComponent(cache.id)}/quota`;
+    const save = (): void => {
+        setBusy(true);
+        router.put(path, { gib: gib.trim() }, { onFinish: () => setBusy(false) });
+    };
+    const follow = (): void => {
+        setBusy(true);
+        router.delete(path, { onFinish: () => setBusy(false) });
+    };
+
+    return (
+        <div
+            role="group"
+            aria-labelledby="own-quota"
+            className="flex max-w-2xl flex-col items-start gap-3 border-t pt-6"
+        >
+            <h3 id="own-quota" className="text-body">
+                This cache&apos;s limit
+            </h3>
+            <p>
+                A cache without a limit of its own follows the tenant&apos;s hard quota: a plan change or an
+                operator&apos;s edit applies to it at once. Give it a limit of its own, at most the tenant&apos;s, to
+                keep it smaller. When the tenant&apos;s quota is later lowered below that limit, the tenant&apos;s is in
+                force until it rises above it again. The tenant&apos;s quota also bounds all the tenant&apos;s caches
+                together.
+            </p>
+            {notice?.kind === 'error' ? (
+                <p className="notice error" role="alert">
+                    {notice.message}
+                </p>
+            ) : (
+                <p className="notice min-h-[1.75rem]" role="status">
+                    {notice?.message ?? ''}
+                </p>
+            )}
+            <Field className="flex w-full flex-col gap-1">
+                <FieldLabel>Own limit in GiB</FieldLabel>
+                <Input
+                    value={gib}
+                    onValueChange={(value) => setGib(value)}
+                    inputMode="decimal"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={16}
+                />
+                <FieldDescription className="notice text-code">
+                    Such as 50 or 0.5; at most three decimals.
+                </FieldDescription>
+            </Field>
+            <div className="flex flex-wrap gap-4">
+                <Button data-variant="solid" disabled={busy || gib.trim() === ''} onClick={save}>
+                    Set this cache&apos;s limit
+                </Button>
+                {own !== null && (
+                    <Button disabled={busy} onClick={follow}>
+                        Follow the tenant&apos;s quota
+                    </Button>
+                )}
+            </div>
         </div>
     );
 }

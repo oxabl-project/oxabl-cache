@@ -116,7 +116,11 @@ pub struct Grant {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quota {
+    /// The cache's hard quota: its own, or else the tenant's.
     pub hard_bytes: u64,
+    /// The cache's own hard quota; `None` while it follows the tenant's.
+    #[serde(deserialize_with = "nullable")]
+    pub own_hard_bytes: Option<u64>,
     pub live_bytes: u64,
     pub pending_bytes: u64,
     pub stored_bytes: u64,

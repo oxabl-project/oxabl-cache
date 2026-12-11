@@ -119,6 +119,10 @@ pub fn public_router<B: Backend>(app: Arc<App<B>>) -> Router {
             delete(tenant::caches::delete::<B>),
         )
         .route(
+            "/v1/tenant/caches/{cache}/quota",
+            put(tenant::caches::put_quota::<B>),
+        )
+        .route(
             "/v1/tenant/caches/{cache}/owner-keys",
             get(tenant::owner_keys::get::<B>).put(tenant::owner_keys::put::<B>),
         )

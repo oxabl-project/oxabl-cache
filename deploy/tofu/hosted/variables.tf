@@ -207,7 +207,7 @@ variable "oidc_issuer_allowlist" {
 }
 
 variable "default_hard_quota" {
-  description = "Default hard quota of a new tenant."
+  description = "A cache's hard quota when neither the cache nor its tenant has one ([defaults] hard_quota)."
   type        = string
   default     = "20GiB"
 }

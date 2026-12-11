@@ -27,6 +27,7 @@ pub(crate) async fn get<B: Backend>(
                 "roster_version": cache.roster_version,
                 "quota": {
                     "hard_bytes": cache.quota.hard_bytes,
+                    "own_hard_bytes": cache.quota.own_hard_bytes,
                     "live_bytes": cache.quota.live_bytes,
                     "pending_bytes": cache.quota.pending_bytes,
                     "stored_bytes": cache.quota.stored_bytes,

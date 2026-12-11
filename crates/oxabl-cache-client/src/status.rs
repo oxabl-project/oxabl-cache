@@ -11,7 +11,11 @@ use crate::roster_summary::{MemberSummary, RosterSummary};
 /// The cache's byte accounting, as the server reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Quota {
+    /// The hard quota in force.
     pub hard_bytes: u64,
+    /// The cache's own hard quota; `None` while it follows its tenant's.
+    #[serde(default)]
+    pub own_hard_bytes: Option<u64>,
     pub live_bytes: u64,
     pub pending_bytes: u64,
     pub stored_bytes: u64,

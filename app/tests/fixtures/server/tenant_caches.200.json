@@ -8,6 +8,7 @@
         "hard_bytes": 21474836480,
         "id": "c_271x3mc4eh5arcpz4vnk6ea5dt",
         "live_bytes": 0,
+        "own_hard_bytes": null,
         "pending_bytes": 0,
         "retention_days": 30,
         "roster_version": 0

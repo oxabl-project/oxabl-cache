@@ -139,8 +139,10 @@ export interface World {
     readonly roster: (cache: string) => Promise<RosterFacts>;
     /** The roster high-water mark and the client id of a sealed vault. */
     readonly openVault: (sealed: string, passphrase: string) => Promise<{ high_water: number; client_id: string }>;
-    /** Sets a cache's quota in the server's metadata, as uploads and commits would. */
-    readonly setUsage: (name: string, usage: { hard: number; live: number; pending: number }) => void;
+    /** Sets a cache's own quota (`null`: it follows the tenant's) and its bytes in the server's metadata, as uploads and commits would. */
+    readonly setUsage: (name: string, usage: { hard: number | null; live: number; pending: number }) => void;
+    /** Sets the tenant's hard quota in bytes (`null`: none) as the operator does, keeping its other limits. */
+    readonly setTenantQuota: (hard: number | null) => Promise<void>;
     /** `GET /v1/auth/login-config` for a tenant, as `oxabl-cache login` reads it before it has a session. */
     readonly loginConfig: (tenant: string) => Promise<Record<string, unknown>>;
     /** `POST /v1/auth/oidc` for a tenant: the status, as `oxabl-cache login` gets it. */
@@ -774,7 +776,7 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                     database.exec('PRAGMA busy_timeout = 5000');
                     const changed = database
                         .prepare(
-                            'UPDATE caches SET hard_bytes = ?, live_bytes = ?, pending_bytes = ? WHERE display_name = ?',
+                            'UPDATE caches SET own_hard_bytes = ?, live_bytes = ?, pending_bytes = ? WHERE display_name = ?',
                         )
                         .run(usage.hard, usage.live, usage.pending, cache);
                     if (changed.changes !== 1) {
@@ -783,6 +785,20 @@ export async function startWorld(parallelIndex: number): Promise<World> {
                 } finally {
                     database.close();
                 }
+            },
+            setTenantQuota: async (hard) => {
+                const path = `/admin/v1/tenants/${made.tenant}`;
+                const current = (await call(started.listening.admin, started.operator, 'GET', path)) as {
+                    egress_bytes: number | null;
+                    rate: number;
+                    burst: number;
+                };
+                await call(started.listening.admin, started.operator, 'PUT', `${path}/quota`, {
+                    hard_bytes: hard,
+                    egress_bytes: current.egress_bytes,
+                    rate: current.rate,
+                    burst: current.burst,
+                });
             },
             loginConfig: async (tenant) =>
                 (await call(server, '', 'GET', `/v1/auth/login-config?tenant=${tenant}`)) as Record<string, unknown>,

@@ -57,7 +57,7 @@ pub struct WebhookAdmin {
 }
 
 /// `<prefix>_` and lowercase base32 text, so that an id never changes the path it is put in.
-fn is_id(text: &str, prefix: &str) -> bool {
+pub(super) fn is_id(text: &str, prefix: &str) -> bool {
     text.strip_prefix(prefix).is_some_and(|rest| {
         !rest.is_empty()
             && rest

@@ -190,9 +190,13 @@ impl World {
     }
 
     pub fn commit(&self, client: &Client, pack_id: &str, frame: &[u8]) -> Response {
+        self.commit_in(client, &self.cache, pack_id, frame)
+    }
+
+    fn commit_in(&self, client: &Client, cache: &str, pack_id: &str, frame: &[u8]) -> Response {
         client.binary(
             "POST",
-            &self.path(&format!("/packs/{pack_id}/commit")),
+            &format!("/v1/caches/{cache}/packs/{pack_id}/commit"),
             frame,
         )
     }
@@ -205,11 +209,23 @@ impl World {
         pack: &Pack,
         entries: &[Entry],
     ) -> (String, Vec<format::CommitStatus>) {
+        self.publish_in(client, &self.cache, ns, pack, entries)
+    }
+
+    /// [`World::publish`] in another cache of the server.
+    pub fn publish_in(
+        &self,
+        client: &Client,
+        cache: &str,
+        ns: format::Namespace,
+        pack: &Pack,
+        entries: &[Entry],
+    ) -> (String, Vec<format::CommitStatus>) {
         let namespace = match ns {
             format::Namespace::Trusted => "trusted",
             format::Namespace::Personal => "personal",
         };
-        let reserved = self.reserve_bytes(client, namespace, &pack.bytes);
+        let reserved = self.reserve_bytes_in(client, cache, namespace, &pack.bytes);
         assert_eq!(
             reserved.status,
             200,
@@ -221,7 +237,7 @@ impl World {
         let put = self.put_slot(&slot, &pack.bytes);
         assert_eq!(put.status, 200, "{}", String::from_utf8_lossy(&put.body));
         let pack_id = slot["pack_id"].as_str().expect("pack id").to_owned();
-        let committed = self.commit(client, &pack_id, &frames::commit(ns, pack, entries));
+        let committed = self.commit_in(client, cache, &pack_id, &frames::commit(ns, pack, entries));
         assert_eq!(
             committed.status,
             200,

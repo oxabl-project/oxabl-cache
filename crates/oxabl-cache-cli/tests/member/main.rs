@@ -21,6 +21,7 @@ mod owners;
 mod roster_guards;
 mod secrets;
 mod tenant_access_policy;
+mod tenant_cache_quota;
 mod tenant_issuer;
 mod tenant_reads;
 mod tenant_session;

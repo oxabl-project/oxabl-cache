@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "bad_request",
+      "message": "hard_bytes may not exceed the tenant's hard quota of 53687091200 bytes",
+      "request_id": "7g9b4atjpjw2x38zst90ty1y85",
+      "retryable": false
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/v1/tenant/caches/c_271x3mc4eh5arcpz4vnk6ea5dt/quota",
+  "status": 400
+}

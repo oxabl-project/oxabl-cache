@@ -4,7 +4,7 @@ use crate::domain::cache::CacheQuota;
 use crate::domain::principal::Caller;
 use crate::domain::scope::Scope;
 use crate::engine::Engine;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::ids::CacheId;
 use crate::limits::{COMMIT_ENTRIES, LOOKUP_IDS, PACK_BYTES};
 use crate::ports::{Clock, MetadataStore, ObjectStore, PackAssembler, StoreCapabilities};
@@ -49,18 +49,25 @@ where
     A: PackAssembler,
     C: Clock,
 {
-    /// Describes a cache. Needs `read`.
+    /// Describes a cache. Needs `read` on it, or `tenant:admin` of its tenant: the
+    /// description holds no entry.
     pub async fn cache_info(&self, caller: &Caller, cache: CacheId) -> Result<CacheInfo> {
         let caller = caller.clone();
-        let (found, dictionary_version, totals) = self
+        let (found, tenant_hard_bytes, dictionary_version, totals) = self
             .meta
             .read(move |tx| {
-                let found = scoped_cache(tx, &caller, &cache, Scope::Read)?;
+                let found = if caller.is_tenant_admin() {
+                    tx.cache(&caller.tenant, &cache)?.ok_or(Error::NotFound)?
+                } else {
+                    scoped_cache(tx, &caller, &cache, Scope::Read)?
+                };
+                let tenant_hard_bytes = tx.tenant(&found.tenant)?.and_then(|t| t.hard_bytes);
                 let dictionary_version = tx.dictionary_pointer(&cache)?.map_or(0, |p| p.version);
                 let totals = tx.pack_totals(&cache)?;
-                Ok((found, dictionary_version, totals))
+                Ok((found, tenant_hard_bytes, dictionary_version, totals))
             })
             .await?;
+        let hard_bytes = found.hard_bytes(tenant_hard_bytes, self.config.default_hard_bytes);
         Ok(CacheInfo {
             id: found.id,
             display_name: found.display_name,
@@ -74,7 +81,8 @@ where
                 pack_bytes: PACK_BYTES,
             },
             quota: CacheQuota {
-                hard_bytes: found.hard_bytes,
+                hard_bytes,
+                own_hard_bytes: found.own_hard_bytes,
                 live_bytes: found.live_bytes,
                 pending_bytes: found.pending_bytes,
                 stored_bytes: totals.stored_bytes,

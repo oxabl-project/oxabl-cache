@@ -55,7 +55,13 @@ publish.
   brings flow client ids adds a table and rewrites no row: every existing sign-in keeps its
   client id for every flow. A node of the previous release ignores flow client ids, so name
   them only once every node runs it, and roll out the server before an app release that
-  sends `admin.clients` at tenant creation.
+  sends `admin.clients` at tenant creation. The release that brings schema 14 (a cache
+  follows its tenant's quota) adds `caches.own_hard_bytes` and keeps `caches.hard_bytes`: a
+  node of this release still writes the limit in force at write time into `hard_bytes`, so a
+  node of the previous release reads a valid quota during the rollout. Migration 15, in the
+  release after it, drops `caches.hard_bytes`. Roll out the server before the app release
+  that reads `own_hard_bytes`: that app fails to read `GET /v1/me`, a cache's page and the
+  tenant's cache list from an older server.
 
 ## Configuration
 
@@ -112,7 +118,7 @@ batch = 500                                   # objects or rows per teardown ste
 
 [defaults]
 retention_days = 30
-hard_quota = "20GiB"                          # at most the tenant's hard quota
+hard_quota = "20GiB"                          # a cache's, when neither it nor its tenant has one
 soft_quota_ratio = 0.9
 rate = 50
 burst = 200
@@ -679,6 +685,10 @@ another person than the administrator who named the client id (on an IdP whose s
 differ per client, such as Entra ID, the client id can never be completed: use one client
 for every flow there), or that another tenant holds the client id (it is now `held`;
 settle it with the dispute route).
+`cache_quota_changed` is written for each change of a cache's own hard quota through
+`PUT /v1/tenant/caches/{cache}/quota` (`request_id`, `tenant`, `principal`, `cache`, and
+`own_hard_bytes`, `null` when the cache follows its tenant again); a refused change writes
+none.
 
 Every new administrator also raises an `admin.bound` event for the event sink, in the
 same transaction as the binding (protocol.md, "Event sink").
@@ -847,13 +857,37 @@ Quotas:
   the hard quota. Above 90% of hard, eviction runs down to 80% (architecture.md).
   Each user's personal namespace is capped at 10% of the cache's hard quota. A
   `trusted` upload that would exceed the hard quota first evicts personal entries,
-  oldest first, in its own admission transaction (architecture.md, "Quotas").
+  oldest first, in its own admission transaction (architecture.md, "Quotas"). For a
+  tenant with a hard quota, eviction also works across its caches: when their live bytes
+  together pass 90% of the tenant's quota, the garbage collector evicts personal entries of
+  all its caches first, then the oldest trusted entries of all its caches, down to 80%.
   Bytes awaiting compaction or the grace (`reclaimable_bytes`) are reported
   separately and billed as stored bytes, but never drive eviction.
-- **A cache's hard quota is at most its tenant's.** Creating a cache with a larger
-  `hard_bytes` is a 400; a cache created without one gets `[defaults] hard_quota`, or the
-  tenant's hard quota when that is smaller. Lowering a tenant's quota leaves its caches'
-  quotas as they are; the tenant's own limits below still bound them.
+- **A cache without its own hard quota follows its tenant's.** The server resolves a
+  cache's hard quota at every check (admission, eviction, quota events and every report):
+  the smaller of the cache's own limit and the tenant's hard quota; with only one of them,
+  that one; with neither, `[defaults] hard_quota`. A plan change or a console edit of the
+  tenant's quota so applies at once to every cache that has no limit of its own. A tenant
+  administrator gives a cache its own limit, more than 0 and at most the tenant's (400
+  otherwise), or clears it: `oxabl-cache tenant cache quota set 50GiB` or `clear`
+  (client.md), `PUT /v1/tenant/caches/{cache}/quota` (protocol.md), or the cache's page in
+  the app. A create with `hard_bytes` sets the cache's own limit, more than 0 and at most
+  the tenant's. Lowering a tenant's quota below a cache's own limit puts the tenant's
+  quota in force for that cache; the own limit stays stored and is in force again once the
+  tenant's quota rises above it. Each change writes a `cache_quota_changed` line (Audit
+  lines). Reports show both: `hard_bytes` is the limit in force, `own_hard_bytes` the
+  cache's own as stored, or `null`.
+- **Upgrade to schema 14.** Before it, a cache always stored a hard quota, and one created
+  without `hard_bytes` stored the default or the tenant's quota of that day. The migration
+  cannot tell that value from a chosen one. For a tenant with a hard quota, a cache follows
+  the tenant when its stored quota is the shipped `[defaults] hard_quota` (20 GiB,
+  21474836480 bytes) or at least the tenant's current quota: under the smaller-of rule such
+  a quota is never in force over the tenant's. Every other stored quota stays the cache's own
+  limit, and so does every quota of a cache whose tenant has none, the shipped default
+  included, so that a custom, smaller `[defaults] hard_quota` never shrinks it. A cache made
+  under an older, smaller tenant quota keeps that value as its own limit: clear it with
+  `oxabl-cache tenant cache quota clear --cache c_…`. Schema 14 keeps `caches.hard_bytes`
+  for the previous release's nodes (Upgrades); migration 15 drops it.
 - **Stored-bytes ceiling**: 3x the hard quota, counting every byte that is `pending`,
   `live` or in grace, per cache and, for a tenant with a hard quota, over all of the
   tenant's caches, deleted caches included until the garbage collector removes their
@@ -953,7 +987,8 @@ The protocol's error table lists every status and code (protocol.md, "Error enve
 | `server.listen is not set and neither is PORT` | `serve` has no address. | Set `server.listen`, or run where `PORT` is set. |
 | `403 forbidden: the public listener accepts scoped operator tokens only` | The unscoped token was sent to the public listener. | Use a scoped token there, or the admin listener. |
 | `429 rate_limited` on `/admin/v1` of the public listener | Refused attempts emptied the operator bucket. | Wait for `Retry-After`; look for the source in the `operator_refused` lines. |
-| `quota_exceeded` when creating a cache, or `hard_bytes may not exceed the tenant's hard quota` | The tenant holds `max_caches` caches, or the cache asks for more than the tenant's quota. | Delete a cache, raise `max_caches` or the tenant's quota, or ask for less. |
+| `quota_exceeded` when creating a cache, or `hard_bytes may not exceed the tenant's hard quota` | The tenant holds `max_caches` caches, or the cache asks for more than the tenant's quota (at create or `tenant cache quota set`). | Delete a cache, raise `max_caches` or the tenant's quota, or ask for less. |
+| A cache's `hard_bytes` stays below the tenant's quota after the tenant's was raised | The cache has its own limit (`own_hard_bytes` is not `null`): set at create, by a tenant administrator, or kept by the schema 14 upgrade. | `oxabl-cache tenant cache quota clear --cache c_…`, or clear it on the cache's page in the app; the cache then follows the tenant's quota. |
 | `<file> is readable by other users; chmod 600 it` (warning at start) | A secret file the server reads (the TLS key, the Postgres password, the store's secret, the claim-hash key) has group or other bits. | `chmod 600` it. On Fly the warning is expected (deploy-fly.md, "Notes"). |
 | `an operator token already exists; init mints the first one only` | `init` ran twice. | Use the token you stored, or mint another with `oxabl-cache-admin operator-token create` or `oxabl-cache-server operator-token create --scopes …`. |
 | `database schema version N is newer than this release knows` | An older binary meets a database that a newer release wrote. | Run the newer release, or restore a database backup from before the upgrade. |

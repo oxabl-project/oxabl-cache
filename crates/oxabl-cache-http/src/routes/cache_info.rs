@@ -37,6 +37,7 @@ pub(crate) async fn get<B: Backend>(
             },
             "quota": {
                 "hard_bytes": info.quota.hard_bytes,
+                "own_hard_bytes": info.quota.own_hard_bytes,
                 "live_bytes": info.quota.live_bytes,
                 "pending_bytes": info.quota.pending_bytes,
                 "stored_bytes": info.quota.stored_bytes,
