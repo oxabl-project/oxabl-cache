@@ -6,6 +6,7 @@ import { openCache, signIn, signInAsAdmin, signInUrl } from './support/flows';
 import { newSubject, signInWith } from './support/members';
 import { logIn, mailedLink, signUp, newEmail, verifiedAccount } from './support/accounts';
 import { Authenticator, logOut, turnOnTwoFactor } from './support/two_factor';
+import { expectFieldError } from './support/fields';
 import { invite, newOrganization } from './support/organizations';
 import { cachePage, makeOwner, newOwnedCache, requestRow, unlock } from './support/owner';
 import { confirmPassword, namePair, openWizard, organizationWithTenant, testSignIn } from './support/wizard';
@@ -451,7 +452,7 @@ const HOSTED_PAGES: readonly (readonly [string, (page: Page, app: RunningApp, wo
             await logIn(page, app, email);
             await page.getByLabel('Code', { exact: true }).fill('000000');
             await page.getByRole('button', { name: 'Continue' }).click();
-            await expect(page.getByText('The code is wrong.')).toBeVisible();
+            await expectFieldError(page, 'Code', 'The code is wrong.');
         },
     ],
     [

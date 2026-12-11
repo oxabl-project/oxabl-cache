@@ -1,6 +1,7 @@
 import { expect, policyTest } from './support/fixtures';
 import { PASSWORD, expectNowhere, logIn, verifiedAccount, watchResponses } from './support/accounts';
 import { giveCode, logInWithCode, logOut, turnOnTwoFactor } from './support/two_factor';
+import { expectFieldError } from './support/fields';
 
 policyTest(
     'an account turns two-factor sign-in on with the QR code, and sees its recovery codes once',
@@ -53,7 +54,7 @@ policyTest(
         await logIn(page, app, email);
         await page.getByLabel('Code', { exact: true }).fill('000000');
         await page.getByRole('button', { name: 'Continue' }).click();
-        await expect(page.getByText('The code is wrong.')).toBeVisible();
+        await expectFieldError(page, 'Code', 'The code is wrong.');
         await expect(page).toHaveURL(`${app.origin}/two-factor-challenge`);
         await giveCode(page, authenticator);
         await expect(page).toHaveURL(`${app.origin}/account`);
@@ -67,7 +68,7 @@ policyTest(
         await logIn(page, app, email);
         await page.getByLabel('Code', { exact: true }).fill(codes[0] ?? '');
         await page.getByRole('button', { name: 'Continue' }).click();
-        await expect(page.getByText('The code is wrong.')).toBeVisible();
+        await expectFieldError(page, 'Code', 'The code is wrong.');
     },
 );
 
@@ -86,7 +87,7 @@ policyTest(
         await expect(page).toHaveURL(`${app.origin}/confirm-password/two-factor`);
         await page.getByLabel('Code', { exact: true }).fill('000000');
         await page.getByRole('button', { name: 'Continue' }).click();
-        await expect(page.getByText('The code is wrong.')).toBeVisible();
+        await expectFieldError(page, 'Code', 'The code is wrong.');
         await expect(page).toHaveURL(`${app.origin}/confirm-password/two-factor`);
         await giveCode(page, authenticator);
         await expect(page).toHaveURL(`${app.origin}/account/two-factor`);
