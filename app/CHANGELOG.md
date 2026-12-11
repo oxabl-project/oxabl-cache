@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.4.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-app-v0.3.0...oxabl-cache-app-v0.4.0) (2026-12-11)
+
+
+### Features
+
+* a caches limit follows its tenants quota, and a tenant admin sees every cache ([2c3b668](https://github.com/oxabl-project/oxabl-cache/commit/2c3b6683408ad401648fe8d7ae8d531d931dee98))
+* **app:** create the first cache from the browser and guide its owner ([a9188b9](https://github.com/oxabl-project/oxabl-cache/commit/a9188b9166c0b87fc09599187b2699f9a49e88f6))
+* **app:** create the first cache in the browser and guide its owner ([0ac024c](https://github.com/oxabl-project/oxabl-cache/commit/0ac024c0faebe01f5c3ff8e3e81927609ce7b745))
+* **app:** hold a gated write while the person re-authenticates ([83f4c8c](https://github.com/oxabl-project/oxabl-cache/commit/83f4c8cc2d4eae765d22b4aa5d2482804be31c2f))
+* **app:** offer cache.toml with and without [login], and name the minimum client ([d65fcd4](https://github.com/oxabl-project/oxabl-cache/commit/d65fcd43fe4968afe6589ee3ec98d1a29b3d3e0c))
+* **app:** show and set a cache's own limit on its page ([02dd1fd](https://github.com/oxabl-project/oxabl-cache/commit/02dd1fdeb10fba243f2d401beb22dcd614f358f8))
+* **app:** show the login command with the server and tenant filled in ([e25c048](https://github.com/oxabl-project/oxabl-cache/commit/e25c0486ecf97b777540f7f4cb55e442551260c0))
+* **app:** the cache.toml panel names the client from the file's format ([008252d](https://github.com/oxabl-project/oxabl-cache/commit/008252d9549835a62d07a3ef6f5209fa4d0b2644))
+* name the minimum client for a cache.toml with [login], and offer the file without it ([4de5e51](https://github.com/oxabl-project/oxabl-cache/commit/4de5e5156486a87218ab746e0ec3c1c99dec6293))
+* versioned cache.toml, login without a repository, sessions bound to their server ([2c8975f](https://github.com/oxabl-project/oxabl-cache/commit/2c8975f63936b451c9b25486f0876b6b8bae6c61))
+
+
+### Bug Fixes
+
+* **app:** a held write ends when the person leaves the confirmation, and Back never sends it again ([2e269ca](https://github.com/oxabl-project/oxabl-cache/commit/2e269ca37dae9e979b564e8b5ff157e80c39d5ac))
+* **app:** answer the review of the first-cache flow ([7af4219](https://github.com/oxabl-project/oxabl-cache/commit/7af42190fd6c9358bd1f98719ce079b64e48cf8a))
+* **app:** compare the resolved origin before following the recovery answer ([ad9a110](https://github.com/oxabl-project/oxabl-cache/commit/ad9a110693a4d7b56a5ef94484c18d92c7c6d48b))
+* **app:** count only a provider's own return as a confirmation page ([1890a23](https://github.com/oxabl-project/oxabl-cache/commit/1890a2334290577cb3d4154d2d3167dc719d7523))
+* **app:** follow the checked URL itself in the recovery button ([a8adae4](https://github.com/oxabl-project/oxabl-cache/commit/a8adae4b17ae93ddde6e7892fb0e72cb69f57147))
+* **app:** keep the notice of a failed recovery and send the denied sign-in back to the settings ([5758226](https://github.com/oxabl-project/oxabl-cache/commit/57582266f7404b667f92ac71b60fccdda6a9b92d))
+* **app:** keep the write a re-authentication interrupts ([4c15a47](https://github.com/oxabl-project/oxabl-cache/commit/4c15a4732f1799bce5a2d25973e715aa1189c94e))
+* **app:** name the tenant's quota when it is below a cache's own limit, and test the quota routes' guards ([a63311b](https://github.com/oxabl-project/oxabl-cache/commit/a63311b7983c2e4c8a4e7ad639e62e80575630f7))
+* **app:** read a pasted cache.toml with the client's parser ([19718ac](https://github.com/oxabl-project/oxabl-cache/commit/19718ace62a92ec0f6be1ae4139cd0a5cc9043dc))
+
 ## [0.3.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-app-v0.2.0...oxabl-cache-app-v0.3.0) (2026-12-06)
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-format-v0.4.0...oxabl-cache-format-v0.5.0) (2026-12-11)
+
+
+### Features
+
+* **format:** move the cache.toml parser and format table into oxabl-cache-format ([7299b36](https://github.com/oxabl-project/oxabl-cache/commit/7299b368a6add37ab6a6d0aa60afce71428c29a4))
+* versioned cache.toml, login without a repository, sessions bound to their server ([2c8975f](https://github.com/oxabl-project/oxabl-cache/commit/2c8975f63936b451c9b25486f0876b6b8bae6c61))
+
 ## [0.4.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-format-v0.3.0...oxabl-cache-format-v0.4.0) (2026-12-05)
 
 
