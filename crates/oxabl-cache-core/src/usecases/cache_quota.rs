@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::ids::CacheId;
 use crate::ports::TxScope;
 use crate::ports::{Clock, MetadataStore, ObjectStore, PackAssembler};
-use crate::usecases::cache_create::check_own_hard_bytes;
+use crate::usecases::cache_create::{check_own_hard_bytes, check_own_nonzero};
 
 impl<M, S, A, C> Engine<M, S, A, C>
 where
@@ -27,11 +27,7 @@ where
         own_hard_bytes: Option<u64>,
     ) -> Result<(Cache, u64)> {
         caller.require_tenant_admin()?;
-        if own_hard_bytes == Some(0) {
-            return Err(Error::bad_request(
-                "hard_bytes must be more than 0, or null to follow the tenant's quota",
-            ));
-        }
+        check_own_nonzero(own_hard_bytes)?;
         let tenant = caller.tenant;
         let default_hard_bytes = self.config.default_hard_bytes;
         self.meta

@@ -31,8 +31,8 @@ where
 {
     /// Creates a cache in the caller's tenant. Needs `tenant:admin`. A display name
     /// is unique within the tenant: a second cache of that name is `Conflict(Exists)`.
-    /// A cache's own hard quota is at most its tenant's: a larger one is `BadRequest`. A
-    /// tenant holds at most
+    /// A cache's own hard quota is more than 0 and at most its tenant's: otherwise
+    /// `BadRequest`. A tenant holds at most
     /// [`max_caches_per_tenant`](crate::Config::max_caches_per_tenant) caches; one more is
     /// `QuotaExceeded`.
     pub async fn create_cache(&self, caller: &Caller, spec: CacheSpec) -> Result<CacheId> {
@@ -40,6 +40,7 @@ where
         if spec.owner_keys.is_empty() || spec.display_name.is_empty() {
             return Err(Error::bad_request("a cache needs a name and an owner key"));
         }
+        check_own_nonzero(spec.hard_bytes)?;
         let cache = Cache {
             id: CacheId::random(),
             tenant: caller.tenant,
@@ -97,6 +98,16 @@ where
             })
             .await
     }
+}
+
+/// Refuses a cache's own hard quota of 0, which would refuse every write.
+pub(crate) fn check_own_nonzero(own: Option<u64>) -> Result<()> {
+    if own == Some(0) {
+        return Err(Error::bad_request(
+            "hard_bytes must be more than 0, or null to follow the tenant's quota",
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses a cache's own hard quota above its tenant's.

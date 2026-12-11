@@ -871,7 +871,7 @@ Quotas:
   administrator gives a cache its own limit, more than 0 and at most the tenant's (400
   otherwise), or clears it: `oxabl-cache tenant cache quota set 50GiB` or `clear`
   (client.md), `PUT /v1/tenant/caches/{cache}/quota` (protocol.md), or the cache's page in
-  the app. A create with `hard_bytes` sets the cache's own limit, at most the tenant's.
+  the app. A create with `hard_bytes` sets the cache's own limit, more than 0 and at most the tenant's.
   Lowering a tenant's quota below a cache's own limit puts the tenant's quota in force for
   that cache; the own limit stays stored and is in force again once the tenant's quota rises
   above it. Each change writes a `cache_quota_changed` line (Audit lines). Reports show

@@ -91,8 +91,9 @@ where
     }
 
     /// One round reads the oldest `gc_batch` entries of each cache in the scope, keeps the
-    /// oldest `gc_batch` of them all, and removes them cache by cache until the tenant is
-    /// at the target. Each round removes at least one entry or ends the scope.
+    /// oldest `gc_batch` of them all, and removes them oldest first, one transaction for
+    /// each run of entries of the same cache, until the tenant is at the target. A scope
+    /// ends when a read returns no entries.
     async fn evict_tenant(
         &self,
         tenant: TenantId,
@@ -118,6 +119,9 @@ where
                     .read(move |tx| {
                         let mut all = Vec::new();
                         for id in ids {
+                            if tx.cache(&tenant, &id)?.is_none() {
+                                continue;
+                            }
                             for entry in tx.oldest_entries(&id, scope, batch)? {
                                 all.push((id, entry));
                             }
@@ -125,22 +129,25 @@ where
                         Ok(all)
                     })
                     .await?;
-                // A stable sort keeps each cache's own order among entries of one day.
-                oldest.sort_by_key(|(_, entry)| entry.access_day);
+                if oldest.is_empty() {
+                    break;
+                }
+                oldest.sort_by_key(|(_, entry)| (entry.access_day, entry.created_at));
                 oldest.truncate(batch);
-                let mut chosen: Vec<(CacheId, Vec<EntryRef>)> = Vec::new();
+                let mut runs: Vec<(CacheId, Vec<EntryRef>)> = Vec::new();
                 for (id, entry) in oldest {
-                    match chosen.iter_mut().find(|(chosen_id, _)| *chosen_id == id) {
-                        Some((_, entries)) => entries.push(entry),
-                        None => chosen.push((id, vec![entry])),
+                    match runs.last_mut() {
+                        Some((run_id, entries)) if *run_id == id => entries.push(entry),
+                        _ => runs.push((id, vec![entry])),
                     }
                 }
-                let mut removed_in_round = 0;
-                let mut reached = false;
-                for (id, entries) in chosen {
+                for (id, entries) in runs {
                     let now = self.now();
                     let (removed, at_target) = self
                         .gc_transact_in(TxScope::TenantCache(tenant, id), move |tx| {
+                            if tx.cache(&tenant, &id)?.is_none() {
+                                return Ok((0, false));
+                            }
                             let (live, _) = tx.tenant_bytes(&tenant)?;
                             if live <= target {
                                 return Ok((0, true));
@@ -148,21 +155,14 @@ where
                             let excess = live - target;
                             let removal =
                                 remove_entries(tx, &id, &entries, now, |freed| freed >= excess)?;
-                            Ok((removal.entries, removal.freed_bytes >= excess))
+                            let (live, _) = tx.tenant_bytes(&tenant)?;
+                            Ok((removal.entries, live <= target))
                         })
                         .await?;
-                    removed_in_round += removed;
+                    total += removed;
                     if at_target {
-                        reached = true;
-                        break;
+                        return Ok(total);
                     }
-                }
-                total += removed_in_round;
-                if reached {
-                    return Ok(total);
-                }
-                if removed_in_round == 0 {
-                    break;
                 }
             }
         }

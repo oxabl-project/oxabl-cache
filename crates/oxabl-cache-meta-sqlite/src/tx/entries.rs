@@ -11,7 +11,7 @@ use rusqlite::{Row, params, params_from_iter};
 
 const CHUNK: usize = 400;
 const TRUSTED: [u8; 16] = [0; 16];
-const REF_COLUMNS: &str = "e.ns, e.lookup_id, e.segment_id, e.dict_id, a.access_day";
+const REF_COLUMNS: &str = "e.ns, e.lookup_id, e.segment_id, e.dict_id, a.access_day, e.created_at";
 const REF_FROM: &str = "FROM entry_access a JOIN entries e \
      ON e.cache_id = a.cache_id AND e.ns = a.ns AND e.lookup_id = a.lookup_id";
 
@@ -22,6 +22,7 @@ fn ref_of(row: &Row<'_>) -> rusqlite::Result<EntryRef> {
         segment_id: SegmentId::from_bytes(row.blob(2)?),
         dict_id: row.opt_blob(3)?.map(SegmentId::from_bytes),
         access_day: row.get(4)?,
+        created_at: row.get(5)?,
     })
 }
 

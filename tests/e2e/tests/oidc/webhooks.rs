@@ -919,7 +919,7 @@ async fn a_full_cache_tells_its_quota_webhook() {
         .admin(
             "POST",
             "/v1/tenant/caches",
-            Some(&json!({"display_name": "full", "hard_bytes": 0,
+            Some(&json!({"display_name": "full", "hard_bytes": 72,
                          "owner_keys": ["07".repeat(32)]})),
         )
         .await;
@@ -934,6 +934,31 @@ async fn a_full_cache_tells_its_quota_webhook() {
         )
         .await;
     assert_eq!(token.status, 201, "{}", token.body);
+    let writer = world
+        .env
+        .admin(
+            "POST",
+            "/v1/tenant/tokens",
+            Some(&json!({"name": "full-writer", "scopes": ["write:trusted"], "caches": [full]})),
+        )
+        .await;
+    assert_eq!(writer.status, 201, "{}", writer.body);
+    let held = world
+        .env
+        .server
+        .api(
+            &token_of(&writer),
+            "POST",
+            &format!("/v1/caches/{full}/uploads"),
+            Some(&json!({"namespace": "trusted", "packs": [{
+                "client_ref": "0".repeat(32),
+                "size": 72,
+                "sha256": "A".repeat(43) + "=",
+            }]})),
+        )
+        .await;
+    assert_eq!(held.status, 200, "{}", held.body);
+    assert_eq!(held.json()["packs"][0]["status"], "ok", "{}", held.body);
     let added = world
         .hooks_call(
             &token_of(&token),
@@ -958,7 +983,7 @@ async fn a_full_cache_tells_its_quota_webhook() {
     assert_eq!(events[0]["kind"], "quota.full");
     assert_eq!(
         events[0]["data"],
-        json!({"cache": full, "used_bytes": 0, "quota_bytes": 0})
+        json!({"cache": full, "used_bytes": 72, "quota_bytes": 72})
     );
     assert!(on_path(&world.receiver.deliveries(), "/hooks/quota")[0].signed_by(&secret));
 }

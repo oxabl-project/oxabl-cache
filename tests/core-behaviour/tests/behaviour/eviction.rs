@@ -246,6 +246,58 @@ async fn stored_bytes_are_capped_at_three_times_the_hard_quota_even_when_live_by
 }
 
 #[tokio::test]
+async fn a_following_cache_is_capped_on_stored_bytes_by_its_tenants_quota_not_the_default() {
+    let config = Config {
+        default_hard_bytes: 50_000,
+        ..Config::default()
+    };
+    let env = Env::with(config, 1 << 30).await;
+    env.engine
+        .set_cache_hard_bytes(&env.admin, env.cache, None)
+        .await
+        .expect("follow the tenant");
+    env.engine
+        .set_tenant_limits(
+            env.tenant,
+            TenantLimits {
+                hard_bytes: Some(100_000),
+                egress_bytes: None,
+                rate: 50,
+                burst: 200,
+            },
+        )
+        .await
+        .expect("tenant quota");
+    for round in 0..20u32 {
+        let built = env.artifacts(&seeds(round * 10, 4), SEGMENT);
+        let UploadOutcome::Reserved { pack, url } = env
+            .reserve(&env.ci, Trusted, &built)
+            .await
+            .expect("reserve")
+        else {
+            panic!("round {round} is refused");
+        };
+        env.put_through_url(&url, pack, &built.bytes).expect("put");
+        let entries = (0..4).map(|i| entry(round * 10 + i, i)).collect();
+        env.commit(&env.ci, pack, Trusted, &built, entries)
+            .await
+            .expect("commit");
+        env.engine
+            .purge(&env.cache_admin, env.cache, PurgeScope::BelowEpoch(1))
+            .await
+            .expect("purge");
+    }
+    let quota = env.info().await.quota;
+    assert_eq!(quota.live_bytes, 0, "every entry was purged");
+    assert!(
+        quota.stored_bytes > 3 * 50_000,
+        "stored bytes ({}) passed three times the configured default, which does not apply \
+         to a cache that follows its tenant's 100,000",
+        quota.stored_bytes
+    );
+}
+
+#[tokio::test]
 async fn a_cache_without_its_own_quota_is_evicted_against_its_tenants_current_quota() {
     let env = Env::with(Config::default(), 1 << 30).await;
     fill(&env, &env.ci, Trusted, 1000, 35).await;
