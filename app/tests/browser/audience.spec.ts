@@ -229,6 +229,8 @@ test('a pasted cache.toml the client refuses is refused with the client’s mess
             'unknown key `notes` in the cache configuration',
         ],
         [`${valid}issuer = "https://other.example.com"\n`, 'duplicate key'],
+        // The client reads a file without [login]; the form refuses it, as it pins no sign-in.
+        [withoutLogin, 'has no [login] issuer'],
     ];
 
     for (const [file, message] of refusals) {
