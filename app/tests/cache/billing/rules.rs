@@ -289,6 +289,7 @@ async fn paid_within_the_grace_nothing_is_suspended(app: Application) {
 
 #[laravel::test(app = billed)]
 async fn not_paid_the_daily_job_suspends_after_the_grace_and_a_later_payment_resumes(app: Application) {
+    app.freeze_second();
     let http = cache_server();
     let suspension = recorded_suspension();
     let team = team_with_tenant().await;

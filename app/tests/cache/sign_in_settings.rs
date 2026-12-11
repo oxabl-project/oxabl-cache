@@ -960,6 +960,7 @@ fn panels_with_flows() -> Vec<Recorded> {
 
 #[laravel::test]
 async fn the_page_shows_each_flow_with_its_state_and_whether_it_has_a_secret(app: Application) {
+    app.freeze_second();
     let flows = Recorded::load("sign_in_flows.200").body.expect("a body");
     let _http = serve(&panels_with_flows());
 

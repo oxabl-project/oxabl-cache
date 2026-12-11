@@ -1,6 +1,7 @@
 import { expect, policyTest } from './support/fixtures';
 import { expectNowhere, mailedLink, newEmail, verifiedAccount, watchResponses } from './support/accounts';
 import { invite, newOrganization } from './support/organizations';
+import { expectFieldError } from './support/fields';
 
 policyTest(
     'an owner invites a second account, which joins through the mailed link whose token stays out of every page',
@@ -46,7 +47,7 @@ policyTest(
         await page.getByRole('button', { name: 'Create the organization' }).click();
 
         await expect(page).toHaveURL(`${app.origin}/orgs/create`);
-        await expect(page.getByText('Use 1 to 64 characters: ASCII letters, digits, spaces')).toBeVisible();
+        await expectFieldError(page, 'Name', /^Use 1 to 64 characters: ASCII letters, digits, spaces/u);
         await page.goto(`${app.origin}/orgs`);
         await expect(page.getByText('You are in no organization yet.')).toBeVisible();
 
