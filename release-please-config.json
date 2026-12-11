@@ -23,6 +23,11 @@
           "type": "toml",
           "path": "/fuzz/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value=='oxabl-cache-format')].version"
+        },
+        {
+          "type": "toml",
+          "path": "/app/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value=='oxabl-cache-format')].version"
         }
       ]
     },

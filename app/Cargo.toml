@@ -23,6 +23,9 @@ base64 = "0.22"
 getrandom = "0.4"
 hmac = "0.13"
 mimalloc = "0.1"
+# The `.oxabl/cache.toml` format table the client reads with, so the panel names the same minimum
+# client. Without the `cache-toml` feature the crate has no dependencies.
+oxabl-cache-format = { path = "../crates/oxabl-cache-format" }
 # The QR code of a two-factor secret, which the app draws as SVG itself. No dependencies.
 qrcodegen = "=1.8.0"
 serde = { version = "1", features = ["derive"] }
