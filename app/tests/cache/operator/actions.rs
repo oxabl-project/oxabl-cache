@@ -19,6 +19,7 @@ fn recorded_body(name: &str) -> Value {
 
 #[laravel::test(app = hosted_console)]
 async fn the_list_shows_each_tenant_with_its_month_and_its_organization(app: Application) {
+    app.freeze_second();
     let http = admin_server("tenant_active.200");
     let user = operator("op@example.test").await;
     let listed = recorded_body("tenants_list.200");
@@ -191,6 +192,7 @@ async fn the_health_page_reads_the_servers_report(app: Application) {
 
 #[laravel::test(app = hosted_console)]
 async fn one_tenant_shows_its_hold_its_usage_and_no_billing_without_an_organization(app: Application) {
+    app.freeze_second();
     let http = admin_server("tenant_suspended.200");
     let user = operator("op@example.test").await;
     let suspended_at = recorded_body("tenant_suspended.200")["suspended_at"]
@@ -221,6 +223,7 @@ async fn one_tenant_shows_its_hold_its_usage_and_no_billing_without_an_organizat
 
 #[laravel::test(app = hosted_console)]
 async fn a_suspension_and_a_resume_call_the_server_and_are_audited_with_the_reason(app: Application) {
+    app.freeze_second();
     let (logs, _guard) = Logs::capture();
     let http = admin_server("tenant_active.200");
     let user = operator("op@example.test").await;
