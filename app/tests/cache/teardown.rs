@@ -333,6 +333,7 @@ async fn an_organization_without_a_tenant_goes_at_once(app: Application) {
 
 #[laravel::test(app = hosted)]
 async fn an_organization_with_a_tenant_suspends_it_and_closes_its_pages(app: Application) {
+    app.freeze_second();
     let tenant = recorded_tenant();
     let team = Team::new(NAME, Some(&tenant)).await;
     furnish(&team.organization).await;
@@ -592,6 +593,7 @@ async fn a_held_delete_whose_suspension_moved_moves_delete_after(app: Applicatio
 
 #[laravel::test(app = hosted)]
 async fn a_held_delete_with_the_same_suspension_waits_for_the_next_day(app: Application) {
+    app.freeze_second();
     // The server's clock runs behind: the tenant was suspended when the organization says.
     let delete_after = plus_31_days(suspended_at("tenant_suspended.200"));
     let http = held_then(Recorded::load("tenant_suspended.200"));
