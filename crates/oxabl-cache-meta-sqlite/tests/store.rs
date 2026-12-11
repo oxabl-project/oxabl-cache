@@ -150,7 +150,7 @@ async fn the_schema_refuses_rows_that_break_its_invariants() {
     store
         .transact(move |tx| {
             tx.insert_tenant(&owner_row)?;
-            tx.insert_cache(&owned_row)?;
+            tx.insert_cache(&owned_row, 1_000)?;
             tx.insert_pack(&pack_row)
         })
         .await
@@ -610,7 +610,7 @@ async fn an_upgrade_lets_a_cache_with_a_default_quota_follow_its_tenant_and_keep
             limited,
             1_000_000,
             None,
-            "above the tenant's quota: it can never be in force",
+            "above the tenant's quota: the smaller of the two is the tenant's",
         ),
         (limited, SHIPPED_DEFAULT, None, "the shipped default"),
         (
@@ -622,8 +622,8 @@ async fn an_upgrade_lets_a_cache_with_a_default_quota_follow_its_tenant_and_keep
         (
             open,
             SHIPPED_DEFAULT,
-            None,
-            "the shipped default, tenant without a quota",
+            Some(SHIPPED_DEFAULT as u64),
+            "the shipped default, tenant without a quota: a lower custom default would shrink it",
         ),
         (
             open,
@@ -647,38 +647,71 @@ async fn an_upgrade_lets_a_cache_with_a_default_quota_follow_its_tenant_and_keep
             ],
         )
         .expect("cache");
-        expected.push((tenant, id, own, why));
+        expected.push((tenant, id, own, hard, why));
     }
     drop(raw);
 
     let store = SqliteStore::open(&dir.db()).expect("upgrade");
-    for (tenant, id, own, why) in expected {
+    let stored_hard_bytes = |id: CacheId| -> i64 {
+        rusqlite::Connection::open(dir.db())
+            .expect("raw")
+            .query_row(
+                "SELECT hard_bytes FROM caches WHERE cache_id = ?1",
+                [id.as_bytes().as_slice()],
+                |row| row.get(0),
+            )
+            .expect("hard_bytes")
+    };
+    for (tenant, id, own, hard, why) in expected {
         let found = store
             .read(move |tx| tx.cache(&tenant, &id))
             .await
             .expect("read")
             .expect("the cache survives");
         assert_eq!(found.own_hard_bytes, own, "{why}");
+        assert_eq!(
+            stored_hard_bytes(id),
+            hard,
+            "the previous release still reads hard_bytes: {why}"
+        );
     }
 
     let (tenant, id) = (open, CacheId::random());
     let mut made = cache(tenant);
     made.id = id;
-    let own = store
+    made.own_hard_bytes = None;
+    store
+        .transact(move |tx| tx.insert_cache(&made, 4_242))
+        .await
+        .expect("insert");
+    assert_eq!(
+        stored_hard_bytes(id),
+        4_242,
+        "a new cache's row holds the limit in force for the previous release"
+    );
+    let set = store
         .transact(move |tx| {
-            tx.insert_cache(&made)?;
-            let set = tx.set_cache_hard_bytes(&tenant, &id, Some(7))?;
-            let after_set = tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes;
-            let cleared = tx.set_cache_hard_bytes(&tenant, &id, None)?;
-            let after_clear = tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes;
-            let elsewhere = tx.set_cache_hard_bytes(&limited, &id, Some(7))?;
-            Ok((set, after_set, cleared, after_clear, elsewhere))
+            let set = tx.set_cache_hard_bytes(&tenant, &id, Some(7), 7)?;
+            Ok((set, tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes))
         })
         .await
         .expect("set");
+    assert_eq!((set, stored_hard_bytes(id)), ((true, Some(7)), 7));
+    let cleared = store
+        .transact(move |tx| {
+            let cleared = tx.set_cache_hard_bytes(&tenant, &id, None, 4_242)?;
+            let elsewhere = tx.set_cache_hard_bytes(&limited, &id, Some(9), 9)?;
+            Ok((
+                cleared,
+                tx.cache(&tenant, &id)?.expect("cache").own_hard_bytes,
+                elsewhere,
+            ))
+        })
+        .await
+        .expect("clear");
     assert_eq!(
-        own,
-        (true, Some(7), true, None, false),
-        "a cache's own quota is set and cleared, and only within its tenant"
+        (cleared, stored_hard_bytes(id)),
+        ((true, None, false), 4_242),
+        "a cache's own quota is set and cleared, with the limit in force, only within its tenant"
     );
 }

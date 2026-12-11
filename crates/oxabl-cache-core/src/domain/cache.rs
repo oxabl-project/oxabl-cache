@@ -29,13 +29,17 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// The hard limit of this cache, resolved at every check: its own limit; without one,
-    /// the tenant's hard quota, or `default_hard_bytes` for a tenant with none. A tenant
-    /// quota lowered below an own limit leaves it: the tenant's quota bounds admission apart.
+    /// The hard limit of this cache, resolved at every check: the smaller of its own limit
+    /// and the tenant's hard quota; with only one of them, that one; with neither,
+    /// `default_hard_bytes`. An own limit above a lowered tenant quota stays stored and is
+    /// in force again once the tenant's quota rises above it.
     pub fn hard_bytes(&self, tenant_hard_bytes: Option<u64>, default_hard_bytes: u64) -> u64 {
-        self.own_hard_bytes
-            .or(tenant_hard_bytes)
-            .unwrap_or(default_hard_bytes)
+        match (self.own_hard_bytes, tenant_hard_bytes) {
+            (Some(own), Some(tenant)) => own.min(tenant),
+            (Some(own), None) => own,
+            (None, Some(tenant)) => tenant,
+            (None, None) => default_hard_bytes,
+        }
     }
 }
 

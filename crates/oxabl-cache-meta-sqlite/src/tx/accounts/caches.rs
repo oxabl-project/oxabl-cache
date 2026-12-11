@@ -27,12 +27,12 @@ pub(in crate::tx) fn cache_of(row: &Row<'_>) -> rusqlite::Result<Cache> {
 }
 
 impl CachesTx for SqliteTx<'_> {
-    fn insert_cache(&mut self, cache: &Cache) -> Result<bool> {
+    fn insert_cache(&mut self, cache: &Cache, hard_bytes: u64) -> Result<bool> {
         let changed = self
             .conn
             .prepare_cached(&format!(
-                "INSERT INTO caches ({CACHE_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                "INSERT INTO caches ({CACHE_COLUMNS}, hard_bytes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT (cache_id) DO NOTHING"
             ))
             .db()?
@@ -47,6 +47,7 @@ impl CachesTx for SqliteTx<'_> {
                 int(cache.live_bytes),
                 int(cache.pending_bytes),
                 cache.created_at,
+                int(hard_bytes),
             ])
             .db()?;
         Ok(changed == 1)
@@ -72,11 +73,12 @@ impl CachesTx for SqliteTx<'_> {
         tenant: &TenantId,
         id: &CacheId,
         own_hard_bytes: Option<u64>,
+        hard_bytes: u64,
     ) -> Result<bool> {
         let changed = self
             .conn
             .prepare_cached(
-                "UPDATE caches SET own_hard_bytes = ?3
+                "UPDATE caches SET own_hard_bytes = ?3, hard_bytes = ?4
                  WHERE cache_id = ?1 AND tenant_id = ?2 AND deleted_at IS NULL",
             )
             .db()?
@@ -84,6 +86,7 @@ impl CachesTx for SqliteTx<'_> {
                 id.as_bytes().as_slice(),
                 tenant.as_bytes().as_slice(),
                 own_hard_bytes.map(int),
+                int(hard_bytes),
             ])
             .db()?;
         Ok(changed == 1)

@@ -33,6 +33,11 @@ pub async fn run(
         }
         CacheQuotaCommand::Set { size, cache } => {
             let bytes = parse_size(&size)?;
+            if bytes == 0 {
+                return Err(Failure::usage(
+                    "a cache's own quota must be more than 0; `clear` lets it follow the tenant's",
+                ));
+            }
             admin
                 .set_cache_hard_bytes(&pick(cache)?, Some(bytes))
                 .await?

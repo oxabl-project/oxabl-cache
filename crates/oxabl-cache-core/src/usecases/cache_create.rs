@@ -57,6 +57,7 @@ where
         let id = cache.id;
         let keys = spec.owner_keys;
         let most = self.config.max_caches_per_tenant;
+        let default_hard_bytes = self.config.default_hard_bytes;
         self.meta
             .transact_in(TxScope::Tenant(cache.tenant), move |tx| {
                 if tx.cache_name_taken(&cache.tenant, &cache.display_name)? {
@@ -67,7 +68,8 @@ where
                 if tx.cache_count(&cache.tenant)? >= u64::from(most) {
                     return Err(Error::QuotaExceeded);
                 }
-                if !tx.insert_cache(&cache)? {
+                let in_force = cache.hard_bytes(tenant.hard_bytes, default_hard_bytes);
+                if !tx.insert_cache(&cache, in_force)? {
                     return Err(Error::Conflict(Conflict::Exists));
                 }
                 tx.set_owner_keys(&cache.id, &keys)

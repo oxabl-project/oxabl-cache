@@ -57,6 +57,9 @@ fn metric(server: &Server, series: &str) -> Option<f64> {
     })
 }
 
+/// Counts of quota notices: the tenant's warnings and full notices, then the cache's.
+type Notices = (i64, i64, i64, i64);
+
 /// Outbox rows matching `filter`, an SQL condition.
 fn outbox(server: &Server, filter: &str) -> i64 {
     rows::count(
@@ -456,9 +459,14 @@ fn a_quota_notice_repeats_only_after_usage_falls_below_75_percent() {
         return;
     }
     let sink = Sink::start("events-quota");
+    // Eviction only above 100%: the steps lower the limit in force below the live bytes, and
+    // this test counts notices of those bytes, which eviction at 90% would delete.
     let world = World::build(
         "events-quota",
-        sink.options(Options::default()),
+        sink.options(Options {
+            extra: "[defaults]\nsoft_quota_ratio = 1.0\n",
+            ..Options::default()
+        }),
         json!({}),
         json!({"hard_bytes": 3_700}),
     );
@@ -494,58 +502,83 @@ fn a_quota_notice_repeats_only_after_usage_falls_below_75_percent() {
             &format!("kind = '{kind}' AND data LIKE '%\"cache\":null%'"),
         )
     };
-    let steps: [(u64, (i64, i64), &str); 7] = [
-        (3_529, (1, 0), "85%: a warning"),
-        (3_896, (1, 0), "77%: no new notice above 75%"),
-        (3_333, (1, 0), "90%: still warned"),
-        (3_000, (1, 1), "100%: full"),
-        (3_797, (1, 1), "79%: no new notice"),
-        (4_285, (1, 1), "70%: below 75%, nothing raised"),
+    let cache_notices = |kind: &str| {
+        outbox(
+            server,
+            &format!("kind = '{kind}' AND data NOT LIKE '%\"cache\":null%'"),
+        )
+    };
+    let counts = || {
+        (
+            tenant_notices("quota.warning"),
+            tenant_notices("quota.full"),
+            cache_notices("quota.warning"),
+            cache_notices("quota.full"),
+        )
+    };
+    // The cache's limit is the smaller of its own 3,700 and the tenant's quota.
+    let steps: [(u64, Notices, &str); 7] = [
+        (
+            3_529,
+            (1, 0, 1, 0),
+            "85%: a warning; the cache, at 85% of 3,529, was already warned",
+        ),
+        (
+            3_896,
+            (1, 0, 1, 0),
+            "77%: no new notice above 75%; the cache is at 81% of its own 3,700",
+        ),
+        (3_333, (1, 0, 1, 0), "90%: still warned"),
+        (
+            3_000,
+            (1, 1, 1, 1),
+            "100%: full, and the cache too, whose limit is the tenant's 3,000",
+        ),
+        (3_797, (1, 1, 1, 1), "79%: no new notice"),
+        (
+            4_285,
+            (1, 1, 1, 1),
+            "70%: below 75%, nothing raised; the cache stays at 81% of its own",
+        ),
         (
             3_614,
-            (2, 1),
+            (2, 1, 1, 1),
             "83%: a warning again after the fall below 75%",
         ),
     ];
     for (bytes, want, why) in steps {
         tenant_quota(bytes);
         let started = std::time::Instant::now();
-        let mut got = (
-            tenant_notices("quota.warning"),
-            tenant_notices("quota.full"),
-        );
+        let mut got = counts();
         while got != want && started.elapsed() < DELIVERY {
             std::thread::sleep(Duration::from_millis(100));
-            got = (
-                tenant_notices("quota.warning"),
-                tenant_notices("quota.full"),
-            );
+            got = counts();
         }
         std::thread::sleep(Duration::from_millis(1500));
-        got = (
-            tenant_notices("quota.warning"),
-            tenant_notices("quota.full"),
-        );
+        got = counts();
         assert_eq!(got, want, "{why}");
     }
-    assert_eq!(
-        outbox(
-            server,
-            "kind LIKE 'quota.%' AND data NOT LIKE '%\"cache\":null%'"
-        ),
-        1,
-        "the cache's warning was raised once"
-    );
     assert!(
         sink.receiver.wait_until(DELIVERY, |r| {
-            r.accepted_of("quota.warning").len() == 3 && r.accepted_of("quota.full").len() == 1
+            r.accepted_of("quota.warning").len() == 3 && r.accepted_of("quota.full").len() == 2
         }),
         "the notices arrive"
     );
-    let full = &sink.receiver.accepted_of("quota.full")[0];
+    let full = |cache: Value| {
+        sink.receiver
+            .accepted_of("quota.full")
+            .into_iter()
+            .find(|event| event["data"]["cache"] == cache)
+            .expect("a full notice")
+    };
     assert_eq!(
-        full["data"],
+        full(Value::Null)["data"],
         json!({"tenant": world.tenant, "cache": null, "used_bytes": 3_000, "quota_bytes": 3_000})
+    );
+    let cache_full = full(json!(world.cache));
+    assert_eq!(
+        cache_full["data"]["quota_bytes"], 3_000,
+        "the cache's notice names the limit in force, the tenant's"
     );
     let cache = sink
         .receiver
@@ -908,4 +941,97 @@ fn a_sink_url_that_is_not_https_on_a_public_address_is_refused_at_start() {
         !weak.contains(short),
         "the refusal quotes the secret: {weak}"
     );
+}
+
+/// The checks of a cache whose limit in force is 100,000 bytes, taken from its tenant's
+/// quota: `me` reports it, one user's personal bytes are at most 10% of it, and usage at
+/// 82% of it raises one warning for the cache, naming it.
+fn the_cache_is_held_to_100_000_bytes(world: &World, sink: &Sink, own_hard_bytes: Value) {
+    let me = world.ci.json("GET", "/v1/me", None).json();
+    let quota = &me["caches"][0]["quota"];
+    assert_eq!(
+        (&quota["hard_bytes"], &quota["own_hard_bytes"]),
+        (&json!(100_000), &own_hard_bytes),
+        "me reports the limit in force: {me}"
+    );
+    let over = world.reserve(&world.dev, "personal", 10_001);
+    assert_eq!(
+        over.json()["packs"][0]["status"],
+        "quota_exceeded",
+        "one user's personal bytes are at most 10% of the limit in force"
+    );
+    let under = world.reserve(&world.dev, "personal", 10_000);
+    assert_eq!(under.json()["packs"][0]["status"], "ok", "10% fits");
+    let pack = frames::pack(world.cache_bytes, &[72_000]);
+    world.publish(
+        &world.ci,
+        format::Namespace::Trusted,
+        &pack,
+        &[frames::Entry::new(frames::lookup_id(), 0)],
+    );
+    let warned = format!(
+        "kind = 'quota.warning' AND data LIKE '%\"cache\":\"{}\"%'",
+        world.cache
+    );
+    assert_eq!(
+        wait_for_rows(&world.server, &warned, 1),
+        1,
+        "the cache at 82% of the limit in force is warned"
+    );
+    std::thread::sleep(QUIET);
+    assert_eq!(outbox(&world.server, &warned), 1, "once");
+    assert!(
+        sink.receiver.wait_until(DELIVERY, |r| {
+            r.accepted_of("quota.warning")
+                .iter()
+                .any(|event| event["data"]["cache"] == world.cache.as_str())
+        }),
+        "the cache's warning arrives"
+    );
+    let warning = sink
+        .receiver
+        .accepted_of("quota.warning")
+        .into_iter()
+        .find(|event| event["data"]["cache"] == world.cache.as_str())
+        .expect("the cache's warning");
+    assert_eq!(
+        warning["data"]["quota_bytes"], 100_000,
+        "the notice names the limit in force"
+    );
+}
+
+#[test]
+fn a_cache_that_follows_its_tenant_is_capped_warned_and_reported_by_the_tenants_quota() {
+    if !netns::enter(&ADDRESSES) {
+        return;
+    }
+    let sink = Sink::start("events-follow");
+    let world = World::build(
+        "events-follow",
+        sink.options(Options::default()),
+        json!({"hard_bytes": 100_000}),
+        json!({}),
+    );
+    the_cache_is_held_to_100_000_bytes(&world, &sink, Value::Null);
+}
+
+#[test]
+fn a_cache_whose_own_quota_is_above_a_lowered_tenant_quota_is_held_to_the_tenants() {
+    if !netns::enter(&ADDRESSES) {
+        return;
+    }
+    let sink = Sink::start("events-own-above");
+    let world = World::build(
+        "events-own-above",
+        sink.options(Options::default()),
+        json!({"hard_bytes": 1_000_000}),
+        json!({"hard_bytes": 1_000_000}),
+    );
+    let lowered = world.server.admin_call(
+        "PUT",
+        &format!("/admin/v1/tenants/{}/quota", world.tenant),
+        Some(&json!({"hard_bytes": 100_000, "rate": 50, "burst": 200})),
+    );
+    assert_eq!(lowered.status, 200);
+    the_cache_is_held_to_100_000_bytes(&world, &sink, json!(1_000_000));
 }

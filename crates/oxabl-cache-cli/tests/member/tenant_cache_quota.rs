@@ -59,6 +59,20 @@ async fn the_administrator_sets_and_clears_a_caches_own_quota_and_a_member_is_re
         .cli(&["tenant", "cache", "quota", "set", "10GB"])
         .exits(2);
     assert!(bad.stderr.contains("GiB"), "{}", bad.stderr);
+    let zero = admin
+        .cli(&["tenant", "cache", "quota", "set", "0GiB"])
+        .exits(2);
+    assert!(
+        zero.stderr.contains("more than 0"),
+        "an own quota of 0 would refuse every write: {}",
+        zero.stderr
+    );
+    let kept = admin.cli(&["tenant", "cache", "quota", "show"]).ok().json();
+    assert_eq!(
+        kept["own_hard_bytes"],
+        json!(10_u64 << 30),
+        "0 changed nothing"
+    );
 
     let cleared = admin
         .cli(&["tenant", "cache", "quota", "clear", "--cache", &env.cache])

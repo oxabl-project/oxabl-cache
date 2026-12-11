@@ -449,7 +449,8 @@ pub enum CacheQuotaCommand {
         #[arg(long)]
         cache: Option<String>,
     },
-    /// Give the cache its own hard quota, at most the tenant's.
+    /// Give the cache its own hard quota, more than 0 and at most the tenant's. When the
+    /// tenant's quota is later lowered below it, the tenant's is in force.
     Set {
         /// The size: bytes, or an integer with KiB, MiB, GiB or TiB, such as 50GiB.
         size: String,

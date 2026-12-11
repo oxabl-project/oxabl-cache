@@ -229,9 +229,11 @@ other route of the cache keeps its scope.
            "pending_bytes": 0, "stored_bytes": 7516192768, "reclaimable_bytes": 2147483648}}
 ```
 
-`hard_bytes` is the cache's hard quota, resolved at every check: its own limit
-`own_hard_bytes`; with `own_hard_bytes: null`, the cache follows the tenant's hard quota, or
-`[defaults] hard_quota` for a tenant without one. The tenant's hard quota also bounds every
+`hard_bytes` is the cache's hard quota in force, resolved at every check: the smaller of its
+own limit `own_hard_bytes` and the tenant's hard quota; with `own_hard_bytes: null`, the
+tenant's hard quota, or `[defaults] hard_quota` for a tenant without one. `own_hard_bytes` is
+the own limit as stored: after the tenant's quota is lowered below it, it is above
+`hard_bytes`, and it is in force again once the tenant's quota rises above it. The tenant's hard quota also bounds every
 upload of its caches together (operations.md, "Quotas").
 
 `live_bytes` drives eviction and admission. `stored_bytes` is what occupies storage
@@ -471,9 +473,9 @@ size.
 
 | Route | Purpose |
 | --- | --- |
-| `GET, POST /v1/tenant/caches` | List, or create (display name, retention days, quota, at least one owner public key). A listed cache is `{"id", "display_name", "retention_days", "hard_bytes", "own_hard_bytes", "epoch", "roster_version", "live_bytes", "pending_bytes", "created_at"}`, with `hard_bytes` and `own_hard_bytes` as in `GET /v1/caches/{cache}`. A create's `hard_bytes` is the cache's own limit and may not exceed the tenant's hard quota (400); without it the cache follows the tenant's hard quota. A tenant holds at most `[defaults] max_caches` caches that are not deleted (403 `quota_exceeded` for one more); the same create again is not counted. |
+| `GET, POST /v1/tenant/caches` | List, or create (display name, retention days, quota, at least one owner public key). A listed cache is `{"id", "display_name", "retention_days", "hard_bytes", "own_hard_bytes", "epoch", "roster_version", "live_bytes", "pending_bytes", "created_at"}`, with `hard_bytes` and `own_hard_bytes` as in `GET /v1/caches/{cache}`. A create's `hard_bytes` is the cache's own limit and may not exceed the tenant's hard quota (400); without it the cache follows the tenant's hard quota. The same create again answers 200 only when its `hard_bytes` is absent or equals the stored own limit: a cache created without `hard_bytes` and created again with one is 409 `exists`, so a client that retries a create sends the same body. A tenant holds at most `[defaults] max_caches` caches that are not deleted (403 `quota_exceeded` for one more); the same create again is not counted. |
 | `DELETE /v1/tenant/caches/{cache}` | 202 with no body. The cache is tombstoned at once: from then on every data route for it, including object URLs already issued, answers 404, and a second DELETE answers 404. Its bytes and rows are removed by the GC teardown after the grace (architecture.md). The name stays taken until the teardown finishes. Usage ledger rows remain. |
-| `PUT /v1/tenant/caches/{cache}/quota` | Sets the cache's own hard quota: `{"hard_bytes": 53687091200}`, at most the tenant's hard quota (400 `bad_request` naming it), or `{"hard_bytes": null}`, which clears it so the cache follows the tenant's again. The field is required (400 without it). 200 with the cache as `GET /v1/tenant/caches` lists it; 404 for a cache of another tenant. Each change writes a `cache_quota_changed` audit line (operations.md, "Audit lines"). |
+| `PUT /v1/tenant/caches/{cache}/quota` | Sets the cache's own hard quota: `{"hard_bytes": 53687091200}`, more than 0 and at most the tenant's hard quota (400 `bad_request`, naming the tenant's quota when it is above it), or `{"hard_bytes": null}`, which clears it so the cache follows the tenant's again. The field is required (400 without it). 200 with the cache as `GET /v1/tenant/caches` lists it; 404 for a cache of another tenant. Each change writes a `cache_quota_changed` audit line (operations.md, "Audit lines"). |
 | `GET, PUT /v1/tenant/caches/{cache}/owner-keys` | The owner public keys the server uses to check roster signatures. |
 | `GET, POST /v1/tenant/tokens`; `DELETE /v1/tenant/tokens/{id}` | The secret is returned once on creation. |
 | `GET, POST /v1/tenant/users`; `DELETE /v1/tenant/users/{id}` | Human principals, keyed by issuer and subject. Deleting a user revokes their sessions. |

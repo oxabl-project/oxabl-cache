@@ -1,6 +1,6 @@
 //! Size limits enforced while streaming, quotas and the per-tenant rate.
 
-use crate::support::fixture::{World, create_cache, owner_key, token};
+use crate::support::fixture::{World, create_cache, owner_key, token, wait_until};
 use crate::support::frames::{self, Entry};
 use crate::support::http::{connect, head_text, read_response, request};
 use crate::support::server::Options;
@@ -338,6 +338,13 @@ fn a_cache_without_its_own_quota_follows_the_tenants_and_an_own_one_is_at_most_i
         String::from_utf8_lossy(&above.body).contains("3000000"),
         "the refusal names the tenant's quota"
     );
+    let zero = world
+        .admin
+        .json("PUT", &quota_path, Some(&json!({"hard_bytes": 0})));
+    assert_eq!(
+        zero.status, 400,
+        "an own quota of 0 would refuse every write"
+    );
     let missing = world.admin.json("PUT", &quota_path, Some(&json!({})));
     assert_eq!(
         missing.status, 400,
@@ -387,8 +394,15 @@ fn a_cache_without_its_own_quota_follows_the_tenants_and_an_own_one_is_at_most_i
     let quota = world.info(&world.ci)["quota"].clone();
     assert_eq!(
         (&quota["hard_bytes"], &quota["own_hard_bytes"]),
-        (&json!(2_500_000), &json!(2_500_000)),
-        "a lowered tenant quota leaves an own quota; the tenant's bounds admission apart"
+        (&json!(2_000_000), &json!(2_500_000)),
+        "a tenant quota lowered below an own quota is in force; the own one stays stored"
+    );
+    assert_eq!(listed_quota(&world), (json!(2_000_000), json!(2_500_000)));
+    set_tenant_quota(&world, 3_000_000);
+    assert_eq!(
+        listed_quota(&world),
+        (json!(2_500_000), json!(2_500_000)),
+        "the own quota is in force again once the tenant's rises above it"
     );
     let changes: Vec<Value> = world
         .server
@@ -406,6 +420,58 @@ fn a_cache_without_its_own_quota_follows_the_tenants_and_an_own_one_is_at_most_i
             .map(|own| (json!(world.cache), own))
             .to_vec(),
         "each change leaves an audit line, a refusal none"
+    );
+}
+
+#[test]
+fn gc_makes_room_across_a_tenants_caches_when_together_they_near_its_quota() {
+    let world = World::build(
+        "tenant-eviction",
+        Options::default(),
+        json!({"hard_bytes": 100_000}),
+        json!({}),
+    );
+    let second = create_cache(&world.admin, "second", json!({}));
+    let created = token(&world.admin, "ci-2", &["read", "write:trusted"], &[&second]);
+    let second_ci = world
+        .admin
+        .with_token(created["token"].as_str().expect("token"));
+    let second_bytes = format::CacheId::from_text(&second).expect("cache id").0;
+    let entries: Vec<Entry> = (0..4).map(|n| Entry::new(frames::lookup_id(), n)).collect();
+    world.publish(
+        &world.ci,
+        format::Namespace::Trusted,
+        &frames::pack(world.cache_bytes, &[11_500; 4]),
+        &entries,
+    );
+    let entries: Vec<Entry> = (0..4).map(|n| Entry::new(frames::lookup_id(), n)).collect();
+    world.publish_in(
+        &second_ci,
+        &second,
+        format::Namespace::Trusted,
+        &frames::pack(second_bytes, &[11_500; 4]),
+        &entries,
+    );
+    let live = || -> u64 {
+        let listed = world.admin.json("GET", "/v1/tenant/caches", None).json();
+        listed["caches"]
+            .as_array()
+            .expect("caches")
+            .iter()
+            .map(|cache| cache["live_bytes"].as_u64().expect("live bytes"))
+            .sum()
+    };
+    assert!(
+        wait_until(std::time::Duration::from_secs(30), || live() <= 80_000),
+        "two caches at 46% of the tenant's quota each, 92% together, are evicted down to          80% of it: {}",
+        live()
+    );
+    assert!(live() > 0, "only down to the low watermark");
+    let room = world.reserve(&world.ci, "trusted", 15_000);
+    assert_eq!(
+        room.json()["packs"][0]["status"],
+        "ok",
+        "a trusted upload fits in the room made"
     );
 }
 
