@@ -59,7 +59,7 @@ pub use keyring::{
 };
 pub use login::{
     Challenge, DeviceLogin, FlowState, JoinFiled, LoginError, LoginSession, Logout, ProofLogin,
-    SignInFlow, SignInNotice, join, logout,
+    SignInFlow, SignInNotice, join, logout, logout_tenant,
 };
 pub use me::{Me, VisibleCache, me, round_trip, signed_in};
 pub use mode::Mode;

@@ -142,7 +142,7 @@ your token. You lose access at once, and the cache turns cold once for everyone
 
 ## For the administrator: sign-in setup
 
-Sign-in is set up by a tenant administrator (protocol.md, "Tenant administration"): once per tenant for the identity provider, once per person for a user and a grant. `oxabl-cache tenant` registers the provider. It needs a `tenant:admin` credential: `oxabl-cache login` as an administrator, or `--admin-token-file`. It runs in a clone, or anywhere with `--server <url> --tenant t_…`. A member who runs it is refused with the missing scope.
+Sign-in is set up by a tenant administrator (protocol.md, "Tenant administration"): once per tenant for the identity provider, once per person for a user and a grant. `oxabl-cache tenant` registers the provider. It needs a `tenant:admin` credential: `oxabl-cache login` as an administrator, or `--admin-token-file`. It runs in a clone, or anywhere with `--server <url> --tenant t_…` (and `oxabl-cache login --server <url> --tenant t_…` signs in there with no repository). A member who runs it is refused with the missing scope.
 
 ```sh
 # once: the identity provider

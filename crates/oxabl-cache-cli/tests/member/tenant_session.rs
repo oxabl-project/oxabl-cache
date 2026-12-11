@@ -11,9 +11,46 @@ use serde_json::json;
 use crate::approve::{ADDRESS, Joining, PREFIX};
 use crate::support::person::Person;
 
+/// The client id the tenant's sign-in names in the tests that take the issuer from the server.
+const SIGN_IN_CLIENT: &str = "3f2c1d4e-8a7b-4c6d-9e0f-1a2b3c4d5e6f";
+
 impl Joining {
     /// A person whose sign-in at the issuer the tenant makes an administrator.
     async fn administrator_by_sign_in(&self) -> Person {
+        let (dana, logged_in) = self.administrator_signing_in(None).await;
+        let logged_in = logged_in.ok().json();
+        assert_eq!(logged_in["logged_in"], true, "{logged_in}");
+        dana
+    }
+
+    /// An administrator who has no repository and signs in with `--server` and `--tenant`
+    /// only: the tenant names `SIGN_IN_CLIENT` for its sign-in, so the issuer and the client
+    /// id can only come from the server. Returns the person and the outcome of their login.
+    async fn administrator_signing_in_without_a_repository(
+        &self,
+    ) -> (Person, crate::support::cli::Output) {
+        let put = self
+            .world
+            .server
+            .api(
+                &self.world.tenant_admin,
+                "PUT",
+                "/v1/tenant/sign-in",
+                Some(&json!({
+                    "issuer": self.issuer,
+                    "client_id": SIGN_IN_CLIENT,
+                    "id_token": self.proof(SIGN_IN_CLIENT, 0, json!({})),
+                })),
+            )
+            .await;
+        assert_eq!(put.status, 204, "{}", put.body);
+        self.administrator_signing_in(Some(SIGN_IN_CLIENT)).await
+    }
+
+    async fn administrator_signing_in(
+        &self,
+        client: Option<&str>,
+    ) -> (Person, crate::support::cli::Output) {
         let registered = self
             .world
             .server
@@ -42,20 +79,35 @@ impl Joining {
         self._idp.device(
             PREFIX,
             Device {
-                client_id: format!("oxabl-cache:{}", self.world.tenant),
+                client_id: client.map_or_else(
+                    || format!("oxabl-cache:{}", self.world.tenant),
+                    str::to_owned,
+                ),
                 key: Arc::clone(&self.key),
                 subject: "dana".to_owned(),
-                audience: None,
+                audience: client.map(str::to_owned),
                 pending_polls: 0,
                 slow_down: false,
                 deny: false,
             },
         );
         let mut dana = Person::new("dana");
-        dana.use_repo(self.world.repo.path());
-        let logged_in = dana.cli(&["login", "--ca-file", &self.ca_file]).ok().json();
-        assert_eq!(logged_in["logged_in"], true, "{logged_in}");
-        dana
+        let output = match client {
+            None => {
+                dana.use_repo(self.world.repo.path());
+                dana.cli(&["login", "--ca-file", &self.ca_file])
+            }
+            Some(_) => dana.cli(&[
+                "login",
+                "--server",
+                &self.world.url(),
+                "--tenant",
+                &self.world.tenant,
+                "--ca-file",
+                &self.ca_file,
+            ]),
+        };
+        (dana, output)
     }
 }
 
@@ -164,4 +216,85 @@ async fn tenant_commands_need_a_credential_and_a_tenant_but_no_repository() {
         ])
         .exits(2);
     assert!(bad.stderr.contains("tenant id"), "{}", bad.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_administrator_with_no_repository_signs_in_with_a_server_and_a_tenant_and_signs_out_again()
+ {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let (dana, login) = env.administrator_signing_in_without_a_repository().await;
+    assert!(dana.repo.is_none());
+    let login = login.ok();
+    assert!(
+        login.stderr.contains("no .oxabl/cache.toml pins an issuer")
+            && login.stderr.contains(&env.issuer),
+        "the person is told that the server named the issuer:\n{}",
+        login.stderr
+    );
+    assert_eq!(login.json()["logged_in"], true);
+    let asked = env._idp.device_requests(PREFIX);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(
+        asked[0].contains(&format!("client_id={SIGN_IN_CLIENT}")),
+        "the client id is the one the server names: {}",
+        asked[0]
+    );
+    let session = dana.state.join("session").join(&env.world.tenant);
+    assert!(session.exists(), "the session is stored for the tenant");
+
+    let server = env.world.url();
+    let tenant = env.world.tenant.clone();
+    let flags = ["--server", &server, "--tenant", &tenant];
+    let run = |head: &[&str]| dana.cli(&[head, &flags[..]].concat());
+    let listed = run(&["tenant", "issuer", "list"]).ok().json();
+    assert_eq!(
+        listed["issuers"][0]["issuer"], env.issuer,
+        "the stored session runs a tenant command: {listed}"
+    );
+
+    let out = run(&["logout"]).ok().json();
+    assert_eq!(
+        (out["removed"].as_bool(), out["revoked"].as_bool()),
+        (Some(true), Some(true))
+    );
+    assert!(!session.exists(), "the session file is deleted");
+    let after = run(&["tenant", "issuer", "list"]).exits(2);
+    assert!(after.stderr.contains("no credentials"), "{}", after.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn login_and_logout_with_no_repository_name_the_flag_they_miss() {
+    if !netns::enter(&[ADDRESS]) {
+        return;
+    }
+    let env = Joining::start().await;
+    let nobody = Person::new("nobody");
+    let server = env.world.url();
+    let tenant = env.world.tenant.clone();
+    for (args, named) in [
+        (vec!["login"], "--server and --tenant"),
+        (vec!["login", "--server", &server], "--tenant"),
+        (vec!["login", "--tenant", &tenant], "--server"),
+        (vec!["logout", "--server", &server], "--tenant"),
+        (vec!["logout"], "--server and --tenant"),
+    ] {
+        let refused = nobody.cli(&args).exits(2);
+        assert!(
+            refused.stderr.contains(named) && refused.stderr.contains(".oxabl/cache.toml"),
+            "{args:?} must name {named}: {}",
+            refused.stderr
+        );
+    }
+    let bad = nobody
+        .cli(&["login", "--server", &server, "--tenant", "acme"])
+        .exits(2);
+    assert!(bad.stderr.contains("tenant id"), "{}", bad.stderr);
+    assert!(
+        env._idp.device_requests(PREFIX).is_empty(),
+        "nothing was asked of the identity provider"
+    );
+    assert!(!nobody.state.join("session").exists());
 }

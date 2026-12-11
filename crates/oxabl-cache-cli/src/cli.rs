@@ -109,10 +109,11 @@ pub enum Command {
     /// A request must carry the loopback client id `[login]` pins: `loopback_client_id`, else
     /// `client_id`, else `oxabl-cache:<tenant>`.
     Approve(ApproveArgs),
-    /// Log in with a device code and store a session.
+    /// Log in with a device code and store a session. Needs a repository's `.oxabl/cache.toml`,
+    /// or `--server` and `--tenant`.
     Login(LoginArgs),
     /// Revoke the stored session and delete it.
-    Logout,
+    Logout(LogoutArgs),
     /// Show the mode, the principal, the roster, the epoch and the quota, or why the cache is off.
     Status,
     /// Train and publish the compression dictionary.
@@ -330,14 +331,39 @@ pub struct InviteArgs {
     pub loopback_client_id: Option<String>,
 }
 
+/// The tenant of a session. A repository's `.oxabl/cache.toml` names it; without one, both
+/// flags do. With one, a flag that differs from the file is refused: the session file is kept
+/// per tenant, so a session must not be stored for the server or the tenant of another file.
+#[derive(Args)]
+pub struct SessionTarget {
+    /// The cache server URL; default: the repository's `.oxabl/cache.toml`. Without a
+    /// repository, it is required.
+    #[arg(long, env = "OXABL_CACHE_SERVER")]
+    pub server: Option<String>,
+    /// The tenant id, t_…; default: the repository's `.oxabl/cache.toml`. Without a
+    /// repository, it is required.
+    #[arg(long)]
+    pub tenant: Option<String>,
+}
+
+#[derive(Args)]
+pub struct LogoutArgs {
+    #[command(flatten)]
+    pub target: SessionTarget,
+}
+
 #[derive(Args)]
 pub struct LoginArgs {
+    #[command(flatten)]
+    pub target: SessionTarget,
     /// The identity provider's issuer URL; default: `[login] issuer` of `.oxabl/cache.toml`.
+    /// Without a repository, the issuer the server names for the tenant.
     #[arg(long, env = "OXABL_CACHE_OIDC_ISSUER")]
     pub issuer: Option<String>,
     /// The client id registered with the issuer for the device grant; default:
     /// `[login] device_client_id` of `.oxabl/cache.toml`, else `[login] client_id`, else the
-    /// device client the server names for the issuer, else `oxabl-cache:<tenant>`.
+    /// device client the server names for the issuer, else `oxabl-cache:<tenant>`. Without a
+    /// repository, the last two.
     #[arg(long, env = "OXABL_CACHE_OIDC_CLIENT_ID")]
     pub client_id: Option<String>,
 }
