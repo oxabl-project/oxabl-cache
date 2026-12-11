@@ -7,10 +7,12 @@ use serde::Deserialize;
 use url::Url;
 
 use super::error::ConfigError;
+use super::format::check_format;
 use super::owner_key::parse_owner_key;
 use crate::login::SignInFlow;
 
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 7] = [
+    "format",
     "server",
     "tenant",
     "cache",
@@ -79,6 +81,13 @@ struct RawLogin {
     loopback_client_id: Option<String>,
 }
 
+const LOGIN_KEYS: [&str; 4] = [
+    "issuer",
+    "client_id",
+    "device_client_id",
+    "loopback_client_id",
+];
+
 const SECRET_REFUSED: &str = "the client secret comes from the server; remove it from cache.toml";
 
 #[derive(Deserialize)]
@@ -136,15 +145,17 @@ impl RepoFile {
         let table: toml::Table = text
             .parse()
             .map_err(|e: toml::de::Error| ConfigError::Parse(e.message().to_owned()))?;
+        check_format(&table)?;
         if let Some(key) = table.keys().find(|k| !KEYS.contains(&k.as_str())) {
             return Err(ConfigError::UnknownKey(key.clone()));
         }
-        if table
-            .get("login")
-            .and_then(toml::Value::as_table)
-            .is_some_and(|login| login.contains_key("client_secret"))
-        {
-            return Err(ConfigError::Invalid(SECRET_REFUSED));
+        if let Some(login) = table.get("login").and_then(toml::Value::as_table) {
+            if login.contains_key("client_secret") {
+                return Err(ConfigError::Invalid(SECRET_REFUSED));
+            }
+            if let Some(key) = login.keys().find(|k| !LOGIN_KEYS.contains(&k.as_str())) {
+                return Err(ConfigError::UnknownKey(format!("login.{key}")));
+            }
         }
         let raw: Raw = table
             .try_into()

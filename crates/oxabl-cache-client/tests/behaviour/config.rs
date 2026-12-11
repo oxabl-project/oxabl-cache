@@ -3,7 +3,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 
-use oxabl_cache_client::{Config, ConfigError};
+use oxabl_cache_client::{CACHE_TOML_FORMAT, Config, ConfigError, cache_toml_min_client};
 use oxabl_cache_e2e::workdir::TestDir;
 
 use crate::support::driver;
@@ -43,6 +43,91 @@ fn the_five_keys_are_read_and_nothing_else_is_accepted() {
         Config::from_repo(repo.path()),
         Err(ConfigError::Parse(_))
     ));
+}
+
+#[test]
+fn an_unknown_key_says_the_file_may_need_a_newer_client() {
+    let error = Config::from_repo(repo_with(&valid("branch = \"main\"\n")).path()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "unknown key `branch` in the cache configuration; the file may need a newer oxabl-cache-client"
+    );
+
+    let login =
+        "\n[login]\nissuer = \"https://idp.example.com\"\nclient_id = \"spa\"\nscope = \"x\"\n";
+    assert_eq!(
+        Config::from_repo(repo_with(&valid(login)).path()).unwrap_err(),
+        ConfigError::UnknownKey("login.scope".into()),
+        "a key of [login] is named with its table"
+    );
+}
+
+#[test]
+fn a_file_of_the_clients_format_or_a_lower_one_loads() {
+    Config::from_repo(repo_with(&valid("")).path()).expect("no format is format 1");
+    let login = "\n[login]\nissuer = \"https://idp.example.com\"\nclient_id = \"spa\"\n";
+    for format in 1..=CACHE_TOML_FORMAT {
+        for extra in ["", login] {
+            let text = format!("format = {format}\n{}", valid(extra));
+            Config::from_repo(repo_with(&text).path())
+                .unwrap_or_else(|error| panic!("format {format}: {error}"));
+        }
+    }
+    assert_eq!(cache_toml_min_client(1), Some("0.4.0"));
+    assert_eq!(cache_toml_min_client(CACHE_TOML_FORMAT + 1), None);
+}
+
+#[test]
+fn a_higher_format_is_refused_before_any_other_key_is_read() {
+    // Keys this client does not know, a missing key, a refused secret and a bad owner key: a
+    // newer format may define each of them, so none is looked at.
+    let keys = "branch = \"main\"\nowner_keys = [\"not a key\"]\n";
+    let login = "\n[login]\nclient_secret = \"x\"\n";
+    for found in [CACHE_TOML_FORMAT + 1, i64::MAX as u64] {
+        for text in [
+            format!("format = {found}\n{}", valid("")),
+            format!("format = {found}\n{keys}{login}"),
+            format!("{keys}format = {found}\n{login}"),
+        ] {
+            let error = Config::from_repo(repo_with(&text).path()).unwrap_err();
+            assert_eq!(
+                error,
+                ConfigError::NewerFormat {
+                    found,
+                    reads: CACHE_TOML_FORMAT,
+                    client: None,
+                },
+                "{text}"
+            );
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    ".oxabl/cache.toml has format {found}; this client reads format {CACHE_TOML_FORMAT} or lower: upgrade to a newer oxabl-cache-client"
+                )
+            );
+        }
+    }
+    let known = ConfigError::NewerFormat {
+        found: 2,
+        reads: 1,
+        client: Some("0.6.0"),
+    };
+    assert_eq!(
+        known.to_string(),
+        ".oxabl/cache.toml has format 2; this client reads format 1 or lower: upgrade to oxabl-cache-client 0.6.0 or later"
+    );
+}
+
+#[test]
+fn a_format_that_is_not_a_positive_integer_is_refused() {
+    for format in ["0", "-1", "\"2\"", "1.0", "[1]"] {
+        let text = format!("format = {format}\n{}", valid(""));
+        assert_eq!(
+            Config::from_repo(repo_with(&text).path()).unwrap_err(),
+            ConfigError::Invalid("format"),
+            "{format}"
+        );
+    }
 }
 
 #[test]

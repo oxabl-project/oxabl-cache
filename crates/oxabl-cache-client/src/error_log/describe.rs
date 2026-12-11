@@ -15,7 +15,10 @@ fn config_message(error: &ConfigError) -> String {
         }
         ConfigError::Io(kind) => format!("the cache configuration cannot be read: {kind}"),
         ConfigError::Parse(_) => "the cache configuration is not valid".to_owned(),
-        ConfigError::UnknownKey(_) => "the cache configuration has an unknown key".to_owned(),
+        ConfigError::UnknownKey(_) => {
+            "the cache configuration has an unknown key; it may need a newer client".to_owned()
+        }
+        ConfigError::NewerFormat { .. } => error.to_string(),
         ConfigError::Invalid(what) => format!("invalid cache configuration: {what}"),
         ConfigError::TrustOverride(variable) => {
             format!("{variable} cannot override a trust field")

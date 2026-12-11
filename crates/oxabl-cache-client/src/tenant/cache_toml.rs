@@ -6,7 +6,7 @@ use serde::Deserialize;
 use url::Url;
 
 use super::{TenantAdmin, TenantError, parse};
-use crate::config::owner_key_text;
+use crate::config::{WRITTEN_FORMAT, format_line, owner_key_text};
 use crate::login::{FlowState, SignInFlow};
 
 /// The roster version a cache's first roster has.
@@ -140,7 +140,8 @@ impl TenantAdmin {
             ));
         }
         let mut text = format!(
-            "server = {}\ntenant = {}\ncache = {}\nowner_keys = [{}]\nmin_roster_version = {}\n",
+            "{}server = {}\ntenant = {}\ncache = {}\nowner_keys = [{}]\nmin_roster_version = {}\n",
+            format_line(WRITTEN_FORMAT),
             toml_string(&server),
             toml_string(&self.me.tenant),
             toml_string(cache),

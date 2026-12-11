@@ -37,7 +37,9 @@ pub use activity::{Activity, ActivityKind, ActivitySummary};
 pub use artifact_path::{ArtifactPath, PathError};
 pub use cache::{Cache, MAX_SAMPLE, Presence};
 pub use compile_key::CompileKey;
-pub use config::{Config, ConfigError, Credentials, IdentitySource};
+pub use config::{
+    CACHE_TOML_FORMAT, Config, ConfigError, Credentials, IdentitySource, cache_toml_min_client,
+};
 pub use dictionary::{
     DictionaryError, DictionaryPublished, MIN_PUBLISH_GAIN, TrainError, Trained, TrainingOptions,
     train_from_outputs,

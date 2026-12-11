@@ -10,7 +10,10 @@ use super::error::OwnerError;
 use super::members::check_label;
 use crate::api::{Api, http_client};
 use crate::auth::Authenticator;
-use crate::config::{ConfigError, Credentials, Program, check_server, owner_key_text, roots};
+use crate::config::{
+    ConfigError, Credentials, Program, WRITTEN_FORMAT, check_server, format_line, owner_key_text,
+    roots,
+};
 use crate::error::OpenError;
 use crate::progress::Progress;
 use crate::state::StateDirs;
@@ -144,7 +147,8 @@ pub async fn init(request: InitRequest) -> Result<InitReport, OwnerError> {
     let owner_key = owner_key_text(&request.identity.signing_public());
     Ok(InitReport {
         cache_toml: format!(
-            "server = \"{server}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [\"{owner_key}\"]\nmin_roster_version = {}\n",
+            "{}server = \"{server}\"\ntenant = \"{}\"\ncache = \"{}\"\nowner_keys = [\"{owner_key}\"]\nmin_roster_version = {}\n",
+            format_line(WRITTEN_FORMAT),
             tenant.to_text(),
             cache.to_text(),
             draft.version(),
