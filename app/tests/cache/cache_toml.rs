@@ -1,7 +1,7 @@
 //! The `.oxabl/cache.toml` the app hands out, read as `oxabl-cache` reads it.
 
 use crate::recorded::{Recorded, context};
-use app::cache::{CacheToml, Login, OwnerKey};
+use app::cache::{CacheId, CacheToml, Login, OwnerKey, TenantId};
 use app::config::mode::ServerUrl;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
@@ -243,4 +243,56 @@ fn a_cache_without_owner_keys_has_no_file(_app: Application) {
     };
 
     assert_eq!(file.render(), None);
+}
+
+/// The files the root workspace reads with the oldest client the project supports
+/// (`tests/e2e/src/released_readers.rs`, the `compat` test of `oxabl-cache-client`).
+fn recorded_file(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/e2e/cache-toml")
+        .join(name);
+
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[laravel::test]
+fn the_panel_writes_the_files_the_oldest_supported_client_is_tested_with(_app: Application) {
+    let server: ServerUrl = PUBLIC.parse().expect("an address");
+    let tenant: TenantId = "t_2h8k4m6p9q1r3s5t7v0w2x4y6z".parse().expect("a tenant");
+    let cache: CacheId = "c_6v2k9q3m8x1r4t7w0y5z2b8n4d".parse().expect("a cache");
+    let keys: Vec<OwnerKey> = ["07", "fb"]
+        .iter()
+        .map(|byte| byte.repeat(32).parse().expect("an owner key"))
+        .collect();
+    let file = |login: Option<Login<'static>>| CacheToml {
+        server: &server,
+        tenant: &tenant,
+        cache: &cache,
+        owner_keys: &keys,
+        roster_version: 12,
+        login,
+    };
+    let login = |device, loopback| Login {
+        issuer: "https://idp.example.com/people",
+        client_id: "spa-client",
+        device_client_id: device,
+        loopback_client_id: loopback,
+    };
+
+    for (name, written) in [
+        ("app-without-login.toml", file(None)),
+        ("app-login.toml", file(Some(login(None, None)))),
+        (
+            "app-flow-clients.toml",
+            file(Some(login(Some("native-client"), Some("loopback-client")))),
+        ),
+    ] {
+        assert_eq!(written.format(), 1, "{name}: every key the app writes is in format 1");
+        assert_eq!(written.min_client(), "0.4.0", "{name}");
+        assert_eq!(
+            written.render().expect("a file"),
+            recorded_file(name),
+            "{name}: a change to what the app writes updates tests/e2e/cache-toml/{name}, which the oldest supported client reads"
+        );
+    }
 }
