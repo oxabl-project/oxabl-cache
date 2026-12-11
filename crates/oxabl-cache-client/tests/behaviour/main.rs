@@ -4,6 +4,7 @@ mod support;
 
 mod activity;
 mod commit_retry;
+mod compat;
 mod config;
 mod dictionary;
 mod durability;
