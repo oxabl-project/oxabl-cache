@@ -145,6 +145,60 @@ test('a tenant admin and cache owner sees every panel, and cache.toml matches th
     expect(await page.evaluate(async () => navigator.clipboard.readText())).toBe(expected);
 });
 
+test('the cache.toml panel offers the file with and without [login], and says which client reads the table', async ({
+    page,
+    app,
+    world,
+}) => {
+    const main = world.caches['Monorepo main'];
+    await signInWith(page, app, world, [
+        { cache: null, scopes: ['tenant:admin'] },
+        { cache: main, scopes: ['read', 'cache:admin'] },
+    ]);
+    await openCache(page);
+
+    const top = [
+        `server = "${world.server}"`,
+        `tenant = "${world.tenant}"`,
+        `cache = "${main}"`,
+        `owner_keys = ["${ownerKeyText(OWNER_KEY_HEX)}"]`,
+        'min_roster_version = 1',
+        '',
+    ];
+    const withLogin = [
+        ...top,
+        '[login]',
+        `issuer = "${world.idp.issuer}"`,
+        `client_id = "oxabl-cache:${world.tenant}"`,
+        '',
+    ].join('\n');
+    const withoutLogin = top.join('\n');
+    const file = panel(page, 'Repository file: .oxabl/cache.toml');
+    const variants = file.getByRole('radiogroup', { name: 'Sign-in table' });
+
+    await expect(file.getByTestId('login-min-client')).toHaveText(
+        'The [login] table pins where people sign in. It needs oxabl-cache-client 0.4.0 or later: an older client, ' +
+            'including every oxabl release that embeds one, refuses the whole file and turns the remote cache off. ' +
+            'Commit the file without [login] while any developer or CI job still runs an older client; until you ' +
+            'add the table, join and login need --issuer, and owner vault and approve do not run.',
+    );
+    await expect(variants.getByRole('radio', { name: 'With [login]' })).toBeChecked();
+    await expect(file.getByTestId('cache-toml')).toHaveText(withLogin);
+
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await variants.getByRole('radio', { name: 'Without [login]' }).click();
+    await expect(file.getByTestId('cache-toml')).toHaveText(withoutLogin);
+    await file.getByRole('button', { name: 'Copy cache.toml' }).click();
+    await expect(file.getByText('Copied.')).toBeVisible();
+    expect(await page.evaluate(async () => navigator.clipboard.readText())).toBe(withoutLogin);
+
+    await variants.getByRole('radio', { name: 'With [login]' }).click();
+    await expect(file.getByTestId('cache-toml')).toHaveText(withLogin);
+    await file.getByRole('button', { name: 'Copy cache.toml' }).click();
+    await expect(file.getByText('Copied.')).toBeVisible();
+    expect(await page.evaluate(async () => navigator.clipboard.readText())).toBe(withLogin);
+});
+
 test('a cache the server does not know is a 404 page, and a bad address never reaches it', async ({
     page,
     app,

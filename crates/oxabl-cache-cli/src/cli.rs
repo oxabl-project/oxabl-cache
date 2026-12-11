@@ -95,7 +95,8 @@ pub enum Command {
     /// A cache's customer webhooks: HTTPS receivers of its events. Needs cache:admin.
     Webhook(WebhookArgs),
     /// Print the `.oxabl/cache.toml` that pins a cache, as the server describes it: owner keys,
-    /// roster version and `[login]` with its client id. Needs a tenant:admin credential.
+    /// roster version and `[login]` with its client id. Needs a tenant:admin credential. The
+    /// `[login]` table needs oxabl-cache-client 0.4.0 or later; older clients refuse the file.
     CacheToml(CacheTomlArgs),
     /// Set up a system that is not a person, as one step.
     #[command(subcommand)]

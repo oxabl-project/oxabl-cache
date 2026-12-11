@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { LOGIN_MIN_CLIENT } from './CacheTomlPanel';
 
 const DOCS = 'https://github.com/oxabl-project/oxabl-cache/blob/main/docs/start';
 export const INSTALL_COMMAND =
@@ -43,7 +44,9 @@ export default function FirstCacheGuide({ stage, settings }: { stage: GuideStage
             <li data-step="cache-toml">
                 Commit <code>.oxabl/cache.toml</code> at the repository root, once the first roster is published: the
                 cache's page shows the file. It holds no secret; every command reads the server, the tenant and the
-                sign-in from it.
+                sign-in from it. Its <code>[login]</code> table needs <code>oxabl-cache-client</code> {LOGIN_MIN_CLIENT}{' '}
+                or later, and an older client, such as an <code>oxabl</code> release that embeds one, turns the remote
+                cache off: the page also offers the file without the table.
             </li>
             <li data-step="cli">
                 <p>

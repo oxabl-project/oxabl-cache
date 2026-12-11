@@ -7,6 +7,11 @@ use crate::context::Context;
 use crate::failure::Failure;
 use crate::output::print_json;
 
+/// Clients before 0.4.0 refuse a file with `[login]` and turn the remote cache off.
+const LOGIN_NOTE: &str = "the [login] table needs oxabl-cache-client 0.4.0 or later; an older client, \
+including an oxabl release that embeds one, refuses the file and turns the remote cache off. \
+While one still reads the file, commit it without the table.";
+
 /// Prints the `.oxabl/cache.toml` of a cache as the server describes it now.
 pub async fn run(context: &Context, args: CacheTomlArgs) -> Result<(), Failure> {
     let (admin, site) = open(context, &args.target).await?;
@@ -22,6 +27,9 @@ pub async fn run(context: &Context, args: CacheTomlArgs) -> Result<(), Failure> 
         None => site.target.server().clone(),
     };
     let text = admin.cache_toml(&cache, &public).await?;
+    if text.lines().any(|line| line == "[login]") {
+        eprintln!("note: {LOGIN_NOTE}");
+    }
     if context.json {
         print_json(&json!({"cache": cache, "cache_toml": text}));
     } else {
