@@ -2555,7 +2555,11 @@ dependencies = [
 name = "oxabl-cache-format"
 version = "0.4.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
+ "serde",
+ "toml 0.9.12+spec-1.1.0",
+ "url",
 ]
 
 [[package]]
@@ -2687,6 +2691,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
+ "oxabl-cache-client",
  "oxabl-cache-crypto",
  "oxabl-cache-format",
  "p256",

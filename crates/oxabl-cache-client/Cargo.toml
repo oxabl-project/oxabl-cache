@@ -16,7 +16,7 @@ workspace = true
 
 [dependencies]
 oxabl-cache-crypto = { path = "../oxabl-cache-crypto", version = "0.4.0" }
-oxabl-cache-format = { path = "../oxabl-cache-format", version = "0.4.0" }
+oxabl-cache-format = { path = "../oxabl-cache-format", version = "0.4.0", features = ["cache-toml"] }
 base64.workspace = true
 bytes.workspace = true
 blake3.workspace = true

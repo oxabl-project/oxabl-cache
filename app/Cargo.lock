@@ -2539,6 +2539,7 @@ dependencies = [
  "hmac",
  "laravel-rust",
  "mimalloc",
+ "oxabl-cache-format",
  "qrcodegen",
  "serde",
  "serde_json",
@@ -2550,6 +2551,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "oxabl-cache-format"
+version = "0.4.0"
 
 [[package]]
 name = "parking"

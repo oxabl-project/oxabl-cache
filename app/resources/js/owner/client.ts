@@ -8,6 +8,7 @@ import {
     decodeReplyMessage,
     fitsMessage,
     type PassReport,
+    type RepoPins,
     type RequestMessage,
     type Review,
     type SignInPair,
@@ -77,6 +78,8 @@ export interface OwnerWorker {
     readonly repin: (pair: SignInPair) => Promise<Result<VaultFacts, string>>;
     /** A public key for a new cache of `tenant`, whose private half nobody keeps. */
     readonly placeholder: (tenant: string) => Promise<Result<string, string>>;
+    /** The pins of a repository's `.oxabl/cache.toml`, or the client's reason to refuse it. */
+    readonly readCacheToml: (text: string) => Promise<Result<RepoPins, string>>;
     /** Frees the vault in the worker and ends the worker. */
     readonly lock: () => Promise<void>;
 }
@@ -170,6 +173,8 @@ export function startOwnerWorker(base = ''): Result<OwnerWorker, string> {
             expect(await call({ kind: 'repin', pair, csrf: csrfToken() }), 'vault', (reply) => reply.facts),
         placeholder: async (tenant) =>
             expect(await call({ kind: 'placeholder', tenant }), 'placeholder', (reply) => reply.key),
+        readCacheToml: async (text) =>
+            expect(await call({ kind: 'readCacheToml', text }), 'pins', (reply) => reply.pins),
         lock: async () => {
             await call({ kind: 'lock' });
             stop(UNAVAILABLE);

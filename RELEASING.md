@@ -44,7 +44,7 @@ SHA-256 to the GitHub release.
 
 ## The web app
 
-`app/` is a `simple` release-please package (component `oxabl-cache-app`, tag `oxabl-cache-app-v<version>`, first release `0.1.0`). Its version lives in `app/Cargo.toml` and `app/Cargo.lock`, both `extra-files`, so a release keeps the app's lock file in step. The app has no path dependency on a workspace crate, so no other package lists `app/Cargo.lock`. A path dependency would need that entry, and `scripts/check-release-graph.sh` fails without it.
+`app/` is a `simple` release-please package (component `oxabl-cache-app`, tag `oxabl-cache-app-v<version>`, first release `0.1.0`). Its version lives in `app/Cargo.toml` and `app/Cargo.lock`, both `extra-files`, so a release keeps the app's lock file in step. The app's one path dependency on a workspace crate is `oxabl-cache-format` (the `.oxabl/cache.toml` format table, without features), so that package lists `app/Cargo.lock` in its `extra-files`. Another path dependency needs the same entry; `scripts/check-release-graph.sh` fails without it.
 
 A release publishes no crate and no tarball. The tag starts `.github/workflows/image.yml`, which builds `deploy/app/Containerfile`, runs `deploy/app/smoke.sh` on it, pushes `ghcr.io/oxabl-project/oxabl-cache-app` with the tags `<version>`, `<major>.<minor>` and `latest`, and signs the digest. The server image has its own tags (`v*`) and does not build on an app tag.
 

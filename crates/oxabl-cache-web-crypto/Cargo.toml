@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The dashboard's owner cryptography, compiled to WebAssembly: the owner vault, roster checks and join approval."
+description = "The dashboard's owner cryptography, compiled to WebAssembly: the owner vault, roster checks, join approval and the client's reading of .oxabl/cache.toml."
 
 [lints]
 workspace = true
@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 oxabl-cache-crypto = { path = "../oxabl-cache-crypto", default-features = false, features = ["portable"] }
-oxabl-cache-format.workspace = true
+oxabl-cache-format = { workspace = true, features = ["cache-toml"] }
 serde_json.workspace = true
 wasm-bindgen.workspace = true
 
@@ -25,6 +25,7 @@ getrandom = { workspace = true, features = ["wasm_js"] }
 getrandom-02 = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
+oxabl-cache-client.workspace = true
 age.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true

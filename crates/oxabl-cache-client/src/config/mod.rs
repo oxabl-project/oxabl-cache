@@ -4,7 +4,6 @@ mod credentials;
 mod environment;
 mod error;
 mod format;
-mod owner_key;
 mod program;
 mod repo_file;
 pub(crate) mod roots;
@@ -25,13 +24,18 @@ pub use credentials::{Credentials, IdentitySource};
 pub use error::ConfigError;
 pub use format::{CACHE_TOML_FORMAT, cache_toml_min_client};
 pub(crate) use format::{WRITTEN_FORMAT, format_line};
-pub(crate) use owner_key::{owner_key_text, parse_owner_key};
+pub(crate) use oxabl_cache_format::cache_toml::owner_key_text;
 pub(crate) use program::Program;
 pub(crate) use server::check_server;
 
 use environment::Environment;
 pub(crate) use repo_file::LoginPins;
-use repo_file::RepoFile;
+
+/// Parses an `owner_keys` entry: `ed25519:` and the canonical unpadded standard base64 of a
+/// 32-byte public key.
+pub(crate) fn parse_owner_key(text: &str) -> Result<PublicKey, ConfigError> {
+    Ok(oxabl_cache_format::cache_toml::parse_owner_key(text)?)
+}
 
 /// Default number of concurrent connections.
 pub const DEFAULT_CONNECTIONS: usize = 32;
@@ -89,7 +93,7 @@ impl Config {
     /// `OXABL_CACHE_MIN_ROSTER_VERSION` is a [`ConfigError::TrustOverride`].
     pub fn from_repo(root: &Path) -> Result<Config, ConfigError> {
         let environment = Environment::read()?;
-        let file = RepoFile::read(root)?;
+        let file = repo_file::read(root)?;
         let server = match environment.server {
             Some(text) => Url::parse(&text).map_err(|_| ConfigError::Invalid("server"))?,
             None => file.server.clone(),
@@ -100,7 +104,7 @@ impl Config {
                 cache: file.cache,
                 owner_keys: file.owner_keys,
                 min_roster_version: file.min_roster_version,
-                login: file.login,
+                login: file.login.map(LoginPins::from),
             },
             server,
             repo_server: file.server,

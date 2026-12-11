@@ -4,11 +4,15 @@
 //! counts and lengths against [`limits`] before allocating, and rejects trailing bytes. Every
 //! encoder emits the canonical form that its decoder accepts: decoding and re-encoding gives
 //! the same bytes.
+//!
+//! [`cache_toml`] holds the format table of `.oxabl/cache.toml`, and with the `cache-toml`
+//! feature its parser, which every reader of the file shares.
 
 pub mod api_token;
 pub mod audience;
 pub mod base32;
 pub mod bech32;
+pub mod cache_toml;
 pub mod commit_request;
 pub mod commit_response;
 pub mod cursor;
