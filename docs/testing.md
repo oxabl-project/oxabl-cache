@@ -114,6 +114,7 @@ and the storage attacks below use it, so it also checks the spec.
 - **Fixtures.** A generator makes synthetic artifact sets that look like r-code (a
   binary header, a string table, sizes log-uniform from 4 KB to 7 MB). Every file and
   path embeds a unique random canary. No Progress runtime is needed.
+- **Golden files.** `crates/oxabl-cache-crypto/tests/behaviour/golden.rs` opens files that an earlier release wrote: a signed roster with its age keyring, a passphrase-protected identity file, an owner vault and ES256 and RS256 sign-in tokens signed by OpenSSL. They guard the wire formats against a cryptography dependency upgrade. `examples/write_golden.rs` writes the first three from fixed identities; run it on the release to compare against, not on the code under test. The browser build checks the same tokens in `crates/oxabl-cache-web-crypto/tests/id_token.rs`.
 - **Terminals.** `session::without_terminal` starts a child in a session with no
   controlling terminal, so a prompt on `/dev/tty` fails instead of waiting for whoever
   runs the tests. `session::Terminal` gives a child a pseudo-terminal of its own as its

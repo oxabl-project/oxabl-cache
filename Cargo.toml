@@ -31,7 +31,7 @@ oxabl-cache-egress = { path = "crates/oxabl-cache-egress" }
 oxabl-cache-http = { path = "crates/oxabl-cache-http" }
 oxabl-cache-e2e = { path = "tests/e2e" }
 
-age = { version = "0.12", default-features = false }
+age = { version = "0.13", default-features = false, features = ["legacy"] }
 anyhow = "1"
 aws-lc-rs = "1"
 axum = { version = "0.8", default-features = false }
@@ -41,12 +41,9 @@ clap = { version = "4", default-features = false }
 bytes = "1"
 ed25519-dalek = { version = "3", default-features = false }
 getrandom = "0.4"
-# getrandom 0.2 is what age reaches through rand 0.8; the WebAssembly build enables its `js` source.
-getrandom-02 = { package = "getrandom", version = "0.2" }
 hmac = "0.13"
-rand_core = "0.6"
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
-rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15"] }
 http-body-util = "0.1"
 hyper = "1"
 hyper-util = "0.1"
@@ -80,7 +77,7 @@ futures-util = { version = "0.3", default-features = false }
 zeroize = "1"
 zstd = { version = "0.13", default-features = false, features = ["zdict_builder"] }
 
-[profile.dev.package.num-bigint-dig]
+[profile.dev.package.crypto-bigint]
 opt-level = 3
 
 [profile.dev.package.scrypt]

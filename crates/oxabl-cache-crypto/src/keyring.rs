@@ -22,6 +22,11 @@ fn plaintext(root: &RootKey, cache_id: &CacheId, epoch: u32) -> Zeroizing<Vec<u8
 }
 
 /// Encrypts `CRK ‖ cache_id ‖ epoch` to every recipient string.
+///
+/// Recipients are X25519 `age1…` keys: the format every roster written so far carries.
+/// age deprecates that type in favour of post-quantum recipients, which an earlier release could
+/// not read, so the deprecation is allowed here until the format moves.
+#[allow(deprecated)]
 pub(crate) fn wrap<'a>(
     root: &RootKey,
     cache_id: &CacheId,

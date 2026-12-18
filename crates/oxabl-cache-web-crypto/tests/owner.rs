@@ -4,6 +4,8 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer, SigningKey};
+use getrandom::SysRng;
+use getrandom::rand_core::UnwrapErr;
 use oxabl_cache_crypto::join::join_nonce;
 use oxabl_cache_crypto::vault::{PASSPHRASE_WORDS, VaultContents, generate_passphrase, seal_vault};
 use oxabl_cache_crypto::{ExposeSecret, Identity, MemberEntry, RosterDraft, SecretString};
@@ -373,9 +375,10 @@ fn signed_with(alg: &str, claims: &Value) -> (String, Vec<u8>) {
     let (signature, jwk) = match alg {
         "ES256" => {
             use p256::ecdsa::signature::Signer as _;
-            let key = p256::ecdsa::SigningKey::random(&mut rand_core::OsRng);
+            use p256::elliptic_curve::Generate as _;
+            let key = p256::ecdsa::SigningKey::generate_from_rng(&mut UnwrapErr(SysRng));
             let signature: p256::ecdsa::Signature = key.sign(signed.as_bytes());
-            let point = key.verifying_key().to_encoded_point(false);
+            let point = key.verifying_key().to_sec1_point(false);
             let jwk = json!({"kty": "EC", "crv": "P-256", "kid": "k1",
                 "x": URL_SAFE_NO_PAD.encode(point.x().expect("x")),
                 "y": URL_SAFE_NO_PAD.encode(point.y().expect("y"))});
@@ -384,12 +387,12 @@ fn signed_with(alg: &str, claims: &Value) -> (String, Vec<u8>) {
         _ => {
             use rsa::signature::{SignatureEncoding, Signer as _};
             use rsa::traits::PublicKeyParts;
-            let key = rsa::RsaPrivateKey::new(&mut rand_core::OsRng, 2048).expect("rsa key");
+            let key = rsa::PrivateKey::new(&mut SysRng, 2048).expect("rsa key");
             let signer = rsa::pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(key.clone());
             let signature = signer.sign(signed.as_bytes()).to_vec();
             let jwk = json!({"kty": "RSA", "kid": "k1",
-                "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-                "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be())});
+                "n": URL_SAFE_NO_PAD.encode(key.n().to_be_bytes_trimmed_vartime()),
+                "e": URL_SAFE_NO_PAD.encode(key.e().to_be_bytes_trimmed_vartime())});
             (signature, jwk)
         }
     };
