@@ -2234,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-admin"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -2248,7 +2248,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-app-browser-world"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "age",
  "base64 0.22.1",
@@ -2261,7 +2261,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "age",
  "base64 0.22.1",
@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-client"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -2310,7 +2310,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -2322,7 +2322,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-core-behaviour"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -2357,7 +2357,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-e2e"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-egress"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "getrandom 0.4.3",
  "http-body-util",
@@ -2404,7 +2404,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-http"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2424,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-meta-postgres"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "blake3",
  "bytes",
@@ -2440,7 +2440,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-meta-sqlite"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "oxabl-cache-core",
  "rusqlite",
@@ -2449,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-oidc"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -2463,7 +2463,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -2497,7 +2497,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-store-fs"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "getrandom 0.4.3",
  "hmac",
@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-store-s3"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -2524,7 +2524,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-web-crypto"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "age",
  "base64 0.22.1",
