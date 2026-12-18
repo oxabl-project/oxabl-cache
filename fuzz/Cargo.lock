@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-crypto"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "age",
  "aws-lc-rs",
@@ -935,7 +935,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-cache-format"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "oxabl-cache-fuzz"
