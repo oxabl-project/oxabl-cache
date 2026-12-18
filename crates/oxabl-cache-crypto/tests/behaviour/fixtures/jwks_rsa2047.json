@@ -1,0 +1,10 @@
+{
+ "keys": [
+  {
+   "kty": "RSA",
+   "kid": "rsa2047",
+   "n": "Z4OLZ3b03eBP41-k9y8ZHdv_q90wdGcuBAhpYMbTEATnLQ-4FbeGidbBUlgcQ2kC6SGJW30qSFxdEc3Raw62f4xKFS1Hjh5UOsmiTb-v1w13gJssS4fI4GT_lCsie6raqCXNp8BtDUyoThUntPEsUmEE-KnJOSa9U22YHF3r636kjA9gO-gM6yDyOyDH7rSUR61SEwY6NPK_tFqVozC5tyeuBzuGokoT9tuepkH6-sxl4cE3_IPDwKjzdW1dIu1BdKGEJX6qv1Dku1x3jdIpXRF1fswituQ_aiW32DxYWHINTlXohIngjJ9wiwqyqx5LkzkgGqEDnNBtN5zkQDfQqw",
+   "e": "AQAB"
+  }
+ ]
+}

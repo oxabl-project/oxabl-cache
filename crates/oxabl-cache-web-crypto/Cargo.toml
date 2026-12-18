@@ -22,14 +22,12 @@ wasm-bindgen.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { workspace = true, features = ["wasm_js"] }
-getrandom-02 = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
 oxabl-cache-client.workspace = true
 age.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true
-getrandom.workspace = true
+getrandom = { workspace = true, features = ["sys_rng"] }
 p256 = { workspace = true, features = ["ecdsa", "std"] }
-rand_core = { workspace = true, features = ["getrandom"] }
 rsa.workspace = true

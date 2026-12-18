@@ -37,5 +37,9 @@ subtle.workspace = true
 zeroize = { workspace = true, features = ["derive"] }
 zstd = { workspace = true, optional = true }
 
+[[test]]
+name = "portable_tokens"
+required-features = ["portable"]
+
 [dev-dependencies]
 nix = { workspace = true, features = ["resource"] }

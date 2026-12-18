@@ -174,10 +174,10 @@ impl Jwk {
             Material::Rsa { n, e } => {
                 use rsa::pkcs1v15::{Signature, VerifyingKey};
                 use rsa::signature::Verifier;
-                let Ok(key) = rsa::RsaPublicKey::new_with_max_size(
-                    rsa::BigUint::from_bytes_be(n),
-                    rsa::BigUint::from_bytes_be(e),
-                    8192,
+                let Ok(key) = rsa::PublicKey::new_with_size_limits(
+                    rsa::BoxedUint::from_be_slice_vartime(n),
+                    rsa::BoxedUint::from_be_slice_vartime(e),
+                    2048..=8192,
                 ) else {
                     return false;
                 };

@@ -1,6 +1,7 @@
 mod commitment;
 mod dictionaries;
 mod flow;
+mod golden;
 mod hierarchy;
 mod identities;
 mod joins;
