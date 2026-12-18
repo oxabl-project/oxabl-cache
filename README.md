@@ -70,6 +70,7 @@ nix develop -c cargo fmt --all --check
 nix develop -c cargo clippy --workspace --all-targets -- -D warnings
 nix develop -c scripts/check-server-deps.sh         # the server must not depend on client-side crates
 nix develop -c scripts/check-gate-fixture.sh        # the gate must reject its fixture
+nix develop -c scripts/check-portable-verify.sh     # the pure Rust ID token check, which `cargo test --workspace` compiles out
 ```
 
 The e2e suite in `tests/e2e` starts its own Garage, versitygw and Postgres processes on random

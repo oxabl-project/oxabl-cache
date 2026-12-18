@@ -4,11 +4,13 @@
 //! identity file and the owner vault (age with a scrypt recipient).
 //!
 //! The ES256 and RS256 sign-in tokens were signed by OpenSSL, not by this repository's code, with
-//! throwaway keys.
+//! throwaway keys. One RS256 token is signed by a 2047-bit key, one bit under what is accepted.
+//! The pure Rust check of the same tokens is `tests/portable_tokens.rs`: it compiles out here,
+//! because the `seal` feature is on in this target.
 
 use oxabl_cache_crypto::id_token::{KeySet, verify};
-use oxabl_cache_crypto::identity_file::{WORK_FACTOR, unprotect};
-use oxabl_cache_crypto::vault::open_vault;
+use oxabl_cache_crypto::identity_file::unprotect;
+use oxabl_cache_crypto::vault::{VaultContents, open_vault, seal_vault};
 use oxabl_cache_crypto::{Error, Identity, RosterPins, SecretString, VerifiedRoster};
 use oxabl_cache_format::bech32::{self, IDENTITY_HRP};
 use oxabl_cache_format::{CacheId, Role, TenantId};
@@ -17,8 +19,10 @@ const ROSTER: &[u8] = include_bytes!("fixtures/roster.oxrs");
 const IDENTITY_FILE: &[u8] = include_bytes!("fixtures/identity.age");
 const VAULT: &[u8] = include_bytes!("fixtures/vault.age");
 const JWKS: &[u8] = include_bytes!("fixtures/jwks.json");
+const JWKS_RSA_2047: &[u8] = include_bytes!("fixtures/jwks_rsa2047.json");
 const ES256_TOKEN: &str = include_str!("fixtures/es256.jwt");
 const RS256_TOKEN: &str = include_str!("fixtures/rs256.jwt");
+const RS256_2047_TOKEN: &str = include_str!("fixtures/rs256_2047.jwt");
 const EXPECTED: &str = include_str!("fixtures/expected.txt");
 
 const CACHE: CacheId = CacheId([7; 16]);
@@ -52,6 +56,18 @@ fn pins(owner: &Identity) -> RosterPins {
         owner_keys: vec![owner.signing_public()],
         min_version: 1,
     }
+}
+
+/// The `-> scrypt <salt> <log_n>` line of an age file with the salt's length in place of the salt.
+fn scrypt_stanza(file: &[u8]) -> (usize, String) {
+    let text = String::from_utf8_lossy(file);
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("-> scrypt "))
+        .expect("scrypt stanza");
+    let mut fields = line.split(' ').skip(2);
+    let salt = fields.next().expect("salt");
+    (salt.len(), fields.collect::<Vec<_>>().join(" "))
 }
 
 #[test]
@@ -125,15 +141,29 @@ fn a_vault_from_an_earlier_release_opens_with_everything_it_pinned() {
     assert_eq!(vault.high_water, 3);
     assert_eq!(vault.issuer.as_deref(), Some(expected("issuer")));
     assert_eq!(vault.client_id, "oxabl-cache:golden");
-    assert_eq!(WORK_FACTOR, 18);
+
+    let fresh = seal_vault(
+        &VaultContents {
+            identity: identity(0x10),
+            tenant: TenantId([5; 16]),
+            cache: CACHE,
+            owner_keys: vec![owner.signing_public()],
+            high_water: 3,
+            issuer: None,
+            client_id: "oxabl-cache:golden".to_owned(),
+        },
+        &passphrase(),
+    )
+    .expect("seal");
+    assert_eq!(scrypt_stanza(&fresh), scrypt_stanza(VAULT));
 }
 
 const TOKEN_ISSUER: &str = "https://login.example.test/tenant-a/v2.0";
 const TOKEN_AUDIENCE: &str = "oxabl-cache:golden";
 const TOKEN_NOW: i64 = 1_800_000_060;
 
-fn signed_in(token: &str) -> Result<(), &'static str> {
-    let keys = KeySet::parse(JWKS).expect("key set");
+fn signed_in_by(jwks: &[u8], token: &str) -> Result<(), &'static str> {
+    let keys = KeySet::parse(jwks).expect("key set");
     let signed = verify(
         token.trim(),
         &keys,
@@ -145,6 +175,10 @@ fn signed_in(token: &str) -> Result<(), &'static str> {
     assert_eq!(signed.subject, "person-1");
     assert!(signed.holds("groups", "/readers"));
     Ok(())
+}
+
+fn signed_in(token: &str) -> Result<(), &'static str> {
+    signed_in_by(JWKS, token)
 }
 
 #[test]
@@ -162,4 +196,12 @@ fn a_token_with_a_flipped_signature_bit_is_refused() {
         let flipped = String::from_utf8(bytes).expect("ascii");
         assert_eq!(signed_in(&flipped), Err("no key of the issuer signed it"));
     }
+}
+
+#[test]
+fn a_2047_bit_rsa_key_is_refused_though_its_signature_is_valid() {
+    assert_eq!(
+        signed_in_by(JWKS_RSA_2047, RS256_2047_TOKEN),
+        Err("no key of the issuer signed it")
+    );
 }

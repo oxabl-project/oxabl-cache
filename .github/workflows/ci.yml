@@ -85,6 +85,8 @@ jobs:
         run: nix develop --command scripts/check-gate-fixture.sh
       - name: release-please can read the workspace
         run: nix develop --command scripts/check-release-graph.sh
+      - name: The pure Rust ID token check, as the browser build compiles it
+        run: nix develop --command scripts/check-portable-verify.sh
 
   # Only on the release PR: until it bumps a dependency, `main` may need an
   # unpublished change in it, so a missing bump shows only here.

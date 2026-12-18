@@ -25,14 +25,14 @@ fn plaintext(root: &RootKey, cache_id: &CacheId, epoch: u32) -> Zeroizing<Vec<u8
 ///
 /// Recipients are X25519 `age1…` keys: the format every roster written so far carries.
 /// age deprecates that type in favour of post-quantum recipients, which an earlier release could
-/// not read, so the deprecation is allowed here until the format moves.
-#[allow(deprecated)]
+/// not read, so the deprecation is expected here until the format moves.
 pub(crate) fn wrap<'a>(
     root: &RootKey,
     cache_id: &CacheId,
     epoch: u32,
     recipients: impl Iterator<Item = &'a str>,
 ) -> Result<Vec<u8>> {
+    #[expect(deprecated, reason = "X25519 keyrings until the format moves")]
     let recipients = recipients
         .map(|r| {
             age::x25519::Recipient::from_str(r).map_err(|_| Error::Keyring("malformed recipient"))
