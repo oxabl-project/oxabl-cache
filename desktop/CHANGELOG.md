@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-desktop-v0.3.0...oxabl-cache-desktop-v0.4.0) (2026-12-18)
+
+
+### Features
+
+* **format:** move the cache.toml parser and format table into oxabl-cache-format ([7299b36](https://github.com/oxabl-project/oxabl-cache/commit/7299b368a6add37ab6a6d0aa60afce71428c29a4))
+* versioned cache.toml, login without a repository, sessions bound to their server ([2c8975f](https://github.com/oxabl-project/oxabl-cache/commit/2c8975f63936b451c9b25486f0876b6b8bae6c61))
+
+
+### Bug Fixes
+
+* **client:** name a session file after a hash of its server ([06a3ba6](https://github.com/oxabl-project/oxabl-cache/commit/06a3ba62f37638baa7a04f1504309fd73bdce8b7))
+* **client:** send a stored session only to the server it was opened at ([c01f613](https://github.com/oxabl-project/oxabl-cache/commit/c01f6134ab4b366d72d01a0d28ac21161e4df884))
+* **deps:** move the cryptography crates off the RUSTSEC advisories ([a1c8e66](https://github.com/oxabl-project/oxabl-cache/commit/a1c8e66177db8774ff3dc3db8a7fb7ddb0597b68))
+* **deps:** move the cryptography crates off the RUSTSEC advisories ([2adb11c](https://github.com/oxabl-project/oxabl-cache/commit/2adb11c9a18c660b6d7973f135dfb1e6ab6f01c0))
+
 ## [0.3.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-desktop-v0.2.0...oxabl-cache-desktop-v0.3.0) (2026-12-06)
 
 
