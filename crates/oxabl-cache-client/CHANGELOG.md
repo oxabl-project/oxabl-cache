@@ -1,5 +1,7 @@
 # Changelog
 
+## [0.6.1](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-client-v0.6.0...oxabl-cache-client-v0.6.1) (2026-12-18)
+
 ## [0.6.0](https://github.com/oxabl-project/oxabl-cache/compare/oxabl-cache-client-v0.5.0...oxabl-cache-client-v0.6.0) (2026-12-18)
 
 
